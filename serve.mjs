@@ -192,6 +192,16 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1' }) 
                 stepRef: item.stepRef && typeof item.stepRef === 'object' ? item.stepRef : (item.status === 'answered' ? (prev.stepRef || null) : null),
                 updatedAt: new Date().toISOString(),
               };
+              // Accepted feedback is kept as resolved history; a later approve or flag keeps what was already accepted.
+              const resolved = Array.isArray(item.resolved) ? item.resolved : prev.resolved;
+              const clean = (Array.isArray(resolved) ? resolved : []).slice(-50).filter((r) => r && typeof r === 'object').map((r) => ({
+                at: typeof r.at === 'string' ? r.at : null,
+                kind: r.kind === 'question' ? 'question' : 'needs_change',
+                note: typeof r.note === 'string' ? r.note.slice(0, 4000) : '',
+                ...(typeof r.answer === 'string' && r.answer ? { answer: r.answer.slice(0, 4000) } : {}),
+                stepRef: r.stepRef && typeof r.stepRef === 'object' ? r.stepRef : null,
+              }));
+              if (clean.length) current.paths[item.pathKey].resolved = clean;
               // Approving (or re-approving) stamps the text of every requirement the scene's checks cite.
               if (item.status === 'approved') {
                 const stamps = item.reqStamps && typeof item.reqStamps === 'object' && !Array.isArray(item.reqStamps) ? item.reqStamps : stampsFor(item.pathKey);

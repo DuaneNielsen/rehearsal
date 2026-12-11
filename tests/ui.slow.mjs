@@ -320,6 +320,68 @@ test('the demo view renders a say reply as markdown: table, list, bold and code,
   }
 });
 
+test('a tick accepts feedback: the scene is approved at its trace, the note stays as resolved history, Approve full path unlocks (#11277)', { skip, timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-accept-'));
+  const simPath = join(dir, 'accept-fb.sim.js');
+  writeFileSync(simPath, [
+    'const { start, stop, say, expect } = AgentSim.steps;',
+    'const scene = AgentSim.scene;',
+    "AgentSim.define({ name: 'accept-fb', server: 'x', requirements: { A: 'a' }, mcp: { implements: ['A'] }, worlds: { W: () => ({}) },",
+    "  scenes: { W: [scene('Root', [start('s'), say('hi'), stop()], [scene('Child', [say('more'), stop(), expect('A', 'ok', () => true)])])] } });",
+  ].join('\n'), 'utf8');
+  try {
+    const built = spawnSync(process.execPath, ['bin/rehearsal.mjs', 'build', simPath], { cwd: ROOT, encoding: 'utf8' });
+    assert.equal(built.status, 0, built.stderr);
+    const page = join(ROOT, 'out/accept-fb.html');
+    const { send, evaluate, errors, close } = await openChrome();
+    const KEY = 'rehearsal-review:accept-fb';
+    const open = async (paths) => {
+      await send('Page.navigate', { url: pathToFileURL(page).href });
+      await waitFor(() => evaluate("document.querySelectorAll('#tree .node').length > 0"), 'scenario tree');
+      await evaluate('localStorage.setItem(' + JSON.stringify(KEY) + ', JSON.stringify({ version: 1, paths: ' + JSON.stringify(paths) + ' }))');
+      await send('Page.navigate', { url: pathToFileURL(page).href });
+      await waitFor(() => evaluate("document.querySelectorAll('#tree .node').length > 0"), 'scenario tree');
+      await evaluate("(() => { const ns = [...document.querySelectorAll('#tree .node:not(.goto-stub)')]; ns[ns.length - 1].click(); })()");
+      await waitFor(() => evaluate("!!document.getElementById('btnApproveFullPath')"), 'the approve button');
+    };
+    const saved = async () => JSON.parse(await evaluate('localStorage.getItem(' + JSON.stringify(KEY) + ')')).paths;
+    try {
+      // A step-level needs-change note on the Child scene: tick it on the step row.
+      await open({});
+      const ref = await evaluate("(() => { const r = [...document.querySelectorAll('#rows .row')].filter(x => x.querySelector('[data-flag-mode=needs_change]')).pop(); const b = r.querySelector('[data-flag-mode=needs_change]'); return { step: Number(r.dataset.step), type: b.dataset.flagType }; })()");
+      await open({ 'W::Root > Child': { status: 'needs_change', note: 'reword this', traceHash: 'x', stepRef: ref } });
+      assert.equal(await evaluate("document.getElementById('btnApproveFullPath').disabled"), true);
+      await waitFor(() => evaluate("!!document.querySelector('#rows [data-accept-flag]')"), 'the tick button on the feedback');
+      await evaluate("document.querySelector('#rows [data-accept-flag]').click()");
+      const after = (await waitFor(async () => { const p = await saved(); return p['W::Root > Child'] && p['W::Root > Child'].status === 'approved' ? p : null; }, 'the accepted scene'))['W::Root > Child'];
+      assert.equal(after.note, '');
+      assert.equal(after.resolved.length, 1);
+      assert.equal(after.resolved[0].note, 'reword this');
+      assert.equal(after.resolved[0].kind, 'needs_change');
+      assert.ok(after.resolved[0].at);
+      assert.match(await evaluate("document.querySelector('#rows .row-flag-note.is-resolved').textContent"), /reword this[\s\S]*accepted/);
+      assert.equal(await evaluate("document.querySelectorAll('#rows .row-flag-note:not(.is-resolved)').length"), 0);
+      // The accepted feedback no longer locks Approve full path (Root is still unreviewed, so it is ready to approve).
+      assert.equal(await evaluate("document.getElementById('btnApproveFullPath').disabled"), false);
+      // A scene-level note (no step) is accepted from the footer, for every scene on the path with feedback.
+      await open({ 'W::Root': { status: 'question', note: 'why?', traceHash: 'x' }, 'W::Root > Child': { status: 'unreviewed', note: 'check later' } });
+      assert.equal(await evaluate("document.getElementById('btnApproveFullPath').disabled"), true);
+      await evaluate("document.getElementById('btnAcceptFeedback').click()");
+      const both = await waitFor(async () => { const p = await saved(); return p['W::Root'] && p['W::Root'].status === 'approved' && p['W::Root > Child'] && p['W::Root > Child'].status === 'approved' ? p : null; }, 'both scenes accepted');
+      assert.equal(both['W::Root'].resolved[0].note, 'why?');
+      assert.equal(both['W::Root'].resolved[0].kind, 'question');
+      assert.equal(both['W::Root > Child'].resolved[0].note, 'check later');
+      assert.equal(await evaluate("document.getElementById('btnApproveFullPath').disabled"), false);
+      assert.deepEqual(errors, [], 'console errors: ' + errors.join('\n'));
+    } finally {
+      await close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(join(ROOT, 'out/accept-fb.html'), { force: true });
+  }
+});
+
 test('reviewPaths group a happy scene with its error paths in the rail and the filter', { skip, timeout: 60000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-paths-'));
   const simPath = join(dir, 'paths.sim.js');
