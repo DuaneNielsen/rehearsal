@@ -163,3 +163,27 @@ test('the live server stamps an approval, and re-approving refreshes the stamp',
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('the live server keeps accepted feedback as resolved history through a later approval', async () => {
+  const { dir, simPath } = workdir();
+  const srv = await startServer({ simPath, port: 0, host: '127.0.0.1' });
+  const post = async (items) => (await fetch(`${srv.url}/api/review`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ items }) })).json();
+  try {
+    const loaded = loadSim(simPath);
+    const a = loaded.S.analyze(loaded.def);
+    const n = loaded.S.nodes(loaded.def)[0];
+    const resolved = [{ at: '2026-12-11T10:00:00.000Z', kind: 'question', note: 'why?', answer: 'because', stepRef: { step: 3, type: 'say' } }];
+    const accepted = await post([{ pathKey: n.pathKey, status: 'approved', note: '', traceHash: a.hashes[n.id], resolved }]);
+    assert.equal(accepted.paths[n.pathKey].status, 'approved');
+    assert.equal(accepted.paths[n.pathKey].note, '');
+    assert.deepEqual(JSON.parse(JSON.stringify(accepted.paths[n.pathKey].resolved)), resolved);
+    // A later approve without `resolved` keeps what was accepted; junk entries are dropped.
+    const again = await post([{ pathKey: n.pathKey, status: 'approved', note: '', traceHash: a.hashes[n.id] }]);
+    assert.equal(again.paths[n.pathKey].resolved.length, 1);
+    const junk = await post([{ pathKey: n.pathKey, status: 'approved', traceHash: a.hashes[n.id], resolved: ['x', null, { note: 5, kind: 'other' }] }]);
+    assert.deepEqual(JSON.parse(JSON.stringify(junk.paths[n.pathKey].resolved)), [{ at: null, kind: 'needs_change', note: '', stepRef: null }]);
+  } finally {
+    await srv.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

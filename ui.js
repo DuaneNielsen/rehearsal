@@ -101,6 +101,13 @@
     return rec.status || 'unreviewed';
   };
 
+  // Feedback the reviewer accepted (#11277): the note (and answer) stay as dimmed history under the step.
+  function resolvedBanner(ownerScene, ev) {
+    const rec = ownerScene && (reviewState.paths || {})[ownerScene.pathKey];
+    const list = rec && Array.isArray(rec.resolved) ? rec.resolved.filter((r) => r && r.stepRef && r.stepRef.step === ev.step && r.stepRef.type === ev.type) : [];
+    return list.map((r) => `<div class="row-flag-note is-resolved" data-resolved="${esc(r.kind || '')}"><div class="qa-body"><div><strong>${r.kind === 'question' ? 'Question' : 'Flagged'}:</strong> <span>${esc(r.note || '')}</span></div>${r.answer ? `<div><strong>Answer:</strong> <span>${esc(r.answer)}</span></div>` : ''}</div><span class="note-actions">✓ accepted ${esc(String(r.at || '').slice(0, 16).replace('T', ' '))}</span></div>`).join('');
+  }
+
   function populateHeader() {
     $('simName').textContent = def.name;
     const sel = $('harnessSelect');
@@ -786,9 +793,9 @@
     const stepLabel = ev.tool ? `${kind}: ${ev.tool}` : ev.event ? `${kind}: ${ev.event}` : ev.skill ? `${kind}: ${ev.skill}` : ev.prompt ? `${kind}: ${ev.prompt}` : kind;
     const noteMode = isQuestion || isAnswered ? 'question' : 'needs_change';
     const noteBanner = isAnswered
-      ? `<div class="row-flag-note is-answered"><div class="qa-body"><div><strong>Question:</strong> <span>${esc(rec.note)}</span></div><div class="qa-answer"><strong>Answer:</strong> <span>${esc(rec.answer)}</span></div></div><span class="note-actions"><button type="button" class="scene-btn done" data-clear-flag="${ownerScene.id}">✓ Answers my question</button><button type="button" class="scene-btn" data-flag-mode="question" data-followup="1" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}">Ask follow-up</button></span></div>`
+      ? `<div class="row-flag-note is-answered"><div class="qa-body"><div><strong>Question:</strong> <span>${esc(rec.note)}</span></div><div class="qa-answer"><strong>Answer:</strong> <span>${esc(rec.answer)}</span></div></div><span class="note-actions"><button type="button" class="scene-btn tick" data-accept-flag="${ownerScene.id}" title="Accept: approve this scene at its current trace and keep the note as resolved history">✓ Accept</button><button type="button" class="scene-btn done" data-clear-flag="${ownerScene.id}">✓ Answers my question</button><button type="button" class="scene-btn" data-flag-mode="question" data-followup="1" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}">Ask follow-up</button></span></div>`
       : (isFlagged || isQuestion) && rec.note
-        ? `<div class="row-flag-note ${isQuestion ? 'is-question' : ''}"><strong>${isQuestion ? 'Question:' : 'Flagged:'}</strong> <span class="note-text">${esc(rec.note)}</span><span class="note-actions"><button type="button" class="scene-btn" data-flag-mode="${noteMode}" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}">Edit</button><button type="button" class="scene-btn" data-clear-flag="${ownerScene.id}">Clear</button></span></div>`
+        ? `<div class="row-flag-note ${isQuestion ? 'is-question' : ''}"><strong>${isQuestion ? 'Question:' : 'Flagged:'}</strong> <span class="note-text">${esc(rec.note)}</span><span class="note-actions"><button type="button" class="scene-btn" data-flag-mode="${noteMode}" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}">Edit</button><button type="button" class="scene-btn tick" data-accept-flag="${ownerScene.id}" title="Accept: approve this scene at its current trace and keep the note as resolved history">✓ Accept</button><button type="button" class="scene-btn" data-clear-flag="${ownerScene.id}">Clear</button></span></div>`
         : '';
     return `<div class="row ${cls} ${isFlagged ? 'flagged' : ''} ${isQuestion ? 'questioned' : ''} ${isAnswered ? 'answered' : ''}" data-step="${ev.step}">
       <div class="kind">${liveTag}${esc(kind)}<div class="reqs">${chips(ev.reqs)}</div>
@@ -799,7 +806,7 @@
       </div>
       <div class="cell user" data-label="user sees">${u || `<span class="nothing">${quiet ? 'hook ran, printed nothing' : 'nothing on screen'}</span>`}</div>
       <div class="cell agent" data-label="agent sees">${a || `<span class="nothing">${quiet ? 'hook ran, added nothing' : 'nothing enters context'}</span>`}</div>
-      ${noteBanner}
+      ${noteBanner}${resolvedBanner(ownerScene, ev)}
     </div>`;
   }
 
@@ -1044,11 +1051,11 @@
     const stepLabel = ev.tool ? `${kind}: ${ev.tool}` : ev.event ? `${kind}: ${ev.event}` : ev.skill ? `${kind}: ${ev.skill}` : ev.prompt ? `${kind}: ${ev.prompt}` : kind;
     const noteMode = isQuestion || isAnswered ? 'question' : 'needs_change';
     const noteBanner = isAnswered
-      ? `<div class="row-flag-note is-answered"><div class="qa-body"><div><strong>Question:</strong> <span>${esc(rec.note)}</span></div><div class="qa-answer"><strong>Answer:</strong> <span>${esc(rec.answer)}</span></div></div><span class="note-actions"><button type="button" class="scene-btn done" data-clear-flag="${ownerScene.id}">✓ Answers my question</button><button type="button" class="scene-btn" data-flag-mode="question" data-followup="1" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}">Ask follow-up</button></span></div>`
+      ? `<div class="row-flag-note is-answered"><div class="qa-body"><div><strong>Question:</strong> <span>${esc(rec.note)}</span></div><div class="qa-answer"><strong>Answer:</strong> <span>${esc(rec.answer)}</span></div></div><span class="note-actions"><button type="button" class="scene-btn tick" data-accept-flag="${ownerScene.id}" title="Accept: approve this scene at its current trace and keep the note as resolved history">✓ Accept</button><button type="button" class="scene-btn done" data-clear-flag="${ownerScene.id}">✓ Answers my question</button><button type="button" class="scene-btn" data-flag-mode="question" data-followup="1" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}">Ask follow-up</button></span></div>`
       : (isFlagged || isQuestion) && rec.note
-        ? `<div class="row-flag-note ${isQuestion ? 'is-question' : ''}"><strong>${isQuestion ? 'Question:' : 'Flagged:'}</strong> <span class="note-text">${esc(rec.note)}</span><span class="note-actions"><button type="button" class="scene-btn" data-flag-mode="${noteMode}" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}">Edit</button><button type="button" class="scene-btn" data-clear-flag="${ownerScene.id}">Clear</button></span></div>`
+        ? `<div class="row-flag-note ${isQuestion ? 'is-question' : ''}"><strong>${isQuestion ? 'Question:' : 'Flagged:'}</strong> <span class="note-text">${esc(rec.note)}</span><span class="note-actions"><button type="button" class="scene-btn" data-flag-mode="${noteMode}" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}">Edit</button><button type="button" class="scene-btn tick" data-accept-flag="${ownerScene.id}" title="Accept: approve this scene at its current trace and keep the note as resolved history">✓ Accept</button><button type="button" class="scene-btn" data-clear-flag="${ownerScene.id}">Clear</button></span></div>`
         : '';
-    return `<div class="demo-entry ${isFlagged ? 'flagged' : ''} ${isQuestion ? 'questioned' : ''} ${isAnswered ? 'answered' : ''}" data-step="${ev.step}"><div class="demo-content">${u}</div><span class="row-actions"><button type="button" class="det-btn" data-detail-step="${ev.step}" title="Inspect this step in Replay (Details) mode">ⓘ Details</button><button type="button" class="ask-btn" data-flag-mode="question" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}" title="Ask a question about this step">? Question</button><button type="button" class="flag-btn" data-flag-mode="needs_change" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}" title="Flag this step as needing change">⚑ Flag</button></span>${noteBanner}</div>`;
+    return `<div class="demo-entry ${isFlagged ? 'flagged' : ''} ${isQuestion ? 'questioned' : ''} ${isAnswered ? 'answered' : ''}" data-step="${ev.step}"><div class="demo-content">${u}</div><span class="row-actions"><button type="button" class="det-btn" data-detail-step="${ev.step}" title="Inspect this step in Replay (Details) mode">ⓘ Details</button><button type="button" class="ask-btn" data-flag-mode="question" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}" title="Ask a question about this step">? Question</button><button type="button" class="flag-btn" data-flag-mode="needs_change" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}" title="Flag this step as needing change">⚑ Flag</button></span>${noteBanner}${resolvedBanner(ownerScene, ev)}</div>`;
   }
 
   // The Monitor and hook watchers of the events replayed so far (#11274): running from the step that
@@ -1348,12 +1355,30 @@
     } else {
       for (const it of items) {
         if (it.status === 'unreviewed') delete reviewState.paths[it.pathKey];
-        else reviewState.paths[it.pathKey] = { status: it.status, note: it.note || '', traceHash: it.traceHash, stepRef: it.stepRef || null, updatedAt: new Date().toISOString(), ...(it.reqStamps ? { reqStamps: it.reqStamps } : {}) };
+        else {
+          const resolved = Array.isArray(it.resolved) ? it.resolved : ((reviewState.paths[it.pathKey] || {}).resolved);
+          reviewState.paths[it.pathKey] = { status: it.status, note: it.note || '', traceHash: it.traceHash, stepRef: it.stepRef || null, updatedAt: new Date().toISOString(), ...(it.reqStamps ? { reqStamps: it.reqStamps } : {}), ...(resolved && resolved.length ? { resolved } : {}) };
+        }
       }
       saveLocalReview();
       staleMemo.review = null; // the local review is changed in place, so the memo cannot see it
     }
     render(false);
+  }
+
+  // Accept feedback (#11277): approve the scene at its current trace and keep what was asked (and answered)
+  // as resolved history on the review record, so the note survives and "Approve full path" is no longer locked.
+  async function acceptFeedback(targets) {
+    const items = [];
+    for (const target of [].concat(targets)) {
+      const rec = (reviewState.paths || {})[target.pathKey];
+      if (!rec || !hasFeedback(target)) continue;
+      const kind = rec.status === 'question' || rec.status === 'answered' ? 'question' : 'needs_change';
+      const entry = { at: new Date().toISOString(), kind, note: rec.note || '', ...(rec.answer ? { answer: rec.answer } : {}), stepRef: rec.stepRef || null };
+      const resolved = [...(Array.isArray(rec.resolved) ? rec.resolved : []), entry];
+      items.push({ pathKey: target.pathKey, status: 'approved', note: '', traceHash: A.hashes[target.id], stepRef: null, reqStamps: A.stamps[target.id], resolved });
+    }
+    if (items.length) await setReviewBatch(items);
   }
 
   async function setReview(status, opts = {}) {
@@ -1429,9 +1454,12 @@
       <span class="scene-actions">
         <button type="button" class="${allApproved ? 'scene-btn done' : 'primary'}" id="btnApproveFullPath" ${blocked ? `disabled title="Resolve the feedback first"` : ''}>${allApproved ? '✓ Full path approved' : '✓ Approve full path'}</button>
         ${blocked ? `<span class="warn" id="approveBlocked" data-feedback-scenes>${withFeedback.length} scene${withFeedback.length === 1 ? '' : 's'} on this path ${withFeedback.length === 1 ? 'has' : 'have'} feedback to address: ${withFeedback.map((n) => esc(n.title)).join(', ')}</span>` : ''}
+        ${blocked ? `<button type="button" class="scene-btn tick" id="btnAcceptFeedback" title="Approve these scenes at their current trace and keep the notes as resolved history">✓ Accept feedback on this path</button>` : ''}
         ${nextBtn}
       </span>`;
     const btn = $('btnApproveFullPath');
+    const accept = $('btnAcceptFeedback');
+    if (accept) accept.addEventListener('click', () => acceptFeedback(withFeedback));
     if (btn) {
       btn.addEventListener('click', () => {
         if (leaf.chain.some(hasFeedback)) return;
@@ -1548,6 +1576,11 @@
     const fl = e.target.closest('[data-flag-step]');
     if (fl) {
       openFlagPopover(fl);
+      return;
+    }
+    const acceptBtn = e.target.closest('[data-accept-flag]');
+    if (acceptBtn) {
+      acceptFeedback(ns.find((n) => n.id === acceptBtn.dataset.acceptFlag) || leaf);
       return;
     }
     const clr = e.target.closest('[data-clear-flag]');
