@@ -285,6 +285,41 @@ test('the scenario rail stays left of the main pane at a narrow viewport', { ski
   }
 });
 
+test('the demo view renders a say reply as markdown: table, list, bold and code, with markup in the text kept as text', { skip, timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-md-'));
+  const simPath = join(dir, 'md.sim.js');
+  const reply = ['Top **scores** for `<b>x</b>`:', '', '| name | score |', '| :--- | ---: |', '| ann | 3 |', '| bob | 5 |', '', '- first', '- second'].join('\n');
+  writeFileSync(simPath, [
+    'const { start, user, say, stop } = AgentSim.steps; const scene = AgentSim.scene;',
+    'AgentSim.define({',
+    "  name: 'md', server: 'md', worlds: { W: () => ({}) }, tools: { ping: { description: 'p', run: () => ({ ok: true }) } },",
+    "  scenes: { 'W': [scene('Markdown reply', [start('s1', { agent: 'a' }), user('Show scores.'), say(" + JSON.stringify(reply) + '), stop()])] },',
+    '});',
+  ].join('\n'));
+  const built = spawnSync(process.execPath, [join(ROOT, 'bin/rehearsal.mjs'), 'build', simPath], { cwd: dir, encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr);
+  const out = join(dir, 'out', readdirSync(join(dir, 'out')).find(f => f.endsWith('.html')));
+  const { send, evaluate, errors, close } = await openChrome();
+  try {
+    await send('Page.navigate', { url: pathToFileURL(out).href });
+    await waitFor(() => evaluate("document.querySelectorAll('#tree .node').length > 0"), 'scenario tree');
+    await evaluate("document.querySelector('#tree .node').click()");
+    await waitFor(() => evaluate("!!document.querySelector('#rows .md-table')"), 'markdown table in the demo transcript');
+    const got = await evaluate("(() => { const r = document.querySelector('#rows .md'); return { rows: r.querySelectorAll('tbody tr').length, th: [...r.querySelectorAll('th')].map(e => e.textContent), cells: [...r.querySelectorAll('td')].map(e => e.textContent), li: r.querySelectorAll('li').length, strong: r.querySelector('strong') && r.querySelector('strong').textContent, code: r.querySelector('code') && r.querySelector('code').textContent, injected: r.querySelectorAll('b').length, pipes: r.textContent.includes('|') }; })()");
+    assert.deepEqual(got.th, ['name', 'score']);
+    assert.deepEqual(got.cells, ['ann', '3', 'bob', '5']);
+    assert.equal(got.rows, 2);
+    assert.equal(got.li, 2);
+    assert.equal(got.strong, 'scores');
+    assert.equal(got.code, '<b>x</b>');
+    assert.equal(got.injected, 0);
+    assert.equal(got.pipes, false);
+    assert.deepEqual(errors, [], 'console errors: ' + errors.join('\n'));
+  } finally {
+    await close();
+  }
+});
+
 test('reviewPaths group a happy scene with its error paths in the rail and the filter', { skip, timeout: 60000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-paths-'));
   const simPath = join(dir, 'paths.sim.js');

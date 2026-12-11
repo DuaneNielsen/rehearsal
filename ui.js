@@ -664,7 +664,7 @@
       case 'connect':
         return ev.ok ? `<div class="t-dim">⎿ ${esc(ev.user)}</div>` : `<div class="t-err">✗ ${esc(ev.user)}</div>`;
       case 'say':
-        return `<div><span class="t-dot t-say">●</span> ${esc(ev.text)}</div>`;
+        return `<div class="t-say-row"><span class="t-dot t-say">●</span><div class="md">${S.markdownHTML(ev.text)}</div></div>`;
       case 'turn-end':
         return ev.continues ? '<div class="t-dim">stop blocked — agent keeps going</div>' : '<div class="t-idle">&gt; <span class="caret"></span></div>';
       default:
