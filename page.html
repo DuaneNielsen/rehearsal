@@ -102,6 +102,16 @@
   .t-banner { color: var(--term-accent); border: 1px solid var(--term-accent); border-radius: 4px; padding: 4px 8px; display: inline-block; }
   .t-prompt { color: #ffffff; background: #1c2733; padding: 3px 6px; border-radius: 3px; }
   .t-dot { color: #6fd39a; } .t-say { color: var(--term-fg); }
+  .t-say-row { display: flex; gap: 6px; align-items: flex-start; }
+  .md { white-space: normal; min-width: 0; flex: 1; }
+  .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+  .md p { margin: 0 0 6px; } .md .md-h { font-weight: 700; }
+  .md code { background: #1c2733; padding: 0 4px; border-radius: 3px; }
+  .md pre.md-code { white-space: pre-wrap; background: #1c2733; padding: 6px 8px; border-radius: 4px; margin: 0 0 6px; }
+  .md-list { margin: 0 0 6px; padding-left: 20px; }
+  .md-table { border-collapse: collapse; margin: 0 0 6px; max-width: 100%; display: block; overflow-x: auto; }
+  .md-table th, .md-table td { border: 1px solid var(--term-line); padding: 2px 8px; text-align: left; }
+  .md-table th { font-weight: 700; }
   .t-res, .t-dim { color: var(--term-dim); }
   .t-hook { color: var(--term-accent); }
   .t-err { color: #ff8a80; }

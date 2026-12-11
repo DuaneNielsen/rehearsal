@@ -6271,6 +6271,88 @@
   }
   const toolCost = (def, harnessId) => tok(toolText(def, harnessId)) + tok(skillCatalogText(def));
 
+  // ---- Markdown for an agent reply (say) -------------------------------------------------------
+  // GitHub-flavoured subset the way a terminal agent shows it: paragraphs, #-headings, fenced code, bullet and
+  // numbered lists, GFM tables, **bold**, *italic*, `code`. Escaped by construction: every character of the
+  // source passes through escHtml before any markup is added, and markup is only ever built from fixed tags.
+  function markdownHTML(src) {
+    const escHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+    const inline = (text) => String(text).split(/(`[^`\n]+`)/).map((part, i) => {
+      if (i % 2) return '<code>' + escHtml(part.slice(1, -1)) + '</code>';
+      return escHtml(part)
+        .replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/(^|[^*\w])\*([^*\s][^*\n]*?)\*(?![*\w])/g, '$1<em>$2</em>');
+    }).join('');
+    const splitRow = (line) => {
+      let s = line.trim();
+      if (s.startsWith('|')) s = s.slice(1);
+      if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+      const cells = [];
+      let cur = '';
+      let code = false;
+      for (let i = 0; i < s.length; i++) {
+        const ch = s[i];
+        if (ch === '`') code = !code;
+        if (ch === '\\' && s[i + 1] === '|') { cur += '|'; i++; continue; }
+        if (ch === '|' && !code) { cells.push(cur.trim()); cur = ''; continue; }
+        cur += ch;
+      }
+      cells.push(cur.trim());
+      return cells;
+    };
+    const isDelim = (line) => /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(line) && line.includes('-');
+    const lines = String(src == null ? '' : src).replace(/\r\n?/g, '\n').split('\n');
+    const out = [];
+    let i = 0;
+    const blank = (l) => !l.trim();
+    const special = (l, next) => /^\s*(```|#{1,6}\s|[-*+]\s|\d+[.)]\s)/.test(l) || (l.includes('|') && next !== undefined && isDelim(next));
+    while (i < lines.length) {
+      const line = lines[i];
+      if (blank(line)) { i++; continue; }
+      if (/^\s*```/.test(line)) {
+        const body = [];
+        i++;
+        while (i < lines.length && !/^\s*```/.test(lines[i])) body.push(lines[i++]);
+        i++;
+        out.push('<pre class="md-code">' + escHtml(body.join('\n')) + '</pre>');
+        continue;
+      }
+      const h = /^\s*(#{1,6})\s+(.*)$/.exec(line);
+      if (h) { out.push('<p class="md-h">' + inline(h[2].replace(/\s+#+\s*$/, '')) + '</p>'); i++; continue; }
+      if (line.includes('|') && i + 1 < lines.length && isDelim(lines[i + 1])) {
+        const head = splitRow(line);
+        const align = splitRow(lines[i + 1]).map((c) => (/^:-+:$/.test(c) ? 'center' : /-:$/.test(c) ? 'right' : /^:-/.test(c) ? 'left' : ''));
+        if (head.length === align.length) {
+          i += 2;
+          const rows = [];
+          while (i < lines.length && !blank(lines[i]) && lines[i].includes('|')) rows.push(splitRow(lines[i++]));
+          const cell = (tag, c, k) => '<' + tag + (align[k] ? ' style="text-align:' + align[k] + '"' : '') + '>' + inline(c === undefined ? '' : c) + '</' + tag + '>';
+          out.push('<table class="md-table"><thead><tr>' + head.map((c, k) => cell('th', c, k)).join('') + '</tr></thead><tbody>'
+            + rows.map((r) => '<tr>' + head.map((_, k) => cell('td', r[k], k)).join('') + '</tr>').join('') + '</tbody></table>');
+          continue;
+        }
+      }
+      const li = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line);
+      if (li) {
+        const ordered = /\d/.test(li[2]);
+        const items = [];
+        while (i < lines.length) {
+          const m = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(lines[i]);
+          if (m && /\d/.test(m[2]) === ordered) { items.push(m[3]); i++; continue; }
+          if (items.length && lines[i].trim() && /^\s{2,}\S/.test(lines[i]) && !special(lines[i].trim())) { items[items.length - 1] += ' ' + lines[i].trim(); i++; continue; }
+          break;
+        }
+        const tag = ordered ? 'ol' : 'ul';
+        out.push('<' + tag + ' class="md-list">' + items.map((t) => '<li>' + inline(t) + '</li>').join('') + '</' + tag + '>');
+        continue;
+      }
+      const para = [];
+      while (i < lines.length && !blank(lines[i]) && (para.length === 0 || !special(lines[i], lines[i + 1]))) para.push(lines[i++]);
+      out.push('<p class="md-p">' + para.map((l) => inline(l.trim())).join('<br>') + '</p>');
+    }
+    return out.join('');
+  }
+
   g.AgentSim = {
     steps,
     scene,
@@ -6311,6 +6393,7 @@
     toolCost,
     tok,
     pretty,
+    markdownHTML,
     sim: null,
     define(def) {
       g.AgentSim.sim = def;
