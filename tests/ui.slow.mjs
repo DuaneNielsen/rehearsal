@@ -1,0 +1,733 @@
+// UI smoke test: builds out/mail.html and loads it in headless Chrome over the DevTools protocol.
+// Not part of `npm test` (slow); run with `npm run test:ui`. Node built-ins only.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { loadSim } from '../build.mjs';
+import { startServer } from '../serve.mjs';
+
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const SIM = join(ROOT, 'examples/mail/mail.sim.js');
+const PAGE = join(ROOT, 'out/mail.html');
+
+const CHROME = ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']
+  .find((c) => spawnSync(c, ['--version'], { stdio: 'ignore' }).status === 0);
+const skip = CHROME ? false : 'skipped: no headless Chrome found (tried google-chrome, google-chrome-stable, chromium, chromium-browser)';
+
+// The page must be self-contained: every network request goes to the local server (or is a local
+// file/data/blob/about URL). Waits for fonts and settles, then names any remote request.
+async function assertNoRemoteRequests(evaluate, requests, localOrigin) {
+  await evaluate('document.fonts.ready.then(() => true)');
+  await sleep(300);
+  const remote = requests.filter((u) => {
+    if (/^(file|data|blob|about|chrome):/.test(u)) return false;
+    try { return !localOrigin || new URL(u).origin !== localOrigin; } catch { return true; }
+  });
+  assert.deepEqual(remote, [], `the page requested a remote origin: ${remote.join(', ')}`);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function waitFor(fn, what, ms = 10000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(15);
+  }
+}
+
+// Starts headless Chrome and attaches to its page over the DevTools protocol.
+async function openChrome() {
+  const profile = mkdtempSync(join(tmpdir(), 'rehearsal-ui-'));
+  const chrome = spawn(CHROME, [
+    '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-crash-reporter',
+    '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0',
+    `--user-data-dir=${profile}`, 'about:blank',
+  ], { stdio: 'ignore', detached: process.platform !== 'win32' });
+  let ws;
+  let closed = false;
+  const close = async () => {
+    if (closed) return;
+    closed = true;
+    try { ws?.close(); } catch {}
+    const alreadyExited = chrome.exitCode !== null || chrome.signalCode !== null;
+    const exited = alreadyExited ? Promise.resolve() : new Promise((r) => chrome.once('exit', r));
+    if (!alreadyExited) {
+      // Kill the whole Chrome process group so child services (Network/Storage/crashpad)
+      // cannot keep writing into profile/Default while rmSync cleans it up.
+      if (process.platform !== 'win32' && chrome.pid) {
+        try { process.kill(-chrome.pid, 'SIGKILL'); } catch {}
+      }
+      try { chrome.kill('SIGKILL'); } catch {}
+    }
+    await Promise.race([exited, sleep(5000)]);
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  };
+  try {
+    const port = await waitFor(() => {
+      try { return readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]; } catch { return null; }
+    }, 'DevToolsActivePort');
+    const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    const target = targets.find((t) => t.type === 'page');
+    ws = new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('devtools websocket failed')); });
+
+    const errors = [];
+    const requests = [];
+    const pending = new Map();
+    let id = 0;
+    ws.onmessage = (m) => {
+      const msg = JSON.parse(m.data);
+      if (msg.method === 'Network.requestWillBeSent') requests.push(msg.params.request.url);
+      if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); return; }
+      if (msg.method === 'Runtime.exceptionThrown') errors.push(`exception: ${msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text}`);
+      if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') errors.push(`console.error: ${msg.params.args.map((a) => a.value ?? a.description).join(' ')}`);
+      if (msg.method === 'Log.entryAdded' && msg.params.entry.level === 'error') errors.push(`log: ${msg.params.entry.text} ${msg.params.entry.url || ''}`);
+    };
+    const send = (method, params = {}) => new Promise((res, rej) => {
+      const i = ++id;
+      pending.set(i, (msg) => (msg.error ? rej(new Error(`${method}: ${msg.error.message}`)) : res(msg.result)));
+      ws.send(JSON.stringify({ id: i, method, params }));
+    });
+    const evaluate = async (expression) => {
+      const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+      if (r.exceptionDetails) throw new Error(`evaluate failed: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`);
+      return r.result.value;
+    };
+
+    await send('Runtime.enable');
+    await send('Log.enable');
+    await send('Network.enable');
+    await send('Page.enable');
+    return { send, evaluate, errors, requests, close };
+  } catch (err) {
+    await close();
+    throw err;
+  }
+}
+
+test('ui.js renders the mail replay page in headless Chrome', { skip, timeout: 60000 }, async () => {
+  const built = spawnSync(process.execPath, ['bin/rehearsal.mjs', 'build', 'examples/mail/mail.sim.js'], { cwd: ROOT, encoding: 'utf8' });
+  assert.equal(built.status, 0, `npm run build failed: ${built.stderr}`);
+  assert.ok(existsSync(PAGE), 'out/mail.html was not written');
+  const sim = loadSim(SIM);
+  const sceneCount = sim.S.nodes(sim.def).length;
+  assert.ok(sceneCount > 1);
+
+  const { send, evaluate, errors, requests, close } = await openChrome();
+  try {
+    await send('Page.navigate', { url: pathToFileURL(PAGE).href });
+    await waitFor(() => evaluate(`document.querySelectorAll('#tree .node').length > 0`), 'scenario tree');
+
+    await assertNoRemoteRequests(evaluate, requests, null);
+
+    // The tree renders every scene.
+    assert.equal(await evaluate(`document.querySelectorAll('#tree .node').length`), sceneCount, 'tree node count should equal the scene count');
+
+    // Selecting a scene renders rows.
+    const pick = await evaluate(`(() => { const ns = [...document.querySelectorAll('#tree .node:not(.goto-stub)')]; const n = ns[ns.length - 1]; n.click(); return n.dataset.node; })()`);
+    await waitFor(() => evaluate(`document.querySelectorAll('#rows .row').length > 0`), 'rows after selecting a scene');
+    assert.equal(await evaluate(`!!document.querySelector('#rows [data-scene="${pick}"]')`), true, 'rows should contain the selected scene band');
+
+    // A static build has no server to write to: live steps print the source to paste, no Save.
+    const staticBranch = await evaluate(`(() => { document.getElementById('promptText').value = 'Anything else?'; document.getElementById('promptForm').requestSubmit(); return { box: document.getElementById('branchBox').hidden, form: document.getElementById('saveBranchForm').hidden, hint: document.getElementById('branchHint').textContent, src: document.getElementById('branch').value }; })()`);
+    assert.equal(staticBranch.box, false, 'the branch box shows once there is a live step');
+    assert.equal(staticBranch.form, true, 'no Save to sim on a static page');
+    assert.match(staticBranch.hint, /^Paste this into the sim file as the last child of "/);
+    assert.match(staticBranch.src, /^\/\/ add as the last child of "[^\n]+"\nscene\('Name this branch', \[\n  user\("Anything else\?"\),/);
+    await evaluate(`document.getElementById('undo').click()`);
+    assert.equal(await evaluate(`document.getElementById('branchBox').hidden`), true, 'undoing the only live step hides the branch box');
+
+    // The MCP server docs tile renders from AgentSim.apiSpec and its scene links jump.
+    const api = await evaluate(`(() => { const d = document.getElementById('apiDocs'); return { entries: d.querySelectorAll('.api-entry').length, spec: AgentSim.apiSpec(AgentSim.sim).tools.length + AgentSim.apiSpec(AgentSim.sim).hooks.length + AgentSim.apiSpec(AgentSim.sim).skills.length + AgentSim.apiSpec(AgentSim.sim).events.length, links: d.querySelectorAll('[data-api-scene]').length }; })()`);
+    assert.ok(api.entries > 0 && api.entries === api.spec, 'api docs tile lists every tool, hook, skill and event');
+    assert.ok(api.links > 0, 'api docs entries link to scenes');
+    const jumped = await evaluate(`(() => { const b = document.querySelector('#apiBody [data-api-scene]'); b.click(); return b.dataset.apiScene; })()`);
+    assert.equal(await evaluate(`!!document.querySelector('#rows [data-scene="${jumped}"]')`), true, 'api docs scene link selects that scene');
+
+    // Stamps: approving a scene stamps the requirements its checks cite; a stamp that no longer
+    // matches (a reworded requirement) marks the scene and its check as needing review.
+    const stamped = await evaluate(`(() => { const a = AgentSim.analyze(AgentSim.sim); const n = AgentSim.nodes(AgentSim.sim).find((x) => (a.cites[x.id] || []).length); document.querySelector('#tree .node[data-node="' + n.id + '"]').click(); return { id: n.id, pathKey: n.pathKey }; })()`);
+    const approveSel = `#rows [data-approve-node="${stamped.id}"]`;
+    const treeBadge = (cls) => `!!document.querySelector('#tree .node[data-node="${stamped.id}"] .rbadge.${cls}')`;
+    await waitFor(() => evaluate(`!!document.querySelector('${approveSel}')`), 'approve button of the stamped scene');
+    await evaluate(`document.querySelector('${approveSel}').click()`);
+    await waitFor(() => evaluate(treeBadge('approved')), 'approved badge');
+    const saved = await evaluate(`(() => { const k = Object.keys(localStorage).find((x) => x.startsWith('rehearsal-review:')); const r = JSON.parse(localStorage.getItem(k)); const rec = r.paths[${JSON.stringify(stamped.pathKey)}]; const had = Object.keys(rec.reqStamps || {}).length; for (const id of Object.keys(rec.reqStamps || {})) rec.reqStamps[id] = '00000000'; localStorage.setItem(k, JSON.stringify(r)); return had; })()`);
+    assert.ok(saved > 0, 'the approval recorded reqStamps');
+    await send('Page.reload');
+    await waitFor(() => evaluate(treeBadge('needs_review')), 'needs_review badge after the stamp went stale');
+    await evaluate(`document.querySelector('#tree .node[data-node="${stamped.id}"]').click()`);
+    await waitFor(() => evaluate(`!!document.querySelector('#rows .expect .rbadge.needs_review')`), 'needs review tag on the check');
+    assert.equal(await evaluate(`document.querySelector('${approveSel}').textContent`), '↻ Re-approve');
+    assert.match(await evaluate(`document.getElementById('reviewSum').textContent`), /1 with reworded requirements/);
+    await evaluate(`document.querySelector('${approveSel}').click()`);
+    await waitFor(() => evaluate(treeBadge('approved')), 'approved again after re-approval');
+
+    // Switching the harness select re-renders.
+    const before = await evaluate(`({ cost: document.getElementById('toolCost').textContent, rows: document.getElementById('rows').innerHTML })`);
+    const next = await evaluate(`(() => { const s = document.getElementById('harnessSelect'); const o = [...s.options].find((x) => x.value !== s.value); if (!o) return null; s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); return o.value; })()`);
+    assert.ok(next, 'harness select needs a second option');
+    await waitFor(() => evaluate(`document.getElementById('toolCost').textContent !== ${JSON.stringify(before.cost)} || document.getElementById('rows').innerHTML !== ${JSON.stringify(before.rows)}`), 're-render after harness change');
+    assert.ok(await evaluate(`document.querySelectorAll('#rows .row').length > 0`), 'rows should remain after harness switch');
+
+    // Demo playback types the adapter's launch command, not a hardcoded `claude` (RV-CONTRACT-4),
+    // and the busy line carries the adapter's glyph (RV-CONTRACT-5).
+    await send('Page.navigate', { url: `${pathToFileURL(PAGE).href}?harness=codex#demo` });
+    await waitFor(() => evaluate(`document.querySelectorAll('#tree .node').length > 0`), 'scenario tree (codex demo)');
+    assert.equal(await evaluate(`window.__REHEARSAL_DEMO_POS__`), 0, 'Demo mode starts with playhead at step 0');
+    await evaluate(`document.getElementById('play').click()`);
+    // mail.sim.js pins Claude Code's --channels opt-in, and a sim's harnessOptions apply to every harness (a
+    // known limit), so the codex launch line carries that flag; the point here is that it is codex, not claude.
+    const CODEX_LINE = /\$ (\S+=\S+ )*codex( --channels)? ↵/;
+    const typed = new Set();
+    let busy = null;
+    await waitFor(async () => {
+      const snap = await evaluate(`({ prompt: [...document.querySelectorAll('.t-prompt')].map((e) => e.textContent).join('|'), busy: (document.querySelector('.p-busy') || {}).textContent || null, done: !!window.__REHEARSAL_DEMO_DONE__ })`);
+      if (snap.prompt) typed.add(snap.prompt);
+      if (snap.busy) busy = snap.busy;
+      return [...typed].some((t) => CODEX_LINE.test(t)) && busy || snap.done;
+    }, 'codex demo to type its launch command and go busy', 30000);
+    const all = [...typed].join('\n');
+    assert.match(all, CODEX_LINE, `typed shell lines:\n${all}`);
+    assert.doesNotMatch(all, /claude/, `a codex demo typed claude:\n${all}`);
+    assert.ok(busy && busy.startsWith('>_ Working'), `busy line: ${busy}`);
+
+    // Selecting another scene in Demo mode resets the playhead to step 0.
+    await evaluate(`(() => { const ns = [...document.querySelectorAll('#tree .node:not(.goto-stub)')]; ns[ns.length - 1].click(); })()`);
+    assert.equal(await evaluate(`window.__REHEARSAL_DEMO_POS__`), 0, 'Selecting a scene in Demo resets playhead to step 0');
+
+    assert.deepEqual(errors, [], `console errors:\n${errors.join('\n')}`);
+  } finally {
+    await close();
+  }
+});
+
+test('Save to sim writes a live branch into the served sim file, reloads and shows the check', { skip, timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-save-'));
+  const simPath = join(dir, 'mini-mail.sim.js');
+  cpSync(join(ROOT, 'examples/mini-mail/mini-mail.sim.js'), simPath);
+  const before = readFileSync(simPath, 'utf8');
+  const sceneCount = (() => { const s = loadSim(simPath); return s.S.nodes(s.def).length; })();
+  const srv = await startServer({ simPath, port: 0, host: '127.0.0.1' });
+  let close;
+  try {
+    const { send, evaluate, errors, requests, close: closeChrome } = await openChrome();
+    close = closeChrome;
+    await send('Page.navigate', { url: srv.url });
+    await waitFor(() => evaluate(`document.querySelectorAll('#tree .node').length > 0`), 'scenario tree (live)');
+    await assertNoRemoteRequests(evaluate, requests, new URL(srv.url).origin);
+    assert.equal(await evaluate(`document.querySelectorAll('#tree .node').length`), sceneCount);
+
+    // Pick a leaf (it ends at its last step), act live, and save the branch under it.
+    const leafTitle = await evaluate(`(() => { const n = [...document.querySelectorAll('#tree .node:not(.goto-stub)')].find((b) => b.textContent.includes('Read note, reply, and finish cleanly')); n.click(); return n.querySelector('.ntitle').textContent; })()`);
+    assert.equal(leafTitle, 'Read note, reply, and finish cleanly');
+    await evaluate(`(() => { document.getElementById('promptText').value = 'Anything else?'; document.getElementById('promptForm').requestSubmit(); document.getElementById('endTurn').click(); })()`);
+    const box = await evaluate(`({ box: document.getElementById('branchBox').hidden, form: document.getElementById('saveBranchForm').hidden, hint: document.getElementById('branchHint').textContent })`);
+    assert.equal(box.box, false);
+    assert.equal(box.form, false, 'the live page offers Save to sim');
+    assert.match(box.hint, /^Save writes it into the sim file as the last child of "Read note, reply, and finish cleanly"/);
+
+    // Saving with no title is refused in the page, and nothing is written.
+    await evaluate(`document.getElementById('saveBranchForm').requestSubmit()`);
+    assert.match(await evaluate(`document.getElementById('saveStatus').textContent`), /Name the branch/);
+    assert.equal(readFileSync(simPath, 'utf8'), before);
+
+    await evaluate(`(() => { document.getElementById('branchTitle').value = 'Saved from the page'; document.getElementById('saveBranchForm').requestSubmit(); })()`);
+    const status = await waitFor(async () => {
+      const t = await evaluate(`document.getElementById('saveStatus').hidden ? '' : document.getElementById('saveStatus').textContent`);
+      return /^(Saved|Not saved)/.test(t) ? t : null;
+    }, 'save status');
+    assert.match(status, /^Saved "Saved from the page" under "Read note, reply, and finish cleanly"; the check finds 1 gap:leaf "Saved from the page" checks no requirement$/);
+
+    const after = readFileSync(simPath, 'utf8');
+    assert.match(after, /scene\('Saved from the page', \[\n\s+user\('Anything else\?'\),\n\s+stop\(\),\n\s+\]\)/);
+    const saved = loadSim(simPath);
+    assert.ok(saved.S.nodes(saved.def).some((n) => n.pathKey.endsWith('Read note, reply, and finish cleanly > Saved from the page')));
+
+    // The page reloaded the sim: one more scene in the tree, the new one selected, no live steps left.
+    await waitFor(() => evaluate(`document.querySelectorAll('#tree .node').length === ${sceneCount + 1}`), 'tree with the saved scene');
+    assert.equal(await evaluate(`document.querySelector('#tree .node.on .ntitle').textContent`), 'Saved from the page');
+    assert.equal(await evaluate(`document.getElementById('branchBox').hidden`), true);
+    assert.deepEqual(readdirSync(dir).filter((f) => f.endsWith('.tmp')), [], 'no temp file left behind');
+
+    assert.deepEqual(errors, [], `console errors:\n${errors.join('\n')}`);
+  } finally {
+    try { await close?.(); } finally {
+      try { await srv.close(); } finally {
+        rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+      }
+    }
+  }
+});
+
+test('the scenario rail stays left of the main pane at a narrow viewport', { skip, timeout: 60000 }, async () => {
+  const built = spawnSync(process.execPath, ['bin/rehearsal.mjs', 'build', 'examples/mail/mail.sim.js'], { cwd: ROOT, encoding: 'utf8' });
+  assert.equal(built.status, 0, `build failed: ${built.stderr}`);
+  const { send, evaluate, errors, close } = await openChrome();
+  try {
+    await send('Emulation.setDeviceMetricsOverride', { width: 600, height: 800, deviceScaleFactor: 1, mobile: false });
+    await send('Page.navigate', { url: pathToFileURL(PAGE).href });
+    await waitFor(() => evaluate(`document.querySelectorAll('#tree .node').length > 0`), 'scenario tree');
+    const g = await evaluate(`(() => { const r = document.querySelector('.rail').getBoundingClientRect(); const m = document.querySelector('.main').getBoundingClientRect(); return { railLeft: r.left, railRight: r.right, railBottom: r.bottom, mainLeft: m.left, mainTop: m.top }; })()`);
+    assert.ok(g.railLeft < g.mainLeft, `rail (left ${g.railLeft}) must be left of the main pane (left ${g.mainLeft})`);
+    assert.ok(g.railRight <= g.mainLeft + 1, 'rail must not overlap the main pane');
+    assert.ok(g.railBottom > g.mainTop, `rail must not be stacked above the main pane (rail bottom ${g.railBottom}, main top ${g.mainTop})`);
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
+  }
+});
+
+test('reviewPaths group a happy scene with its error paths in the rail and the filter', { skip, timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-paths-'));
+  const simPath = join(dir, 'paths.sim.js');
+  const src = readFileSync(join(ROOT, 'examples/mini-mail/mini-mail.sim.js'), 'utf8');
+  assert.ok(src.includes('\n  scenes: {'));
+  writeFileSync(simPath, src.replace('\n  scenes: {', `
+  reviewPaths: [
+    { title: 'Mail flow', happy: 'Read note, reply, and finish cleanly', errors: ['Export notes via async MCP Task'] },
+  ],
+  scenes: {`));
+  const built = spawnSync(process.execPath, [join(ROOT, 'bin/rehearsal.mjs'), 'build', simPath], { cwd: dir, encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr);
+  const out = join(dir, 'out', readdirSync(join(dir, 'out')).find(f => f.endsWith('.html')));
+  const { send, evaluate, errors, close } = await openChrome();
+  try {
+    await send('Page.navigate', { url: pathToFileURL(out).href });
+    await waitFor(() => evaluate("document.querySelectorAll('#tree .node').length > 0"), 'scenario tree');
+    // Every scene is still in the rail, the error paths start closed, and the group is a filter option.
+    assert.equal(await evaluate("document.querySelectorAll('#tree .node').length"), await evaluate('AgentSim.nodes(AgentSim.sim).length'));
+    assert.equal(await evaluate("document.querySelectorAll('#tree .error-paths').length"), 1);
+    assert.equal(await evaluate("document.querySelectorAll('#tree .error-paths[open]').length"), 0);
+    assert.equal(await evaluate("[...document.querySelectorAll('#scenarioFilter option')].some(o => o.text === 'Mail flow')"), true);
+    // The happy path opens first; filtering to the group lists only its scenes, the error scene under Error paths.
+    assert.match(await evaluate("document.querySelector('#path').textContent"), /Read note, reply, and finish cleanly[^›]*$/);
+    await evaluate(`(() => {
+      const select = document.querySelector('#scenarioFilter');
+      select.value = [...select.options].find(o => o.text === 'Mail flow').value;
+      select.dispatchEvent(new Event('change'));
+    })()`);
+    assert.equal(await evaluate("document.querySelectorAll('#tree .node').length"), 2);
+    await evaluate("document.querySelector('#tree summary').click()");
+    await evaluate("document.querySelector('#tree details .node').click()");
+    assert.match(await evaluate("document.querySelector('#path').textContent"), /Export notes via async MCP Task$/);
+    assert.deepEqual(errors, [], `console errors:\n${errors.join('\n')}`);
+  } finally {
+    await close();
+  }
+});
+
+test('Tools & skills tab renders agent definitions, stacked canonical payloads, and skill frontmatter/body', { skip, timeout: 60000 }, async () => {
+  const miniSim = join(ROOT, 'examples/mini-mail/mini-mail.sim.js');
+  const miniPage = join(ROOT, 'out/mini-mail.html');
+  const built = spawnSync(process.execPath, ['bin/rehearsal.mjs', 'build', 'examples/mini-mail/mini-mail.sim.js'], { cwd: ROOT, encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr);
+  const { S, def } = loadSim(miniSim);
+  const { send, evaluate, errors, close } = await openChrome();
+  try {
+    await send('Page.navigate', { url: pathToFileURL(miniPage).href });
+    await waitFor(() => evaluate("!!document.querySelector('#tabTools')"), 'Tools & skills tab');
+
+    await evaluate("document.querySelector('#tabTools').click()");
+    await waitFor(() => evaluate("!document.querySelector('#viewTools').hidden && document.querySelectorAll('#viewTools .tools-entry').length > 0"), 'Tools & skills view');
+    assert.equal(await evaluate("document.querySelector('#viewReplay').hidden"), true);
+    assert.equal(await evaluate("document.querySelectorAll('#viewTools [data-catalog-kind=\"tool\"]').length"), Object.keys(def.tools).length);
+    assert.equal(await evaluate("document.querySelectorAll('#viewTools [data-catalog-kind=\"skill\"]').length"), Object.keys(def.skills).length);
+
+    // Select read_notes and verify stacked canonical input/output payloads.
+    await evaluate("document.querySelector('#viewTools [data-catalog-name=\"read_notes\"]').click()");
+    const toolView = await evaluate(`(() => {
+      const inp = document.querySelector('[data-tools-input]').getBoundingClientRect();
+      const out = document.querySelector('[data-tools-output]').getBoundingClientRect();
+      return {
+        name: document.querySelector('[data-tools-name]').textContent,
+        kind: document.querySelector('[data-tools-kind]').textContent,
+        exposure: document.querySelector('[data-tools-exposure]').textContent,
+        inputText: document.querySelector('[data-tools-input]').textContent,
+        outputText: document.querySelector('[data-tools-output]').textContent,
+        outputSource: document.querySelector('[data-tools-output-source]').textContent,
+        stacked: out.top >= inp.bottom,
+        highlighted: !!document.querySelector('[data-tools-input] .json-key'),
+      };
+    })()`);
+    assert.equal(toolView.name, 'read_notes');
+    assert.equal(toolView.kind, 'Tool');
+    assert.match(toolView.exposure, /mcp__mini_mail__read_notes/);
+    assert.match(toolView.inputText, /"unread_only": true/);
+    assert.ok(toolView.outputText.length > 2);
+    assert.match(toolView.outputSource, /^from "/);
+    assert.equal(toolView.stacked, true, 'Canonical output must stack below canonical input');
+    assert.equal(toolView.highlighted, true, 'Canonical JSON should be syntax-highlighted');
+
+    // Copy button next to tool name copies the tool name and shows copied state.
+    const copied = await evaluate(`(async () => {
+      const btn = document.querySelector('[data-copy-name]');
+      btn.click();
+      await new Promise(r => setTimeout(r, 30));
+      return { name: btn.dataset.copyName, copied: btn.classList.contains('copied') };
+    })()`);
+    assert.equal(copied.name, 'read_notes');
+    assert.equal(copied.copied, true);
+
+    // Select export_notes (async tool).
+    await evaluate("document.querySelector('#viewTools [data-catalog-name=\"export_notes\"]').click()");
+    assert.equal(await evaluate("document.querySelector('[data-tools-kind]').textContent"), 'Async tool');
+
+    // Select triage skill and verify catalog entry, frontmatter, and loaded body.
+    await evaluate("document.querySelector('#viewTools [data-catalog-name=\"triage\"]').click()");
+    const skillView = await evaluate(`({
+      name: document.querySelector('[data-tools-name]').textContent,
+      kind: document.querySelector('[data-tools-kind]').textContent,
+      exposure: document.querySelector('[data-tools-exposure]').textContent,
+      frontmatter: document.querySelector('[data-tools-frontmatter]').textContent,
+      body: document.querySelector('[data-tools-body]').textContent,
+    })`);
+    assert.equal(skillView.name, 'triage');
+    assert.equal(skillView.kind, 'Skill');
+    assert.match(skillView.exposure, /^\/mini_mail:triage — /);
+    assert.match(skillView.frontmatter, /name: triage/);
+    assert.match(skillView.body, /# Triage Skill/);
+
+    // Default order is A -> Z; clicking the sort icon toggles Z -> A and back.
+    const alphaOrder = await evaluate(`[...document.querySelectorAll('#viewTools [data-catalog-kind="tool"]')].map(b => b.dataset.catalogName)`);
+    assert.deepEqual(alphaOrder, [...Object.keys(def.tools)].sort((a, b) => a.localeCompare(b)));
+
+    const descOrder = await evaluate(`(() => {
+      document.querySelector('#toolsSort').click();
+      return [...document.querySelectorAll('#viewTools [data-catalog-kind="tool"]')].map(b => b.dataset.catalogName);
+    })()`);
+    assert.deepEqual(descOrder, [...Object.keys(def.tools)].sort((a, b) => b.localeCompare(a)));
+
+    const backToAlpha = await evaluate(`(() => {
+      document.querySelector('#toolsSort').click();
+      return [...document.querySelectorAll('#viewTools [data-catalog-kind="tool"]')].map(b => b.dataset.catalogName);
+    })()`);
+    assert.deepEqual(backToAlpha, [...Object.keys(def.tools)].sort((a, b) => a.localeCompare(b)));
+
+    // Search filters tools and skills and updates section count.
+    const filtered = await evaluate(`(() => {
+      const inp = document.querySelector('#toolsSearch');
+      inp.value = 'spill';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      return {
+        tools: [...document.querySelectorAll('#viewTools [data-catalog-kind="tool"]')].map(b => b.dataset.catalogName),
+        skills: [...document.querySelectorAll('#viewTools [data-catalog-kind="skill"]')].map(b => b.dataset.catalogName),
+        headings: [...document.querySelectorAll('#viewTools .tools-lists h2')].map(h => h.textContent),
+      };
+    })()`);
+    assert.deepEqual(filtered.tools, ['export_notes']);
+    assert.deepEqual(filtered.skills, []);
+    assert.equal(filtered.headings[0], `Tools (1/${Object.keys(def.tools).length})`);
+
+    // Protocol tab renders current standards, legacy standards, and unsupported-by-simulator tables.
+    await evaluate("document.querySelector('#tabProtocol').click()");
+    await waitFor(() => evaluate("!document.querySelector('#viewProtocol').hidden && !!document.querySelector('[data-proto-era]')"), 'Protocol view');
+    const proto = await evaluate(`({
+      replayHidden: document.querySelector('#viewReplay').hidden,
+      toolsHidden: document.querySelector('#viewTools').hidden,
+      bodyClass: document.body.classList.contains('is-protocol'),
+      currentRows: document.querySelectorAll('[data-proto-current] tbody tr').length,
+      currentLinks: document.querySelectorAll('[data-proto-current] a[href^="https://"]').length,
+      currentText: document.querySelector('[data-proto-current]').textContent,
+      legacyText: document.querySelector('[data-proto-legacy]').textContent,
+      harnessRows: document.querySelectorAll('[data-proto-harnesses] tbody tr').length,
+      harnessText: document.querySelector('[data-proto-harnesses]').textContent,
+      unsupportedRows: document.querySelectorAll('[data-proto-unsupported] tbody tr').length,
+    })`);
+    assert.equal(proto.replayHidden, true);
+    assert.equal(proto.toolsHidden, true);
+    assert.equal(proto.bodyClass, true);
+    assert.ok(proto.currentRows >= 3);
+    assert.equal(proto.currentLinks, proto.currentRows, 'every current standard row links to its spec URL');
+    assert.match(proto.currentText, /SEP-2663/);
+    assert.match(proto.currentText, /SEP-3415/);
+    assert.match(proto.legacyText, /only current standards/);
+    assert.equal(proto.harnessRows, Object.keys(S.harnesses).length, 'renders all harnesses without switching');
+    assert.match(proto.harnessText, /Claude Code/);
+    assert.match(proto.harnessText, /Antigravity/);
+    assert.ok(proto.unsupportedRows >= 3);
+
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
+  }
+});
+
+test('an antigravity backgroundWatch renders the background task and the wake it causes', { skip, timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-agy-watch-'));
+  const simPath = join(dir, 'agy-watch.sim.js');
+  writeFileSync(simPath, `const { start, stop, push, say, backgroundWatch, expect } = AgentSim.steps;
+const scene = AgentSim.scene;
+AgentSim.define({ name: 'agy-watch', server: 'watchy', requirements: { A: 'a' },
+  mcp: { implements: ['A'], versions: ['2026-07-28'] },
+  events: { tick: { implements: ['A'], doc: 'a tick' } },
+  worlds: { W: () => ({}) },
+  tools: { t: { implements: ['A'], doc: 'd', run() { return 1; } } },
+  scenes: { W: [scene('Watcher wakes the idle session', [start('s'), backgroundWatch('tick', { command: 'curl -N http://localhost/api/v1/events | head -n 1' }), stop(), push('tick', 'one'), say('woke'), expect('A', 'ok', () => true)])] } });`, 'utf8');
+  try {
+    const built = spawnSync(process.execPath, ['bin/rehearsal.mjs', 'build', simPath], { cwd: ROOT, encoding: 'utf8' });
+    assert.equal(built.status, 0, built.stderr);
+    const page = join(ROOT, 'out/agy-watch.html');
+    const { send, evaluate, errors, close } = await openChrome();
+    try {
+      await send('Page.navigate', { url: `${pathToFileURL(page).href}?harness=antigravity` });
+      await waitFor(() => evaluate("document.querySelectorAll('#tree .node').length > 0"), 'scenario tree');
+      await evaluate("(() => { const ns = [...document.querySelectorAll('#tree .node:not(.goto-stub)')]; ns[ns.length - 1].click(); })()");
+      const rows = await waitFor(() => evaluate("(() => { const t = document.getElementById('rows').textContent; return t.includes('background task w1') ? t : null; })()"), 'the watcher row');
+      assert.match(rows, /Ran command: curl -N http:\/\/localhost\/api\/v1\/events/);
+      assert.match(rows, /Background task w1 finished/);
+      assert.match(rows, /background watcher/);
+      assert.deepEqual(errors, [], `console errors:\n${errors.join('\n')}`);
+    } finally {
+      await close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(join(ROOT, 'out/agy-watch.html'), { force: true });
+  }
+});
+
+test('a Claude Code Monitor watcher is drawn as the Monitor tool call, and a service actor stays out of the terminal', { skip, timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-cc-watch-'));
+  const simPath = join(dir, 'cc-watch.sim.js');
+  writeFileSync(simPath, `const { start, stop, push, say, rest, authorize, backgroundWatch, expect } = AgentSim.steps;
+const scene = AgentSim.scene;
+AgentSim.define({ name: 'cc-watch', server: 'watchy', requirements: { A: 'a' },
+  mcp: { implements: ['A'], versions: ['2026-07-28'], auth: { issuer: 'https://login.example' }, transports: { stdio: false } },
+  events: { tick: { implements: ['A'], doc: 'a tick' } },
+  worlds: { W: () => ({}) },
+  rest: { 'POST /runs': { implements: ['A'], doc: 'start', auth: true, run(s, req, ctx) { return { by: ctx.principal.subject }; } } },
+  tools: { t: { implements: ['A'], doc: 'd', run() { return 1; } } },
+  scenes: { W: [scene('Monitor and a service', [start('s'),
+    backgroundWatch('tick', { via: 'monitor', command: 'curl -N http://localhost/api/v1/events', description: 'watch ledger events' }),
+    backgroundWatch('tick', { via: 'hook', command: 'curl -N http://localhost/api/v1/events | head -n 1', name: 'h1' }),
+    authorize({ server: 'https://x.example/mcp', scope: 'run', actor: 'runner', principal: { subject: 'svc-runner' }, prm: { authorization_servers: ['https://login.example'] }, as: { issuer: 'https://login.example', client_id_metadata_document_supported: true } }),
+    rest('POST /runs', {}, { actor: 'runner' }),
+    stop(), push('tick', 'one'), expect('A', 'ok', () => true)])] } });`, 'utf8');
+  try {
+    const built = spawnSync(process.execPath, ['bin/rehearsal.mjs', 'build', simPath], { cwd: ROOT, encoding: 'utf8' });
+    assert.equal(built.status, 0, built.stderr);
+    const page = join(ROOT, 'out/cc-watch.html');
+    const { send, evaluate, errors, close } = await openChrome();
+    try {
+      await send('Page.navigate', { url: `${pathToFileURL(page).href}?harness=claude-code` });
+      await waitFor(() => evaluate("document.querySelectorAll('#tree .node').length > 0"), 'scenario tree');
+      await evaluate("(() => { const ns = [...document.querySelectorAll('#tree .node:not(.goto-stub)')]; ns[ns.length - 1].click(); })()");
+      const user = await waitFor(() => evaluate("(() => { const t = [...document.querySelectorAll('#rows .cell.user')].map((c) => c.textContent).join('\\n'); return t.includes('Monitor') ? t : null; })()"), 'the monitor row');
+      assert.match(user, /Monitor\(.*curl -N http:\/\/localhost\/api\/v1\/events/s);
+      assert.match(user, /watch ledger events/);
+      assert.match(user, /asyncRewake/);
+      assert.doesNotMatch(user, /Ran command/);
+      assert.doesNotMatch(user, /svc-runner|runner/, 'the service\'s sign-in and REST call are not in the agent terminal');
+      const rows = await evaluate("document.getElementById('rows').textContent");
+      assert.match(rows, /runner/, 'but they are shown, in the actor band');
+      assert.deepEqual(errors, [], `console errors:\n${errors.join('\n')}`);
+    } finally {
+      await close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(join(ROOT, 'out/cc-watch.html'), { force: true });
+  }
+});
+
+test('a scene that calls start() below the root shows the warning on the scene', { skip, timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-nested-start-'));
+  const simPath = join(dir, 'nested-start.sim.js');
+  writeFileSync(simPath, `const { start, stop, say } = AgentSim.steps;
+const scene = AgentSim.scene;
+AgentSim.define({ name: 'nested-start', server: 'x', requirements: { A: 'a' }, worlds: { W: () => ({}) },
+  scenes: { W: [scene('Ana creates', [start('ana'), say('hi'), stop()], [scene('Kim claims', [start('kim'), say('hi'), stop()])])] } });`, 'utf8');
+  try {
+    const built = spawnSync(process.execPath, ['bin/rehearsal.mjs', 'build', simPath], { cwd: ROOT, encoding: 'utf8' });
+    assert.equal(built.status, 0, built.stderr);
+    const page = join(ROOT, 'out/nested-start.html');
+    const { send, evaluate, errors, close } = await openChrome();
+    try {
+      await send('Page.navigate', { url: pathToFileURL(page).href });
+      await waitFor(() => evaluate("document.querySelectorAll('#tree .node').length > 0"), 'scenario tree');
+      await evaluate("(() => { const ns = [...document.querySelectorAll('#tree .node:not(.goto-stub)')]; ns[ns.length - 1].click(); })()");
+      const warn = await waitFor(() => evaluate("(() => { const w = [...document.querySelectorAll('#rows [data-scene-warn]')].map((e) => e.textContent).join('\\n'); return w || null; })()"), 'the scene warning');
+      assert.match(warn, /Ana creates > Kim claims/);
+      assert.match(warn, /scenario inside a scenario/);
+      assert.deepEqual(errors, [], `console errors:\n${errors.join('\n')}`);
+    } finally {
+      await close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(join(ROOT, 'out/nested-start.html'), { force: true });
+  }
+});
+
+test('Review next starts playing; Space pauses and resumes; arrows step; typing fields ignore the keys (#11273)', { skip, timeout: 60000 }, async () => {
+  const built = spawnSync(process.execPath, ['bin/rehearsal.mjs', 'build', SIM], { cwd: ROOT, encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr);
+  const { send, evaluate, errors, close } = await openChrome();
+  const key = (k, target = 'document') => evaluate(`${target}.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true }))`);
+  const label = () => evaluate("document.getElementById('play').textContent");
+  const pos = () => evaluate("Number(document.getElementById('slider').value)");
+  try {
+    await send('Page.navigate', { url: pathToFileURL(PAGE).href });
+    await waitFor(() => evaluate("document.querySelectorAll('#tree .node').length > 0"), 'scenario tree');
+    // Picking a scene from the menu keeps today's behaviour: it opens paused.
+    await evaluate("document.querySelector('#tree .node:not(.goto-stub)').click()");
+    await sleep(500);
+    assert.equal(await label(), 'Play', 'a scene picked from the menu is paused');
+    // Space plays and pauses.
+    await key(' ');
+    assert.equal(await label(), 'Pause', 'Space starts playback');
+    await key(' ');
+    assert.equal(await label(), 'Play', 'Space pauses it');
+    // Arrows step one step and pause.
+    await evaluate("document.getElementById('first').click()");
+    const p0 = await pos();
+    await key('ArrowRight');
+    assert.equal(await pos(), p0 + 1);
+    await key('ArrowLeft');
+    assert.equal(await pos(), p0);
+    // Keys typed into a note or answer field do nothing.
+    await key(' ', "document.getElementById('flagPopText')");
+    await key('ArrowRight', "document.getElementById('flagPopText')");
+    assert.equal(await label(), 'Play', 'Space in a text field does not play');
+    assert.equal(await pos(), p0, 'an arrow in a text field does not step');
+    // Review next opens the next scene and plays at once.
+    await evaluate("(() => { const s = document.getElementById('slider'); s.value = s.max; s.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    const hasNext = await waitFor(() => evaluate("!!document.getElementById('btnReviewNext')"), 'the Review next button');
+    assert.ok(hasNext);
+    await evaluate("document.getElementById('btnReviewNext').click()");
+    assert.equal(await label(), 'Pause', 'Review next starts playing straight away');
+    assert.deepEqual(errors, [], `console errors:\n${errors.join('\n')}`);
+  } finally {
+    await close();
+  }
+});
+
+test('the demo view keeps a running Monitor/hook watcher visible and marks the moment it fires (#11274)', { skip, timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-watch-ind-'));
+  const simPath = join(dir, 'watch-ind.sim.js');
+  writeFileSync(simPath, `const { start, stop, push, say, backgroundWatch, expect } = AgentSim.steps;
+const scene = AgentSim.scene;
+AgentSim.define({ name: 'watch-ind', server: 'watchy', requirements: { A: 'a' },
+  mcp: { implements: ['A'], versions: ['2026-07-28'], transports: { stdio: false } },
+  events: { tick: { implements: ['A'], doc: 'a tick' }, tock: { implements: ['A'], doc: 'a tock' } },
+  worlds: { W: () => ({}) },
+  tools: { t: { implements: ['A'], doc: 'd', run() { return 1; } } },
+  scenes: { W: [scene('Watchers', [start('s'),
+    backgroundWatch('tick', { via: 'monitor', command: 'curl -N http://localhost/api/v1/events', description: 'watch ledger events' }),
+    backgroundWatch('tock', { via: 'hook', command: 'curl -N http://localhost/api/v1/events | head -n 1', name: 'h1' }),
+    say('running a job'),
+    push('tick', 'one'),
+    say('still going'),
+    push('tock', 'two'),
+    say('done'), stop(), expect('A', 'ok', () => true)])] } });`, 'utf8');
+  try {
+    const built = spawnSync(process.execPath, ['bin/rehearsal.mjs', 'build', simPath], { cwd: ROOT, encoding: 'utf8' });
+    assert.equal(built.status, 0, built.stderr);
+    const page = join(ROOT, 'out/watch-ind.html');
+    const { send, evaluate, errors, close } = await openChrome();
+    const ind = () => evaluate("[...document.querySelectorAll('#rows .demo-watchers .demo-watcher')].map((e) => e.textContent.trim() + '|' + e.className).join('\\n')");
+    const goTo = async (n) => {
+      await evaluate(`(() => { const s = document.getElementById('slider'); s.value = ${n}; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+      await waitFor(() => evaluate(`window.__REHEARSAL_DEMO_POS__ === ${n}`), `position ${n}`);
+    };
+    try {
+      await send('Page.navigate', { url: `${pathToFileURL(page).href}?harness=claude-code#demo` });
+      await waitFor(() => evaluate("document.querySelectorAll('#tree .node').length > 0"), 'scenario tree');
+      await evaluate("document.querySelector('#tree .node:not(.goto-stub)').click()");
+      await waitFor(() => evaluate('window.__REHEARSAL_DEMO_TOTAL__ > 0'), 'total');
+      await goTo(2);
+      assert.equal(await ind(), '', 'no indicator before a watcher starts');
+      await goTo(3);
+      const one = await ind();
+      assert.match(one, /Monitor w1 running: watch ledger events/);
+      assert.ok(await evaluate("!!document.querySelector('#rows .demo-footer .demo-status .demo-watcher')"), 'the indicator sits in the footer status row, as in Claude Code (#11278)');
+      await goTo(4);
+      const two = await ind();
+      assert.match(two, /Monitor w1 running/);
+      assert.match(two, /asyncRewake hook h1 running/);
+      await goTo(5); // a say step: both still running
+      assert.match(await ind(), /Monitor w1 running[\s\S]*hook h1 running/);
+      await goTo(6); // push tick: the Monitor fires
+      const fired = await ind();
+      assert.match(fired, /Monitor w1 fired/);
+      assert.match(fired, /hook h1 running/);
+      assert.ok(await evaluate("!!document.querySelector('#rows [data-watch-fired=\"w1\"]')"), 'a trigger mark in the transcript');
+      await goTo(7);
+      const after = await ind();
+      assert.doesNotMatch(after, /Monitor w1/, 'the finished Monitor leaves the indicator');
+      assert.match(after, /hook h1 running/);
+      await goTo(8);
+      assert.match(await ind(), /hook h1 fired/);
+      assert.deepEqual(errors, [], `console errors:\n${errors.join('\n')}`);
+    } finally {
+      await close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(join(ROOT, 'out/watch-ind.html'), { force: true });
+  }
+});
+
+test('Approve full path is disabled while a scene on the path has feedback, and names the scenes (#11275)', { skip, timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-approve-fb-'));
+  const simPath = join(dir, 'approve-fb.sim.js');
+  writeFileSync(simPath, `const { start, stop, say, expect } = AgentSim.steps;
+const scene = AgentSim.scene;
+AgentSim.define({ name: 'approve-fb', server: 'x', requirements: { A: 'a' },
+  mcp: { implements: ['A'] }, worlds: { W: () => ({}) },
+  scenes: { W: [scene('Root', [start('s'), say('hi'), stop()], [scene('Child', [say('more'), stop(), expect('A', 'ok', () => true)])])] } });`, 'utf8');
+  try {
+    const built = spawnSync(process.execPath, ['bin/rehearsal.mjs', 'build', simPath], { cwd: ROOT, encoding: 'utf8' });
+    assert.equal(built.status, 0, built.stderr);
+    const page = join(ROOT, 'out/approve-fb.html');
+    const { send, evaluate, errors, close } = await openChrome();
+    const KEY = 'rehearsal-review:approve-fb';
+    const open = async (paths) => {
+      await send('Page.navigate', { url: pathToFileURL(page).href });
+      await waitFor(() => evaluate("document.querySelectorAll('#tree .node').length > 0"), 'scenario tree');
+      await evaluate(`localStorage.setItem(${JSON.stringify(KEY)}, JSON.stringify({ version: 1, paths: ${JSON.stringify(paths)} }))`);
+      await send('Page.navigate', { url: pathToFileURL(page).href });
+      await waitFor(() => evaluate("document.querySelectorAll('#tree .node').length > 0"), 'scenario tree');
+      await evaluate("(() => { const ns = [...document.querySelectorAll('#tree .node:not(.goto-stub)')]; ns[ns.length - 1].click(); })()");
+      await waitFor(() => evaluate("!!document.getElementById('btnApproveFullPath')"), 'the approve button');
+    };
+    const stored = () => evaluate(`localStorage.getItem(${JSON.stringify(KEY)})`);
+    try {
+      const fb = { 'W::Root': { status: 'needs_change', note: 'fix the greeting', traceHash: 'x' }, 'W::Root > Child': { status: 'question', note: 'why two turns?', traceHash: 'x' } };
+      await open(fb);
+      assert.equal(await evaluate("document.getElementById('btnApproveFullPath').disabled"), true, 'disabled with feedback on the path');
+      const foot = await evaluate("document.getElementById('ledgerFoot').textContent");
+      assert.match(foot, /2 scenes on this path have feedback to address/);
+      assert.match(foot, /Root/);
+      assert.match(foot, /Child/);
+      const before = await stored();
+      await evaluate("document.getElementById('btnApproveFullPath').click()");
+      assert.equal(await stored(), before, 'a click on the disabled button changes nothing');
+      // A note alone (on an otherwise unreviewed scene) counts too.
+      await open({ 'W::Root > Child': { status: 'unreviewed', note: 'check later' } });
+      assert.equal(await evaluate("document.getElementById('btnApproveFullPath').disabled"), true, 'a note disables it');
+      assert.match(await evaluate("document.getElementById('ledgerFoot').textContent"), /1 scene on this path has feedback to address/);
+      // No feedback: the button works as before.
+      await open({});
+      assert.equal(await evaluate("document.getElementById('btnApproveFullPath').disabled"), false);
+      await evaluate("document.getElementById('btnApproveFullPath').click()");
+      const saved = JSON.parse(await waitFor(() => evaluate(`localStorage.getItem(${JSON.stringify(KEY)})`), 'the saved review'));
+      assert.equal(saved.paths['W::Root'].status, 'approved');
+      assert.equal(saved.paths['W::Root > Child'].status, 'approved');
+      assert.deepEqual(errors, [], `console errors:\n${errors.join('\n')}`);
+    } finally {
+      await close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(join(ROOT, 'out/approve-fb.html'), { force: true });
+  }
+});

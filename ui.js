@@ -1,0 +1,1873 @@
+// Replay page. Reads AgentSim.sim, replays a scenario, and lets the viewer act from any step.
+// Supports live SSE reload, multi-harness switching, and per-path review state.
+(function () {
+  const S = AgentSim;
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const isLive = !!window.__REHEARSAL_LIVE__;
+  const urlParams = new URLSearchParams(location.search);
+  const isRecordMode = urlParams.get('record') === '1';
+  if (isRecordMode) document.body.classList.add('is-record');
+
+  let def = S.sim;
+  let harnessId = urlParams.get('harness') || def.harness || 'claude-code';
+  // Harness selection (mode / surface / version) layered over the sim's def.harnessOptions.
+  // Empty = take the sim's value, then the adapter default.
+  const pageSel = { mode: urlParams.get('mode') || '', surface: urlParams.get('surface') || '', version: urlParams.get('version') || '' };
+  const runOpts = () => ({ harness: harnessId, selection: pageSel });
+  const selection = () => S.selectionOf(def, runOpts());
+  const hLabel = () => (S.harnesses[harnessId] || S.harnesses['claude-code']).label;
+  const bannerHTML = (b) => `<b>${esc(b.glyph)} ${esc(b.title)}</b>`;
+  let ns = [];
+  let scenarios = [];
+  const expandedErrors = new Set();
+  let A = null;
+  let node = null;
+  let leaf = null;
+  let pos = 0;
+  let live = [];
+  let timer = null;
+  let typeTimer = null;
+  let typingState = null; // { kind: 'shell'|'prompt', text: string, shown: number, pressingEnter: boolean }
+  let filter = null;
+  let reviewState = { version: 1, paths: {} };
+  // Hash of the sim file this page runs (live only); the save endpoint refuses a stale one.
+  let simSha256 = window.__REHEARSAL_SIM_SHA256__ || null;
+
+  // Applies a server snapshot ({ ok, simSource, simSha256, review, updatedAt }) of the sim file.
+  function applySim(payload) {
+    if (payload.review) reviewState = payload.review;
+    if (!payload.ok) {
+      $('reloadError').textContent = `Live reload paused — sim error: ${payload.error}`;
+      $('reloadError').hidden = false;
+      return;
+    }
+    try {
+      new Function(payload.simSource)();
+      def = S.sim;
+      simSha256 = payload.simSha256 || null;
+      $('reloadError').hidden = true;
+      $('liveBadge').textContent = `updated ${new Date(payload.updatedAt).toLocaleTimeString()}`;
+      initModel(true);
+    } catch (err) {
+      $('reloadError').textContent = `Live reload error: ${err.message}`;
+      $('reloadError').hidden = false;
+    }
+  }
+
+  const storageKey = () => `rehearsal-review:${def.name || 'sim'}`;
+  const loadLocalReview = () => {
+    try {
+      const raw = localStorage.getItem(storageKey());
+      return raw ? JSON.parse(raw) : { version: 1, paths: {} };
+    } catch {
+      return { version: 1, paths: {} };
+    }
+  };
+  const saveLocalReview = () => {
+    try { localStorage.setItem(storageKey(), JSON.stringify(reviewState)); } catch {}
+  };
+
+  const leafOf = (n) => {
+    let l = n;
+    while (!l.leaf) l = ns.find((x) => x.parent === l);
+    return l;
+  };
+
+  const gotoTargetOf = (n) => {
+    if (!n || !n.leaf || !n.own || n.own.length !== 1 || n.own[0].kind !== 'goto') return null;
+    const tgt = n.own[0].target;
+    return ns.find((x) => x.title === tgt || x.id === tgt || x.pathKey === tgt) || null;
+  };
+
+  // Stamps: checks of approved scenes whose cited requirement was reworded since the approval.
+  let staleMemo = { review: null, A: null, list: [] };
+  const staleList = () => {
+    if (staleMemo.review !== reviewState || staleMemo.A !== A) staleMemo = { review: reviewState, A, list: A ? S.staleChecks(def, reviewState, A) : [] };
+    return staleMemo.list;
+  };
+  const staleOf = (n) => staleList().filter((x) => x.node === n.id);
+
+  const reviewStatusOf = (n) => {
+    if (!n) return null;
+    const rec = (reviewState.paths || {})[n.pathKey];
+    if (!rec) {
+      const target = gotoTargetOf(n);
+      if (target && target !== n) return reviewStatusOf(target);
+      return 'unreviewed';
+    }
+    if (rec.status === 'approved') return rec.traceHash !== A.hashes[n.id] ? 'changed' : staleOf(n).length ? 'needs_review' : 'approved';
+    if (rec.status === 'needs_change') return rec.traceHash === A.hashes[n.id] ? 'needs_change' : 'updated';
+    return rec.status || 'unreviewed';
+  };
+
+  function populateHeader() {
+    $('simName').textContent = def.name;
+    const sel = $('harnessSelect');
+    sel.innerHTML = Object.entries(S.harnesses)
+      .map(([id, h]) => `<option value="${esc(id)}" ${id === harnessId ? 'selected' : ''}>${esc(h.label)}</option>`)
+      .join('');
+    const h = S.harnesses[harnessId];
+    const cur = selection();
+    $('modeSelect').innerHTML = (h.modes || ['interactive']).map((m) => `<option value="${esc(m)}" ${m === cur.mode ? 'selected' : ''}>${esc(m)}</option>`).join('');
+    $('surfaceSelect').innerHTML = (h.surfaces || ['cli']).map((x) => `<option value="${esc(x)}" ${x === cur.surface ? 'selected' : ''}>${esc(x)}</option>`).join('');
+    $('versionInput').value = cur.version || '';
+    renderApi();
+    $('toolCost').textContent = `${Object.keys(def.tools || {}).length} tools, about ${S.toolCost(def, harnessId)} tokens of definitions`;
+    $('tool').innerHTML = Object.keys(def.tools || {}).map((n) => `<option>${esc(n)}</option>`).join('');
+    $('actions').innerHTML = Object.keys(def.actions || {}).map((n, i) => `<button type="button" id="action-${i}" data-action="${esc(n)}">${esc(n)}</button>`).join('');
+    fillArgs();
+  }
+
+  // The sim's MCP server as generated API docs. All data comes from AgentSim.apiSpec (engine.js).
+  function renderApi() {
+    const spec = S.apiSpec(def, runOpts());
+    const sc = (list) => (list.length
+      ? `<div class="sub">Exercised in ${list.map((x) => `<button type="button" class="jump" data-api-scene="${esc(x.id)}">${esc(x.title)}</button>`).join(' ')}</div>`
+      : '<div class="sub">Exercised in no scene</div>');
+    const pill = (t) => `<span class="pill">${esc(t)}</span>`;
+    const entry = (name, tags, body, e) => `<div class="api-entry" data-api-entry="${esc(name)}"><div><span class="api-name">${esc(name)}</span> ${tags.map(pill).join(' ')} ${chips(e.implements)}</div>${body}${sc(e.scenes)}</div>`;
+    const sect = (title, list, fn) => `<h3>${title} (${list.length})</h3>${list.length ? list.map(fn).join('') : '<div class="sub">none</div>'}`;
+    const caps = Object.entries(spec.capabilities).map(([k, v]) => `<span class="chip" title="${v ? 'declared' : 'not modelled / not declared'}">${v ? '' : '✗ '}${esc(k)}</span>`).join(' ');
+    $('apiSum').textContent = `MCP server docs · ${spec.server.name} · ${spec.tools.length} tools, ${spec.hooks.length} hooks, ${spec.skills.length} skills, ${spec.events.length} events`;
+    $('apiBody').innerHTML = `<div class="api-head"><b>${esc(spec.server.name)}</b> <span class="sub">${esc(spec.server.simName || '')}</span> ${pill(spec.harness)} ${caps}</div>`
+      + sect('Tools', spec.tools, (t) => entry(t.qualifiedName, [...(t.async ? ['async'] : []), ...(t.reportsProgress ? ['progress'] : []), ...((t.inputRequired || []).length || t.requestState ? [`input_required: ${(t.inputRequired || []).join(', ') || 'requestState'}`] : [])], `<div>${esc(t.doc)}</div><pre>input ${esc(JSON.stringify(t.example))}\nresult ${esc(t.resultShape ? JSON.stringify(t.resultShape) : 'not exercised')}</pre>`, t))
+      + (spec.tasks && spec.tasks.declared
+        ? `<h3>Tasks (${esc(spec.tasks.extension)})</h3><div class="sub">${esc(spec.tasks.methods.join(', '))} · ${esc(spec.harness)} follows tasks by ${esc(spec.tasks.delivery === 'poll' ? 'polling tasks/get' : 'an undocumented mechanism')} · async tools: ${esc(spec.tasks.tools.join(', '))}</div>`
+          // One row per task status with the scenes that reach it (not an .api-entry: statuses are not server entries).
+          + Object.entries(spec.tasks.statuses).map(([st, list]) => `<div class="api-task-status"><span class="api-name">${esc(st)}</span>${sc(list)}</div>`).join('')
+        : '')
+      + sect('Hooks', spec.hooks, (h) => entry(h.event, h.async ? ['async'] : [], '', h))
+      + sect('Skills', spec.skills, (k) => entry(k.name, [`~${k.tokens} tok`].concat(k.unlisted ? ['unlisted'] : []), `<div>${esc(k.summary)}</div><div class="sub">Body ~${k.tokens} tokens, loaded only when the skill is used</div><pre>${esc(k.uri)}\n${k.resources === 'dynamic' ? 'resources: dynamic' : k.resources.map((r) => `${r.path}  ${r.digest.slice(0, 19)}…  ${r.size} B`).join('\n')}</pre>${k.unsupportedHarnesses.length ? `<div class="warn" data-skill-warn="${esc(k.name)}">Not supported on: ${k.unsupportedHarnesses.map((x) => esc(x.label)).join(', ')}</div>` : ''}`, k))
+      + sect('Events', spec.events, (e) => entry(e.name, [], `<div>${esc(e.doc)}</div>`, e))
+      + (spec.resources.modelled
+        ? sect('Resources', [...spec.resources.entries, ...spec.resources.templates], (r) => entry(r.uri || r.uriTemplate, [r.uriTemplate ? 'template' : null, r.mimeType].filter(Boolean), `<div>${esc(r.title ? `${r.title}. ` : '')}${esc(r.description || '')}</div>`, r))
+        : '<h3>Resources (0)</h3><div class="sub">none</div>')
+      + (spec.subscriptions && spec.subscriptions.offer
+        ? `<h3>Subscriptions</h3><div class="sub">subscriptions/listen offers: ${esc(Object.entries(spec.subscriptions.offer).filter(([, v]) => v && (!Array.isArray(v) || v.length)).map(([k, v]) => (Array.isArray(v) ? `${k} (${v.join(', ')})` : k)).join(', ') || 'nothing')}</div>`
+        : '')
+      + (spec.transports
+        ? `<h3>Transports</h3><div class="sub">${esc([spec.transports.stdio ? 'stdio' : null, spec.transports.http ? `Streamable HTTP ${spec.transports.http.endpoint}` : null].filter(Boolean).join(', ') || 'none')}</div>`
+        : '')
+      + (spec.completions && spec.completions.modelled ? sect('Completions', spec.completions.entries, (c) => entry(`${c.ref.type === 'ref/resource' ? c.ref.uri : c.ref.name} ${c.argument}`, [], '<div>completion/complete</div>', c)) : '')
+      + (spec.deprecated && spec.deprecated.used.length
+        ? `<h3>Deprecated and removed (${spec.deprecated.used.length})</h3>${spec.deprecated.used.map((d) => `<div class="api-entry" data-api-deprecated="${esc(d.method)}"><div><span class="api-name">${esc(d.method)}</span> ${pill(d.status)} ${pill(d.level)}</div><div class="sub">${esc(d.feature)}: ${esc(d.note)}</div>${sc(d.scenes)}</div>`).join('')}`
+        : '')
+      + sect('Prompts', spec.prompts.entries, (p) => entry(p.command || p.name, p.arguments ? p.arguments.map((a) => `${a.name}${a.required ? '*' : ''}`) : [], `<div>${esc(p.title ? `${p.title}. ` : '')}${esc(p.description || '')}</div>`, p));
+    renderTools(spec);
+    renderRestApi(spec);
+    renderProtocol(spec);
+  }
+
+  function renderProtocol(spec) {
+    const el = $('viewProtocol');
+    const p = spec && spec.protocol;
+    if (!el || !p) return;
+    const hasLegacy = p.legacy.length > 0;
+    const eraLabel = !p.declared
+      ? 'No wire protocol declared'
+      : p.era === 'modern'
+        ? `Current · MCP ${p.versions.join(', ')}`
+        : p.era === 'dual'
+          ? `Dual-era · MCP ${p.versions.join(', ')}`
+          : `Legacy · MCP ${p.versions.join(', ')}`;
+    const eraCls = !p.declared ? 'muted' : hasLegacy ? 'legacy' : 'current';
+    const policyLabel = p.allowLegacy ? 'allowLegacy: true' : `Target: MCP ${p.target}`;
+    const summary = !p.declared
+      ? `This simulation models tools and hooks without a wire protocol layer (def.mcp). Add def.mcp to model MCP ${p.target}.`
+      : hasLegacy
+        ? `Models ${p.current.length} current standard${p.current.length === 1 ? '' : 's'} alongside ${p.legacy.length} legacy or deprecated item${p.legacy.length === 1 ? '' : 's'}.`
+        : `Targets MCP ${p.target} with ${p.current.length} current standard${p.current.length === 1 ? '' : 's'} and no legacy or deprecated items in use.`;
+    const activeChips = Object.entries(spec.capabilities || {}).filter(([, v]) => v).map(([k]) => `<span class="chip">${esc(k)}</span>`).join('');
+    const specLink = (x) => (x.url
+      ? `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer"><code>${esc(x.standard)}</code></a>`
+      : `<code>${esc(x.standard)}</code>`);
+    const currentRows = p.current.length
+      ? `<table class="proto-table"><thead><tr><th>Standard</th><th>Spec / ID</th><th>Version</th><th>Modelled in sim</th></tr></thead><tbody>${p.current.map((x) => `<tr><td><strong>${esc(x.name)}</strong></td><td>${specLink(x)}</td><td><span class="proto-badge current">${esc(x.version)}</span></td><td><code>${esc(x.detail)}</code></td></tr>`).join('')}</tbody></table>`
+      : '<div class="proto-empty">No current standards declared in this sim.</div>';
+    const legacyRows = p.legacy.length
+      ? `<table class="proto-table"><thead><tr><th>Standard</th><th>Spec / ID</th><th>Version</th><th>Status</th></tr></thead><tbody>${p.legacy.map((x) => `<tr><td><strong>${esc(x.name)}</strong></td><td>${specLink(x)}</td><td><span class="proto-badge ${x.status === 'removed' ? 'removed' : 'legacy'}">${esc(x.version)}</span></td><td class="sub">${esc(x.detail)}</td></tr>`).join('')}</tbody></table>`
+      : '<div class="proto-empty">None — this sim uses only current standards.</div>';
+    const statusCls = (s) => (s === 'yes' ? 'current' : s === 'partial' ? 'legacy' : s === 'no' ? 'removed' : 'muted');
+    const harnessHeaders = (p.harnessFeatureLabels || []).map((l) => `<th>${esc(l)}</th>`).join('');
+    const harnessRows = (p.harnesses || []).length
+      ? `<table class="proto-table"><thead><tr><th>Harness</th><th>Launch / surfaces</th><th>Tool naming</th>${harnessHeaders}</tr></thead><tbody>${p.harnesses.map((h) => {
+          const launchTxt = [h.launch.interactive, h.launch.headless].filter(Boolean).join(' · ');
+          const cells = h.features.map((f) => {
+            const pill = `<span class="proto-badge ${statusCls(f.status)}"${f.note ? ` title="${esc(f.note)}"` : ''}>${esc(f.status)}</span>`;
+            return `<td>${f.url ? `<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">${pill}</a>` : pill}</td>`;
+          }).join('');
+          return `<tr><td><strong>${esc(h.label)}</strong></td><td><code>${esc(launchTxt)}</code><div class="sub">${esc((h.surfaces || []).join(', '))}</div></td><td><code>${esc(h.toolNameExample)}</code></td>${cells}</tr>`;
+        }).join('')}</tbody></table>`
+      : '<div class="proto-empty">No harnesses registered.</div>';
+    const unsupportedRows = `<table class="proto-table"><thead><tr><th>Standard</th><th>Spec / ID</th><th>Version</th><th>Simulator status</th></tr></thead><tbody>${p.unsupported.map((x) => `<tr><td><strong>${esc(x.name)}</strong></td><td>${specLink(x)}</td><td><span class="proto-badge unsupported">${esc(x.version)}</span></td><td class="sub">${esc(x.detail)}</td></tr>`).join('')}</tbody></table>`;
+    el.innerHTML = `<section class="proto-hero ${hasLegacy ? '' : 'good'}"><div class="proto-hero-top"><span class="proto-badge ${eraCls}" data-proto-era>${esc(eraLabel)}</span><span class="proto-badge muted">${esc(policyLabel)}</span><span class="sub">Simulator target: MCP ${esc(p.target)}</span></div><p>${esc(summary)}</p>${activeChips ? `<div class="proto-meta">${activeChips}</div>` : ''}</section>`
+      + `<section class="proto-sec"><h2>Current standards in this sim (${p.current.length})</h2><div class="proto-card" data-proto-current>${currentRows}</div></section>`
+      + `<section class="proto-sec"><h2>Legacy standards in this sim (${p.legacy.length})</h2><div class="proto-card" data-proto-legacy>${legacyRows}</div></section>`
+      + `<section class="proto-sec"><h2>Simulated harness features (${(p.harnesses || []).length} harnesses)</h2><div class="proto-card" data-proto-harnesses>${harnessRows}</div></section>`
+      + `<section class="proto-sec"><h2>Not supported by simulator (${p.unsupported.length})</h2><div class="proto-card" data-proto-unsupported>${unsupportedRows}</div></section>`;
+  }
+
+  let latestSpec = null;
+  let selectedCatalog = null;
+  let toolsQuery = '';
+  let toolsSort = 'alpha';
+  let selectedApi = null;
+  let apiQuery = '';
+  let apiSort = 'alpha';
+
+  const sortIconSvg = (dir) => (dir === 'alpha-desc'
+    ? '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h10M3 8h7M3 12h4"/><path d="M12 13V7m0 0-2 2m2-2 2 2"/></svg>'
+    : '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h4M3 8h7M3 12h10"/><path d="M12 3v6m0 0-2-2m2 2 2-2"/></svg>');
+  const copyIconSvg = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M3.5 10.5h-1a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v1"/></svg>';
+  const copiedIconSvg = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5"/></svg>';
+
+  async function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try { await navigator.clipboard.writeText(text); return; } catch {}
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } finally { ta.remove(); }
+  }
+
+  function updateToolsSortButton() {
+    const btn = $('toolsSort');
+    if (!btn) return;
+    const desc = toolsSort === 'alpha-desc';
+    btn.dataset.sort = toolsSort;
+    btn.title = desc ? 'Sorted Z → A (click for A → Z)' : 'Sorted A → Z (click for Z → A)';
+    btn.setAttribute('aria-label', btn.title);
+    btn.innerHTML = sortIconSvg(toolsSort);
+  }
+
+  function sortCatalogItems(items) {
+    if (toolsSort === 'alpha-desc') return [...items].sort((a, b) => b.name.localeCompare(a.name));
+    return [...items].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  function renderToolsList(spec) {
+    const lists = $('viewTools').querySelector('.tools-lists');
+    if (!lists) return;
+    const q = toolsQuery.trim().toLowerCase();
+    const allTools = spec.tools || [];
+    const allSkills = spec.skills || [];
+    const matchTool = (t) => !q || `${t.name} ${t.qualifiedName || ''} ${t.doc || ''}`.toLowerCase().includes(q);
+    const matchSkill = (k) => !q || `${k.name} ${k.slashName || ''} ${k.summary || ''}`.toLowerCase().includes(q);
+    const tools = sortCatalogItems(allTools.filter(matchTool));
+    const skills = sortCatalogItems(allSkills.filter(matchSkill));
+    const countLabel = (shown, total) => (q ? `${shown}/${total}` : `${total}`);
+    const toolList = tools.length
+      ? `<ul>${tools.map((t) => `<li><button type="button" class="tools-entry" data-catalog-kind="tool" data-catalog-name="${esc(t.name)}" aria-pressed="${String(!!selectedCatalog && selectedCatalog.kind === 'tool' && selectedCatalog.name === t.name)}"><code>${esc(t.name)}</code>${t.doc ? `<span class="tools-desc">${esc(t.doc)}</span>` : ''}</button></li>`).join('')}</ul>`
+      : `<div class="tools-empty">${q ? 'No matching tools' : 'None'}</div>`;
+    const skillList = skills.length
+      ? `<ul>${skills.map((k) => `<li><button type="button" class="tools-entry" data-catalog-kind="skill" data-catalog-name="${esc(k.name)}" aria-pressed="${String(!!selectedCatalog && selectedCatalog.kind === 'skill' && selectedCatalog.name === k.name)}"><code>${esc(k.name)}</code>${k.summary ? `<span class="tools-desc">${esc(k.summary)}</span>` : ''}</button></li>`).join('')}</ul>`
+      : `<div class="tools-empty">${q ? 'No matching skills' : 'None'}</div>`;
+    lists.innerHTML = `<h2>Tools (${countLabel(tools.length, allTools.length)})</h2>${toolList}<h2>Skills (${countLabel(skills.length, allSkills.length)})</h2>${skillList}`;
+  }
+
+  function formatSamplePayload(val) {
+    if (typeof val === 'string') return colorPayload(val);
+    return colorPayload(JSON.stringify(val));
+  }
+
+  function renderToolsDetail(spec) {
+    const detail = $('viewTools').querySelector('.tools-detail');
+    if (!detail) return;
+    const tools = spec.tools || [];
+    const skills = spec.skills || [];
+    let item = null;
+    if (selectedCatalog) {
+      item = selectedCatalog.kind === 'tool'
+        ? tools.find((t) => t.name === selectedCatalog.name)
+        : skills.find((k) => k.name === selectedCatalog.name);
+    }
+    if (!item) {
+      if (tools.length) {
+        selectedCatalog = { kind: 'tool', name: tools[0].name };
+        item = tools[0];
+      } else if (skills.length) {
+        selectedCatalog = { kind: 'skill', name: skills[0].name };
+        item = skills[0];
+      }
+    }
+    for (const btn of $('viewTools').querySelectorAll('[data-catalog-kind]')) {
+      const pressed = !!selectedCatalog && btn.dataset.catalogKind === selectedCatalog.kind && btn.dataset.catalogName === selectedCatalog.name;
+      btn.setAttribute('aria-pressed', String(pressed));
+    }
+    if (!item) {
+      detail.innerHTML = '<div class="tools-empty">No tools or skills defined in this simulation.</div>';
+      return;
+    }
+    if (selectedCatalog.kind === 'tool') {
+      const t = item;
+      const defText = `${t.qualifiedName}${t.async ? ' [async task]' : ''}\n  ${t.doc}\n  input e.g. ${JSON.stringify(t.example)}`;
+      const hasSample = Object.prototype.hasOwnProperty.call(t, 'sampleResult');
+      const outputSource = hasSample && t.sampleScene ? `from "${t.sampleScene.title}"` : 'not exercised';
+      detail.innerHTML = `<div class="tools-title"><span class="tools-name" data-tools-name>${esc(t.name)}</span><button type="button" class="tools-copy" data-copy-name="${esc(t.name)}" title="Copy ${esc(t.name)}" aria-label="Copy ${esc(t.name)}">${copyIconSvg}</button><span class="chip" data-tools-kind>${t.async ? 'Async tool' : 'Tool'}</span>${t.unlisted ? '<span class="chip">unlisted</span>' : ''}</div>`
+        + `<h3>Agent definition</h3><pre data-tools-exposure>${esc(defText)}</pre>`
+        + (t.unlisted ? '<div class="sub">Unlisted — callable via tools/call, omitted from tools/list.</div>' : '')
+        + `<div class="tools-payloads">`
+        + `<div class="tools-payload-col"><div class="tools-payload-head"><h3>Canonical input</h3><span class="tools-source">tool example</span></div><pre data-tools-input>${colorPayload(JSON.stringify(t.example || {}))}</pre></div>`
+        + `<div class="tools-payload-col"><div class="tools-payload-head"><h3>Canonical output</h3><span class="tools-source" data-tools-output-source>${esc(outputSource)}</span></div>${hasSample ? `<pre data-tools-output>${formatSamplePayload(t.sampleResult)}</pre>` : '<div class="tools-empty" data-tools-output>Not exercised in any scene.</div>'}</div>`
+        + `</div>`;
+    } else {
+      const k = item;
+      const catalogEntry = k.unlisted
+        ? '(unlisted — omitted from startup catalog)'
+        : `${k.slashName} — ${k.summary}`;
+      const frontmatter = `name: ${k.name}\ndescription: ${JSON.stringify(k.summary)}`;
+      detail.innerHTML = `<div class="tools-title"><span class="tools-name" data-tools-name>${esc(k.name)}</span><button type="button" class="tools-copy" data-copy-name="${esc(k.name)}" title="Copy ${esc(k.name)}" aria-label="Copy ${esc(k.name)}">${copyIconSvg}</button><span class="chip" data-tools-kind>Skill</span>${k.unlisted ? '<span class="chip">unlisted</span>' : ''}</div>`
+        + `<h3>Agent catalog entry</h3><pre data-tools-exposure>${esc(catalogEntry)}</pre>`
+        + `<h3>Frontmatter</h3><pre data-tools-frontmatter>${esc(frontmatter)}</pre>`
+        + `<h3>Loaded body (SKILL.md)</h3><pre data-tools-body>${esc(k.body || '(empty)')}</pre>`;
+    }
+  }
+
+  function renderTools(spec) {
+    latestSpec = spec;
+    const el = $('viewTools');
+    if (!el) return;
+    if (!el.querySelector('.tools-lists')) {
+      el.innerHTML = `<aside class="tools-index" aria-label="Tool and skill index">`
+        + `<div class="tools-controls">`
+        + `<input id="toolsSearch" type="search" placeholder="Search tools and skills" aria-label="Search tools and skills" autocomplete="off">`
+        + `<button type="button" id="toolsSort" data-sort="alpha"></button>`
+        + `</div><div class="tools-lists"></div></aside>`
+        + `<section class="tools-detail" aria-label="Selected tool or skill" aria-live="polite"></section>`;
+    }
+    const search = $('toolsSearch');
+    if (search && search.value !== toolsQuery) search.value = toolsQuery;
+    updateToolsSortButton();
+    renderToolsList(spec);
+    renderToolsDetail(spec);
+  }
+
+  function httpMethodClass(method) {
+    const m = String(method || '').toLowerCase();
+    if (m === 'get' || m === 'post' || m === 'put' || m === 'patch' || m === 'delete') return `http-${m}`;
+    return 'http-other';
+  }
+
+  function updateApiSortButton() {
+    const btn = $('apiSort');
+    if (!btn) return;
+    const desc = apiSort === 'alpha-desc';
+    btn.dataset.sort = apiSort;
+    btn.title = desc ? 'Sorted Z → A (click for A → Z)' : 'Sorted A → Z (click for Z → A)';
+    btn.setAttribute('aria-label', btn.title);
+    btn.innerHTML = sortIconSvg(apiSort);
+  }
+
+  function sortApiItems(items) {
+    const key = (r) => `${r.path} ${r.method}`;
+    if (apiSort === 'alpha-desc') return [...items].sort((a, b) => key(b).localeCompare(key(a)));
+    return [...items].sort((a, b) => key(a).localeCompare(key(b)));
+  }
+
+  function renderRestApiList(spec) {
+    const lists = $('viewApi').querySelector('.tools-lists');
+    if (!lists) return;
+    const q = apiQuery.trim().toLowerCase();
+    const all = spec.rest || [];
+    const match = (r) => !q || `${r.method} ${r.path} ${r.doc || ''} ${r.tool || ''} ${r.stream || ''} ${r.auth || ''} ${(r.events || []).join(' ')} ${(r.implements || []).join(' ')}`.toLowerCase().includes(q);
+    const items = sortApiItems(all.filter(match));
+    const countLabel = q ? `${items.length}/${all.length}` : `${all.length}`;
+    const listHtml = items.length
+      ? `<ul>${items.map((r) => `<li><button type="button" class="tools-entry" data-api-endpoint="${esc(r.endpoint)}" aria-pressed="${String(selectedApi === r.endpoint)}"><span class="http-method ${httpMethodClass(r.method)}">${esc(r.method)}</span><code>${esc(r.path)}</code>${r.doc ? `<span class="tools-desc">${esc(r.doc)}</span>` : ''}</button></li>`).join('')}</ul>`
+      : `<div class="tools-empty">${q ? 'No matching endpoints' : 'None'}</div>`;
+    lists.innerHTML = `<h2>REST Endpoints (${countLabel})</h2>${listHtml}`;
+  }
+
+  function renderRestApiDetail(spec) {
+    const detail = $('viewApi').querySelector('.tools-detail');
+    if (!detail) return;
+    const items = spec.rest || [];
+    let item = selectedApi ? items.find((r) => r.endpoint === selectedApi) : null;
+    if (!item && items.length) {
+      selectedApi = items[0].endpoint;
+      item = items[0];
+    }
+    for (const btn of $('viewApi').querySelectorAll('[data-api-endpoint]')) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.apiEndpoint === selectedApi));
+    }
+    if (!item) {
+      detail.innerHTML = '<div class="tools-empty">No REST API endpoints defined in this simulation.</div>';
+      return;
+    }
+    const hasSample = Object.prototype.hasOwnProperty.call(item, 'sampleResult');
+    const hasDeclResponse = Object.prototype.hasOwnProperty.call(item, 'response');
+    const outVal = hasSample ? item.sampleResult : item.response;
+    const outputSource = hasSample && item.sampleScene
+      ? `from "${item.sampleScene.title}"`
+      : hasDeclResponse ? 'declarative example' : 'not exercised';
+    const reqChips = (item.implements || []).map((id) => `<span class="chip">${esc(id)}</span>`).join('');
+    const parityChip = item.tool
+      ? `<button type="button" class="chip" data-api-jump-tool="${esc(item.tool)}" title="Open MCP tool ${esc(item.tool)}">MCP: ${esc(item.tool)}</button>`
+      : '';
+    const streamChip = item.stream
+      ? `<span class="proto-badge current" data-api-stream>${esc(item.stream)} stream</span>`
+      : '';
+    const errChips = (item.errors || []).length
+      ? `<h3>Error responses</h3><div class="proto-meta" style="margin-top:6px">${item.errors.map((c) => `<span class="proto-badge removed">${esc(c)}</span>`).join('')}</div>`
+      : '';
+    const eventDocs = Object.fromEntries((spec.events || []).map((e) => [e.name, e.doc]));
+    const streamEventsHtml = (item.events || []).length
+      ? `<h3>Streamed events</h3><ul style="margin:6px 0 0;padding-left:18px">${item.events.map((evName) => `<li><code>${esc(evName)}</code>${eventDocs[evName] ? ` — <span class="sub">${esc(eventDocs[evName])}</span>` : ''}</li>`).join('')}</ul>`
+      : '';
+    const webhooksHtml = (item.webhooks || []).length
+      ? `<h3>Webhooks / callbacks</h3>${item.webhooks.map((w) => `<div style="margin-top:8px"><span class="http-method ${httpMethodClass(w.method)}">${esc(w.method)}</span><code>${esc(w.event)}</code>${w.param ? ` <span class="chip">via ${esc(w.param)}</span>` : ''}${w.doc ? `<div class="sub" style="margin-top:3px">${esc(w.doc)}</div>` : ''}${w.example !== undefined ? `<pre>${colorPayload(JSON.stringify(w.example))}</pre>` : ''}</div>`).join('')}`
+      : '';
+    const sceneLinks = (item.scenes || []).length
+      ? `<h3>Exercised in scenes</h3><div class="proto-meta" style="margin-top:6px">${item.scenes.map((sc) => `<button type="button" class="chip" data-api-jump-scene="${esc(sc.id)}">${esc(sc.title)}</button>`).join('')}</div>`
+      : '';
+    detail.innerHTML = `<div class="tools-title"><span class="http-method ${httpMethodClass(item.method)}">${esc(item.method)}</span><span class="tools-name" data-api-path>${esc(item.path)}</span><button type="button" class="tools-copy" data-copy-name="${esc(item.endpoint)}" title="Copy ${esc(item.endpoint)}" aria-label="Copy ${esc(item.endpoint)}">${copyIconSvg}</button><span class="chip" data-api-status>${esc(item.status)}</span>${streamChip}${item.auth ? `<span class="chip" data-api-auth>auth: ${esc(item.auth)}</span>` : ''}${parityChip}${reqChips}</div>`
+      + (item.doc ? `<p style="margin:10px 0 0;color:var(--fg)">${esc(item.doc)}</p>` : '')
+      + errChips
+      + streamEventsHtml
+      + webhooksHtml
+      + `<div class="tools-payloads">`
+      + `<div class="tools-payload-col"><div class="tools-payload-head"><h3>Canonical request</h3><span class="tools-source">endpoint example</span></div><pre data-api-input>${colorPayload(JSON.stringify(item.example || {}))}</pre></div>`
+      + `<div class="tools-payload-col"><div class="tools-payload-head"><h3>Canonical response</h3><span class="tools-source" data-api-output-source>${esc(outputSource)}</span></div>${(hasSample || hasDeclResponse) ? `<pre data-api-output>${formatSamplePayload(outVal)}</pre>` : '<div class="tools-empty" data-api-output>Not exercised in any scene.</div>'}</div>`
+      + `</div>`
+      + sceneLinks;
+  }
+
+  function renderRestApi(spec) {
+    const hasRest = Boolean(spec && spec.rest && spec.rest.length);
+    const tab = $('tabApi');
+    if (tab) tab.hidden = !hasRest;
+    const el = $('viewApi');
+    if (!el) return;
+    if (!hasRest) {
+      el.innerHTML = '';
+      return;
+    }
+    if (!el.querySelector('.tools-lists')) {
+      el.innerHTML = `<aside class="tools-index" aria-label="REST API endpoint index">`
+        + `<div class="tools-controls">`
+        + `<input id="apiSearch" type="search" placeholder="Search REST endpoints" aria-label="Search REST endpoints" autocomplete="off">`
+        + `<button type="button" id="apiSort" data-sort="alpha"></button>`
+        + `</div><div class="tools-lists"></div></aside>`
+        + `<section class="tools-detail" aria-label="Selected REST endpoint" aria-live="polite"></section>`;
+    }
+    const search = $('apiSearch');
+    if (search && search.value !== apiQuery) search.value = apiQuery;
+    updateApiSortButton();
+    renderRestApiList(spec);
+    renderRestApiDetail(spec);
+  }
+
+  function fillArgs() {
+    const t = (def.tools || {})[$('tool').value];
+    $('args').value = JSON.stringify((t && t.example) || {});
+    $('toolDoc').textContent = (t && t.doc) || '';
+  }
+
+  // Each MRTR round's input request as the user meets it (the mrtr step and an input_required
+  // prompts/get): an elicitation form or link, a sampling approval; roots/list the client answers
+  // on its own (shown dim).
+  function mrtrRoundLines(ev, def) {
+    const lines = [];
+    for (const rd of ev.rounds) {
+      if (rd.resultType !== 'input_required') continue;
+      for (const [k, rq] of Object.entries(rd.inputRequests || {})) {
+        const p = (rq && rq.params) || {};
+        const a = rd.answers && rd.answers[k];
+        const left = rd.answers && !(k in rd.answers);
+        if (rq.method === 'elicitation/create') {
+          const host = (/^https?:\/\/([^\/?#\s]+)/i.exec(p.url || '') || [])[1] || p.url;
+          const fields = p.mode === 'url'
+            ? `Open ${esc(host)}?`
+            : Object.entries((p.requestedSchema || {}).properties || {}).map(([f, d]) => `  ${esc(d.title || f)}: ${a && a.content && a.content[f] !== undefined ? esc(String(a.content[f])) : '<span class="t-dim">(empty)</span>'}`).join('<br>');
+          lines.push(`⎿ ${esc(def.server)} asks (${esc(p.mode || 'form')} elicitation): ${esc(p.message || '')}<br>${fields}<br>User: ${left ? '<span class="t-dim">(not answered)</span>' : esc(a ? a.action : '')}`);
+        } else if (rq.method === 'sampling/createMessage') {
+          lines.push(`⎿ ${esc(def.server)} asks to use your model (sampling)${left ? ' <span class="t-dim">(not answered)</span>' : a && a.model ? ` · answered by ${esc(a.model)}` : ''}`);
+        } else if (rq.method === 'roots/list') {
+          lines.push(`<span class="t-dim">⎿ client shares its roots with ${esc(def.server)}${left ? ' (not sent)' : ''}</span>`);
+        }
+      }
+      if (!rd.answers && ev.stopped && rd === ev.rounds[ev.rounds.length - 1]) lines.push('<span class="t-dim">⎿ (no answer: the client stops)</span>');
+    }
+    return lines;
+  }
+
+  const inlineArgs = (a) => Object.entries(a || {}).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(', ');
+  const chips = (ids) => (ids || []).map((id) => `<button type="button" class="req" data-req="${esc(id)}" title="Highlight ${esc(id)}">${esc(id)}</button>`).join('');
+  const fmtNote = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
+
+  function terminalPreview(text) {
+    const source = String(text);
+    const preview = source.slice(0, 200).split('\n').slice(0, 3).join('\n');
+    return esc(preview) + (preview.length < source.length ? '…' : '');
+  }
+
+  const KIND = {
+    tools: 'on load',
+    session: 'launch',
+    user: 'prompt',
+    tool: 'tool call',
+    removed: 'removed request',
+    say: 'reply',
+    'turn-end': 'turn ends',
+    'event-sub': 'mcp event sub',
+    push: 'mcp event',
+    watch: 'background watcher',
+    'events-list': 'events/list',
+    'events-poll': 'events/poll',
+    'events-stream': 'events/stream',
+    skill: 'skill loaded',
+    'task-complete': 'task done',
+    'task-progress': 'task progress',
+    'task-input': 'task asks',
+    'task-failed': 'task failed',
+    'task-cancel': 'task stopped',
+    elicit: 'elicitation',
+    mrtr: 'multi round-trip',
+    app: 'mcp app',
+    connect: 'mcp connect',
+    'resources-list': 'resource picker',
+    'prompts-list': 'prompt menu',
+    resource: 'resource read',
+    'resource-watch': 'mcp listen',
+    'resource-notify': 'mcp notification',
+    prompt: 'mcp prompt',
+    completion: 'mcp completion',
+    listen: 'mcp listen',
+    'list-changed': 'mcp notification',
+    'listen-end': 'mcp listen end',
+    transport: 'mcp transport',
+    auth: 'mcp authorization',
+    'skills-list': 'skills/list',
+    'skills-get': 'skills/get',
+    'skill-file': 'skill file read',
+    'skill-dir': 'skill directory read',
+    'skill-approval': 'skill approval',
+    'skill-edit': 'server change',
+  };
+
+  function userCell(ev) {
+    switch (ev.type) {
+      case 'session':
+        return `<div class="t-prompt">$ ${esc(ev.launch || S.launchCommand(harnessId, selection(), ev.env))}</div><div class="t-banner">${bannerHTML(ev.banner || S.bannerOf(harnessId))}  session ${esc(ev.session)}</div>`;
+      case 'hook':
+        return ev.user ? `<div class="t-hook">⎿ ${esc(ev.event)}${ev.async ? ' (async)' : ''} hook: ${esc(ev.user)}</div>` : '';
+      case 'user':
+        return `<div class="t-prompt">&gt; ${esc(ev.text)}</div>`;
+      case 'tool': {
+        const pr = ev.progress;
+        const logs = ev.logging ? ev.logging.messages.filter((l) => l.delivered).map((l) => `<div class="t-dim">⎿ [${esc(l.level)}${l.logger !== undefined ? ` ${esc(l.logger)}` : ''}] ${esc(typeof l.data === 'string' ? l.data : JSON.stringify(l.data))}</div>`).join('') : '';
+        const lines = logs + (pr ? pr.notifications.map((n) => `<div class="t-dim">⎿ ${esc(n.message || 'progress')} ${esc(n.progress)}${n.total !== undefined ? `/${esc(n.total)}` : ''}</div>`).join('') : '');
+        const cx = ev.cancel ? `<div class="t-hook">⎿ Interrupted${ev.cancel.by === 'user' ? ' by the user' : ' (client)'}${ev.cancel.reason ? `: ${esc(ev.cancel.reason)}` : ''}</div>` : '';
+        return `<div><span class="t-dot">●</span> ${esc(def.server)} - ${esc(ev.tool)} (MCP)(${esc(inlineArgs(ev.args))})${ev.asyncTask ? ' <span class="t-dim">[background task]</span>' : ''}</div>${lines}${cx}<div class="t-res terminal-preview ${ev.error ? 't-err' : ''}">⎿ ${terminalPreview(ev.resultText)}</div>`;
+      }
+      case 'skill':
+        return ev.error ? `<div class="t-err">⎿ ${esc(ev.error)}</div>`
+          : ev.loaded === false ? `<div class="t-err">⎿ Skill /${esc(def.server)}:${esc(ev.skill)} not loaded${ev.approval === 'revoked' ? ' (approval revoked)' : ''}</div>`
+            : `<div class="t-hook">⎿ Loaded skill /${esc(def.server)}:${esc(ev.skill)}</div>`;
+      case 'skills-list':
+      case 'skill-approval':
+        return ev.error ? `<div class="t-err">⎿ ${esc(ev.error)}</div>` : `<div class="t-hook">⎿ ${esc(ev.user)}</div>`;
+      case 'skills-get':
+      case 'skill-file':
+      case 'skill-dir':
+        return ev.error ? `<div class="t-err">⎿ ${esc(ev.error)}</div>` : '';
+      case 'skill-edit':
+        return `<div class="t-dim">${ev.error ? esc(ev.error) : `${esc(def.server)} ${ev.removed ? 'removed' : 'changed'} ${esc(ev.skill)}/${esc(ev.path)}`}</div>`;
+      case 'event-sub':
+        return ev.error ? `<div class="t-err">⎿ ${esc(ev.error)}</div>` : `<div class="t-dim">Subscribed to ${esc(def.server)}:${esc(ev.event)}</div>`;
+      case 'watch': {
+        if (ev.problems && ev.problems.length) return `<div class="t-err">⎿ ${esc(ev.warn)}</div>`;
+        const tail = `<span class="t-dim">[background task ${esc(ev.id)}]</span>`;
+        if (ev.via === 'monitor') {
+          const a = (ev.call && ev.call.args) || {};
+          return `<div><span class="t-dot">●</span> Monitor(${esc(a.description || 'watch')}) ${tail}</div><div class="t-dim">⎿ ${esc(a.command || ev.command)}</div>`;
+        }
+        if (ev.via === 'hook') {
+          const hk = (ev.config && ev.config.hooks) || {};
+          const hookEvent = Object.keys(hk)[0] || 'SessionStart';
+          return `<div><span class="t-dot">●</span> asyncRewake hook (${esc(hookEvent)}) ${tail}</div><div class="t-dim">⎿ ${esc(ev.command)}</div>`;
+        }
+        const what = ev.via === 'tool' ? `${esc(def.server)} - ${esc(ev.tool)} (MCP)` : `Ran command: ${esc(ev.command)}`;
+        return `<div><span class="t-dot">●</span> ${what} ${tail}</div>`;
+      }
+      case 'push': {
+        // A watcher that hears this event fires here (#11274): mark the moment in the transcript.
+        const fired = ev.watcher ? `<div class="t-watch-fired" data-watch-fired="${esc(ev.watcher.id)}">⚡ ${ev.watcher.via === 'hook' ? 'asyncRewake hook' : ev.watcher.via === 'monitor' ? 'Monitor' : 'Background task'} ${esc(ev.watcher.id)} fired, finished</div>` : '';
+        return fired + (ev.user ? `<div class="t-hook">${esc(ev.user)}</div>` : '');
+      }
+      case 'elicit': {
+        const rq = ev.request || {};
+        const val = (k) => (ev.answer && ev.answer.content && ev.answer.content[k] !== undefined ? esc(String(ev.answer.content[k])) : '<span class="t-dim">(empty)</span>');
+        const body = ev.mode === 'url'
+          ? `${esc(rq.message)}<br>Open ${esc(ev.host || rq.url)}? <span class="t-dim">(${esc(rq.url)})</span>`
+          : `${esc(rq.message)}<br>${Object.entries((rq.requestedSchema || {}).properties || {}).map(([k, d]) => `  ${esc(d.title || k)}${(rq.requestedSchema.required || []).includes(k) ? ' *' : ''}: ${val(k)}`).join('<br>')}`;
+        return `<div><span class="t-dot">●</span> ${esc(def.server)} - ${esc(ev.tool)} (MCP)(${esc(inlineArgs(ev.args))})</div><div class="t-hook">⎿ ${esc(def.server)} asks (${esc(ev.mode)} elicitation):<br>${body}<br>User: ${esc(ev.action)}</div><div class="t-res terminal-preview ${ev.error ? 't-err' : ''}">⎿ ${terminalPreview(ev.resultText)}</div>`;
+      }
+      case 'resources-list':
+        return ev.error ? `<div class="t-err">⎿ ${esc(ev.error)}</div>` : `<div class="t-hook">⎿ ${esc(def.server)} ${ev.templates ? 'resource templates' : 'resources'} (picker, ${ev.shown.length} of ${ev.entries.length} shown):<br>${ev.shown.map((u) => `  ${esc(u)}`).join('<br>') || '<span class="t-dim">(none)</span>'}</div>`;
+      case 'prompts-list':
+        return ev.error ? `<div class="t-err">⎿ ${esc(ev.error)}</div>` : `<div class="t-hook">⎿ ${esc(def.server)} prompts (menu, ${ev.prompts.length}, ${ev.pages} page${ev.pages === 1 ? '' : 's'}):<br>${ev.prompts.map((n) => `  ${esc(n)}`).join('<br>') || '<span class="t-dim">(none)</span>'}</div>`;
+      case 'resource':
+        return ev.by === 'agent'
+          ? `<div><span class="t-dot">●</span> ${esc(def.server)} - read resource (MCP)(${esc(ev.uri)})</div><div class="t-res terminal-preview ${ev.error ? 't-err' : ''}">⎿ ${terminalPreview(ev.resultText)}</div>`
+          : `<div class="t-prompt">&gt; @${esc(def.server)}:${esc(ev.uri)}</div>${ev.error ? `<div class="t-err">⎿ ${esc(ev.error)}</div>` : `<div class="t-hook">⎿ Attached ${esc(ev.uri)}</div>`}`;
+      case 'resource-watch':
+        return `<div class="t-dim">Listening to ${esc(def.server)}: ${esc([...(ev.list ? ['list changes'] : []), ...ev.uris].join(', '))}</div>`;
+      case 'resource-notify':
+        return ev.delivered ? `<div class="t-hook">⎿ ${esc(def.server)}: ${ev.what === 'list_changed' ? 'resource list changed' : `${esc(ev.uri)} updated`}</div>` : '';
+      case 'prompt': {
+        // A prompts/get that answered input_required shows the user its rounds before the outcome.
+        const asks = ev.rounds ? mrtrRoundLines(ev, def) : [];
+        return `<div class="t-prompt">&gt; ${esc(ev.command)}</div>${asks.length ? `<div class="t-hook">${asks.join('<br>')}</div>` : ''}${ev.error ? `<div class="t-err">⎿ ${esc(ev.error)}</div>` : `<div class="t-hook">⎿ ${esc(ev.user.split('\n').pop().slice(2))}</div>`}`;
+      }
+      case 'mrtr': {
+        const lines = mrtrRoundLines(ev, def);
+        const n = ev.rounds.length;
+        return `<div><span class="t-dot">●</span> ${esc(def.server)} - ${esc(ev.tool)} (MCP)(${esc(inlineArgs(ev.args))}) <span class="t-dim">[${n} round${n === 1 ? '' : 's'}]</span></div>${lines.length ? `<div class="t-hook">${lines.join('<br>')}</div>` : ''}<div class="t-res terminal-preview ${ev.error ? 't-err' : ''}">⎿ ${terminalPreview(ev.resultText)}</div>`;
+      }
+      case 'removed':
+        return `<div class="${ev.outcome === 'rejected' ? 't-err' : 't-dim'}">⎿ ${esc(ev.user)}</div>`;
+      case 'auth':
+        return `<div class="${ev.authorized ? 't-hook' : 't-err'}">⎿ ${esc(ev.user)}<br>Browser: ${esc(ev.host || ev.server)} · client ${esc(ev.registration)} · scope ${esc(ev.scope || '(none)')}</div>`;
+      case 'app': {
+        const head = `<div><span class="t-dot">●</span> ${esc(def.server)} - ${esc(ev.tool)} (MCP)(${esc(inlineArgs(ev.args))})</div>`;
+        if (!ev.rendered) return `${head}<div class="t-res terminal-preview ${ev.error ? 't-err' : ''}">⎿ ${terminalPreview(ev.resultText)}</div><div class="t-dim">(no app rendered: text only)</div>`;
+        const acts = (ev.interactions || []).map((a) => (a.kind === 'call' ? `app calls ${esc(a.tool)}${a.rejected ? ' (rejected by host)' : ''}` : a.kind === 'context' ? 'app updates model context' : a.kind === 'message' ? `app sends message: ${esc(a.text)}` : `app asks to open ${esc(a.url)}`)).join('<br>');
+        return `${head}<div class="t-hook">⎿ MCP App (sandboxed iframe, inline) ${esc((ev.resource && ev.resource.title) || ev.resourceUri)}<br><span class="t-dim">${esc(ev.resourceUri)}</span>${acts ? `<br>${acts}` : ''}</div>`;
+      }
+      case 'completion':
+        return `<div class="t-prompt">&gt; ${esc(ev.user.split('\n')[0])}</div>${ev.error ? `<div class="t-err">⎿ ${esc(ev.error)}</div>` : `<div class="t-hook">⎿ ${esc(ev.user.split('\n').pop().slice(2))}</div>`}`;
+      case 'task-complete':
+      case 'task-failed':
+      case 'task-progress':
+      case 'task-cancel':
+        if (ev.refused) return `<div class="t-err">⎿ ${esc(ev.error)}</div>`;
+        // The harness shows one line; the result goes to the agent, not the transcript.
+        return ev.user ? `<div class="t-hook ${ev.type === 'task-failed' ? 't-err' : ''}">⎿ ${esc(ev.user)}</div>` : '';
+      case 'task-input': {
+        if (ev.refused) return `<div class="t-err">⎿ ${esc(ev.error)}</div>`;
+        if (!ev.user) return '';
+        const rq = ev.request || {};
+        const val = (k) => (ev.answer && ev.answer.content && ev.answer.content[k] !== undefined ? esc(String(ev.answer.content[k])) : '<span class="t-dim">(empty)</span>');
+        const body = ev.mode === 'url'
+          ? `${esc(rq.message)}<br>Open ${esc(ev.host || rq.url)}? <span class="t-dim">(${esc(rq.url)})</span>`
+          : `${esc(rq.message)}<br>${Object.entries((rq.requestedSchema || {}).properties || {}).map(([k, d]) => `  ${esc(d.title || k)}${(rq.requestedSchema.required || []).includes(k) ? ' *' : ''}: ${val(k)}`).join('<br>')}`;
+        return `<div class="t-hook">⎿ ${esc(ev.user)} (${esc(ev.mode)} elicitation):<br>${body}<br>User: ${esc(ev.action)}</div>`;
+      }
+      case 'transport':
+        return `<div><span class="t-dot">●</span> ${esc(ev.user)} <span class="t-dim">[${esc(ev.transport)}]</span></div>${ev.stderr ? `<div class="t-dim">⎿ stderr: ${esc(ev.stderr)}</div>` : ''}${ev.resultText ? `<div class="t-res terminal-preview ${ev.error ? 't-err' : ''}">⎿ ${terminalPreview(ev.resultText)}</div>` : ''}`;
+      case 'connect':
+        return ev.ok ? `<div class="t-dim">⎿ ${esc(ev.user)}</div>` : `<div class="t-err">✗ ${esc(ev.user)}</div>`;
+      case 'say':
+        return `<div><span class="t-dot t-say">●</span> ${esc(ev.text)}</div>`;
+      case 'turn-end':
+        return ev.continues ? '<div class="t-dim">stop blocked — agent keeps going</div>' : '<div class="t-idle">&gt; <span class="caret"></span></div>';
+      default:
+        return '';
+    }
+  }
+
+  // Format validated JSON tokens directly so large integers and escaped strings retain their spelling.
+  function highlightedJson(source) {
+    JSON.parse(source);
+    const tokens = source.match(/"(?:\\.|[^"\\])*"|[^\s{}\[\],:"]+|[{}\[\],:]/g);
+    let depth = 0;
+    const newline = () => '\n' + '  '.repeat(depth);
+    return tokens.map((token, index) => {
+      const next = tokens[index + 1], prev = tokens[index - 1];
+      if (token === '{' || token === '[') {
+        depth++;
+        return token + (next === '}' || next === ']' ? '' : newline());
+      }
+      if (token === '}' || token === ']') {
+        depth--;
+        return (prev === '{' || prev === '[' ? '' : newline()) + token;
+      }
+      if (token === ',') return token + newline();
+      if (token === ':') return ': ';
+      let kind = 'literal';
+      if (token.startsWith('"')) kind = next === ':' ? 'key' : 'string';
+      else if (/^[-0-9]/.test(token)) kind = 'number';
+      return `<span class="json-${kind}">${esc(token)}</span>`;
+    }).join('');
+  }
+
+  function colorPayload(text) {
+    try { return highlightedJson(text); }
+    catch {
+      // Multipart tool results can contain compact JSON followed by plain-text content.
+      return text.split('\n').map(line => {
+        try { return highlightedJson(line); } catch { return esc(line); }
+      }).join('\n');
+    }
+  }
+
+  function agentCell(ev) {
+    if (ev.type === 'session') {
+      const env = Object.entries(ev.env || {});
+      return `<div class="part"><span class="role">launch environment</span><pre>${env.length ? esc(env.map(([k, v]) => `${k}=${v}`).join('\n')) : 'no variables set'}</pre></div><span class="nothing">Hooks and tools read the environment. Nothing enters context.</span>`;
+    }
+    let h = ev.parts.map(p => {
+      const kind = p.role.includes('tool_result') ? 'Tool result' : p.role.includes('tool_use') ? 'Tool use' : p.definitions ? 'Tool definitions' : null;
+      if (!kind) return `<div class="part"><span class="role">${esc(p.role)}</span><pre class="part-pre">${esc(p.text)}</pre></div>`;
+      const label = kind === 'Tool result' ? 'result' : kind.toLowerCase();
+      return `<div class="part"><div class="result-head"><span class="role">${esc(p.role)}</span><button class="inspect-part" data-kind="${kind}" data-name="${esc(ev.tool || 'Tool')}" type="button" aria-haspopup="dialog" aria-label="Inspect ${label}" title="Inspect ${label}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg></button></div><pre class="part-pre">${colorPayload(p.definitions ? JSON.stringify(p.definitions) : p.text)}</pre></div>`;
+    }).join('');
+    if (ev.warn) h += `<div class="warn">${esc(ev.warn)}</div>`;
+    for (const c of ev.caveats || []) h += `<div class="warn caveat">⚠ ${esc(c)}</div>`;
+    // The MCP wire (only when the sim models the protocol layer): neither the user nor the agent sees it.
+    if (ev.wire && ev.wire.length) h += `<details class="wire"><summary class="t-dimtext">MCP wire · ${ev.wire.length} message(s), seen by neither</summary><pre class="part-pre">${esc(ev.wire.map((w) => `${w.dir}${w.http ? `\n${w.http}` : ''}${w.note ? `\n# ${w.note}` : ''}${w.msg ? `\n${JSON.stringify(w.msg, null, 2)}` : ''}`).join('\n'))}</pre></details>`;
+    if (ev.type === 'app' && ev.wire && ev.wire.bridge && ev.wire.bridge.length) h += `<details class="wire"><summary class="t-dimtext">MCP App bridge · ${ev.wire.bridge.length} message(s), seen by neither</summary><pre class="part-pre">${esc(ev.wire.bridge.map((w) => `${w.dir}\n${JSON.stringify(w.msg, null, 2)}`).join('\n'))}</pre></details>`;
+    if (ev.tokens) h += `<span class="tok">≈ ${ev.tokens} tok</span>`;
+    return h;
+  }
+
+  function rowHTML(ev) {
+    const liveTag = ev.live ? '<span class="live">live</span>' : '';
+    if (ev.type === 'scene') {
+      const n = ns.find((x) => x.id === ev.node);
+      const sibs = n && n.parent ? ns.filter((x) => x.parent === n.parent) : [];
+      const fork = sibs.length > 1 ? `<div class="row band fork"><span class="pill">The path forks here</span>${sibs.map((x) => `<button type="button" class="jump ${x === n ? 'on' : ''}" data-node="${x.id}">${esc(x.title)}</button>`).join(' ')}</div>` : '';
+      const st = n ? reviewStatusOf(n) : null;
+      const approveBtn = n
+        ? `<span class="scene-actions"><button type="button" class="scene-btn ${st === 'approved' ? 'done' : ''}" data-approve-node="${n.id}">${st === 'approved' ? '✓ Approved' : st === 'needs_review' ? '↻ Re-approve' : '✓ Approve'}</button></span>`
+        : '';
+      const sceneWarn = ((A && A.sceneWarnings) || {})[ev.node] || [];
+      return `${fork}<div class="row band scene" data-scene="${ev.node}"><span>${ev.node === node.id ? '<span class="pill">Selected scene</span>' : ''}${esc(ev.title)}</span>${approveBtn}${sceneWarn.map((w) => `<div class="warn" data-scene-warn="${ev.node}">⚠ ${esc(w)}</div>`).join('')}</div>`;
+    }
+    if (ev.type === 'note') return `<div class="row band note">${liveTag}<span class="pill">✦ note</span><span class="note-body">${fmtNote(ev.text)}</span></div>`;
+    if (ev.type === 'goto') {
+      const targetNode = ev.target ? ns.find((n) => n.id === ev.target) : null;
+      const st = targetNode ? reviewStatusOf(targetNode) : null;
+      const badge = st === 'approved'
+        ? '<span class="rbadge approved" title="Target flow is already approved — no need to re-approve">✓ already approved</span>'
+        : st
+          ? `<span class="rbadge ${st}">${st === 'needs_change' ? 'needs change' : st}</span>`
+          : '';
+      const linkBtn = targetNode
+        ? `<button type="button" class="jump on" data-node="${targetNode.id}">↻ ${esc(targetNode.title)} →</button>`
+        : `<span class="t-err">${esc(ev.targetTitle)}</span>`;
+      return `<div class="row band goto">${liveTag}<span class="pill">Flow link</span><span>${esc(ev.label)}</span> ${linkBtn} ${badge}</div>`;
+    }
+    if (ev.type === 'expect') {
+      const checkScene = leaf ? sceneAt(ev.step) : null;
+      const reworded = checkScene && staleOf(checkScene).some((x) => x.req === ev.req && x.label === ev.label);
+      const reviewTag = reworded ? ` <span class="rbadge needs_review" title="${esc(ev.req)} was reworded since this scene was approved; re-approve to refresh the stamp">needs review</span>` : '';
+      return `<div class="row band expect ${ev.pass ? 'pass' : 'fail'}">${liveTag}<span class="pill">${ev.pass ? 'holds' : 'broken'}</span> ${chips([ev.req])} ${esc(ev.label)}${ev.error ? ` <span class="t-dimtext">(${esc(ev.error)})</span>` : ''}${reviewTag}</div>`;
+    }
+    if (ev.type === 'world') {
+      const errs = ev.log.filter((l) => l.error).map((l) => l.error).concat(ev.error ? [ev.error] : []);
+      const calls = ev.log.map((l) => `${l.agent} → ${l.tool}`).join(', ');
+      return `<div class="row band world">${liveTag}<span class="pill">meanwhile</span> ${esc(ev.label)} <span class="t-dimtext">${esc(calls)}</span>${errs.length ? `<div class="warn">${esc(errs.join('; '))}</div>` : ''}<div class="t-dimtext small">Neither the user nor the agent sees this happen.</div></div>`;
+    }
+    if (ev.actor) {
+      // A non-agent actor (a service): its own lane, outside both the user's terminal and the agent's context.
+      const what = ev.type === 'auth' ? ev.user : `${ev.method || ''} ${ev.path || ''} ${ev.status} ${ev.error ? ev.error : JSON.stringify(ev.result)}`;
+      return `<div class="row band world" data-step="${ev.step}">${liveTag}<span class="pill">${esc(ev.actor)}</span> ${esc(what)}${ev.warn ? `<div class="warn">${esc(ev.warn)}</div>` : ''}<div class="t-dimtext small">Not the agent: neither the user's terminal nor the agent's context shows this.</div></div>`;
+    }
+    const kind = ev.type === 'hook' ? `hook · ${ev.event}${ev.async ? ' (async)' : ''}`
+      : ev.type === 'turn-end' ? (ev.continues ? 'turn continues' : 'turn ends')
+      : KIND[ev.type] || ev.type;
+    const u = userCell(ev);
+    const a = agentCell(ev);
+    const quiet = ev.type === 'hook' && ev.quiet;
+    const cls = ev.type === 'hook' ? 'is-hook' : ev.type === 'push' ? 'is-push' : ev.type === 'skill' ? 'is-skill' : '';
+    const ownerScene = leaf ? sceneAt(ev.step) : null;
+    const rec = ownerScene && (reviewState.paths || {})[ownerScene.pathKey];
+    const hasStepRec = rec && rec.stepRef && rec.stepRef.step === ev.step && rec.stepRef.type === ev.type;
+    const isFlagged = hasStepRec && rec.status === 'needs_change';
+    const isQuestion = hasStepRec && rec.status === 'question';
+    const isAnswered = hasStepRec && rec.status === 'answered';
+    const stepLabel = ev.tool ? `${kind}: ${ev.tool}` : ev.event ? `${kind}: ${ev.event}` : ev.skill ? `${kind}: ${ev.skill}` : ev.prompt ? `${kind}: ${ev.prompt}` : kind;
+    const noteMode = isQuestion || isAnswered ? 'question' : 'needs_change';
+    const noteBanner = isAnswered
+      ? `<div class="row-flag-note is-answered"><div class="qa-body"><div><strong>Question:</strong> <span>${esc(rec.note)}</span></div><div class="qa-answer"><strong>Answer:</strong> <span>${esc(rec.answer)}</span></div></div><span class="note-actions"><button type="button" class="scene-btn done" data-clear-flag="${ownerScene.id}">✓ Answers my question</button><button type="button" class="scene-btn" data-flag-mode="question" data-followup="1" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}">Ask follow-up</button></span></div>`
+      : (isFlagged || isQuestion) && rec.note
+        ? `<div class="row-flag-note ${isQuestion ? 'is-question' : ''}"><strong>${isQuestion ? 'Question:' : 'Flagged:'}</strong> <span class="note-text">${esc(rec.note)}</span><span class="note-actions"><button type="button" class="scene-btn" data-flag-mode="${noteMode}" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}">Edit</button><button type="button" class="scene-btn" data-clear-flag="${ownerScene.id}">Clear</button></span></div>`
+        : '';
+    return `<div class="row ${cls} ${isFlagged ? 'flagged' : ''} ${isQuestion ? 'questioned' : ''} ${isAnswered ? 'answered' : ''}" data-step="${ev.step}">
+      <div class="kind">${liveTag}${esc(kind)}<div class="reqs">${chips(ev.reqs)}</div>
+        <span class="row-actions">
+          <button type="button" class="ask-btn" data-flag-mode="question" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}" title="Ask a question about this step">? Question</button>
+          <button type="button" class="flag-btn" data-flag-mode="needs_change" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}" title="Flag this step as needing change">⚑ Flag</button>
+        </span>
+      </div>
+      <div class="cell user" data-label="user sees">${u || `<span class="nothing">${quiet ? 'hook ran, printed nothing' : 'nothing on screen'}</span>`}</div>
+      <div class="cell agent" data-label="agent sees">${a || `<span class="nothing">${quiet ? 'hook ran, added nothing' : 'nothing enters context'}</span>`}</div>
+      ${noteBanner}
+    </div>`;
+  }
+
+  function touches(n, id) {
+    const row = A.rows.find((r) => r.id === id);
+    return !!row && (row.tests.some((t) => t.node === n.id) || row.exercisedIn.includes(n.id));
+  }
+
+  function renderReviewSummary() {
+    const statuses = ns.map(reviewStatusOf);
+    const approved = statuses.filter((s) => s === 'approved').length;
+    const changed = statuses.filter((s) => s === 'changed' || s === 'updated').length;
+    const needs = statuses.filter((s) => s === 'needs_change').length;
+    const reworded = statuses.filter((s) => s === 'needs_review').length;
+    const bits = [`${approved}/${ns.length} scenes approved`];
+    if (changed) bits.push(`${changed} to re-review`);
+    if (reworded) bits.push(`${reworded} with reworded requirements`);
+    if (needs) bits.push(`${needs} need change`);
+    $('reviewSum').textContent = bits.join(' · ');
+  }
+
+  const ancestorsOf = (n) => { const out = []; for (let p = n.parent; p; p = p.parent) out.push(p); return out; };
+  const statusMatches = (n, want) => {
+    if (want === 'all') return true;
+    const st = reviewStatusOf(n);
+    if (want === 'attention') return ['needs_change', 'changed', 'updated', 'question', 'needs_review'].includes(st);
+    return st === want;
+  };
+  function sceneMatches(n, terms, want) {
+    if (!statusMatches(n, want)) return false;
+    if (!terms.length) return true;
+    const reqIds = A.rows.filter((r) => touches(n, r.id)).map((r) => r.id);
+    const hay = [n.title, n.world, ...ancestorsOf(n).map((a) => a.title), ...reqIds].join('\n').toLowerCase();
+    return terms.every((t) => hay.includes(t));
+  }
+
+  function buildScenarios() {
+    const groups = [];
+    const available = new Set(ns);
+    const resolve = ref => ns.find(n => n.pathKey === ref || n.title === ref);
+    for (const spec of def.reviewPaths || []) {
+      const happy = resolve(spec.happy);
+      if (!available.delete(happy)) continue;
+      const errors = (spec.errors || []).map(resolve).filter(n => available.delete(n));
+      groups.push({ key: happy.pathKey, title: spec.title, happy, scenes: [happy, ...errors], errors });
+    }
+    for (const root of ns.filter(n => !n.parent)) {
+      const scenes = [...available].filter(n => n.chain[0] === root);
+      if (scenes.length) groups.push({ key: scenes[0].pathKey, title: root.title, scenes, errors: [] });
+    }
+    return groups;
+  }
+
+  function visibleScenarios() {
+    const key = $('scenarioFilter').value;
+    return scenarios.filter(group => !key || group.key === key);
+  }
+
+  function matchingScenes() {
+    const terms = $('treeSearch').value.toLowerCase().split(/\s+/).filter(Boolean);
+    const status = $('treeStatus').value;
+    return new Set(visibleScenarios().flatMap(g => g.scenes).filter(n => sceneMatches(n, terms, status)));
+  }
+
+  function renderTree() {
+    const hits = matchingScenes();
+    const filtering = Boolean($('treeSearch').value.trim() || $('treeStatus').value !== 'all');
+    $('treeCount').textContent = filtering ? `${hits.size} scenes match` : '';
+    const keep = new Set(hits);
+    for (const n of hits) for (const ancestor of n.chain) keep.add(ancestor);
+    function row(n, depth = n.depth) {
+      const i = n.id.slice(1);
+      const dim = filter && !touches(n, filter);
+      const rs = reviewStatusOf(n);
+      const target = gotoTargetOf(n);
+      if (target) {
+        const approved = rs === 'approved';
+        const pill = approved
+          ? '<span class="rbadge approved" title="Re-enters already-approved flow — click to jump there">↪ ✓</span>'
+          : '<span class="rbadge partial" title="Re-enters flow — click to jump there">↪</span>';
+        return `<button type="button" id="node-${i}" class="node goto-stub ${n.id === node.id ? 'on' : ''} ${leaf.chain.includes(n) ? 'path' : ''} ${dim ? 'dim' : ''} ${hits.has(n) ? '' : 'muted'}" data-node="${target.id}" title="Re-enters &quot;${esc(target.title)}&quot;${approved ? ' (already approved)' : ''}" style="padding-left:${8 + depth * 14}px"><span class="stub-icon">↪</span><span class="ntitle">${esc(target.title)}</span>${pill}</button>`;
+      }
+      const badgeText = rs === 'approved' ? '✓' : rs === 'needs_change' ? 'fix' : rs === 'question' ? '?' : rs === 'answered' ? '?✓' : (rs === 'changed' || rs === 'updated' || rs === 'needs_review') ? '↻' : '';
+      const badgeTitle = rs === 'approved' ? 'Approved' : rs === 'needs_change' ? 'Needs change' : rs === 'question' ? 'Question open' : rs === 'answered' ? 'Question answered — click to read & acknowledge' : rs === 'changed' ? 'Changed — re-review' : rs === 'updated' ? 'Updated — re-review' : rs === 'needs_review' ? `Requirement reworded since approval — needs review: ${staleOf(n).map((x) => `${x.req} (${x.label})`).join(', ')}` : '';
+      const badge = badgeText ? `<span class="rbadge ${rs}" title="${badgeTitle}">${badgeText}</span>` : '';
+      return `<button type="button" id="node-${i}" class="node ${n.id === node.id ? 'on' : ''} ${leaf.chain.includes(n) ? 'path' : ''} ${dim ? 'dim' : ''} ${hits.has(n) ? '' : 'muted'}" data-node="${n.id}" style="padding-left:${8 + depth * 14}px"><span class="dot ${A.status[n.id]}"></span><span class="ntitle">${esc(n.title)}</span>${badge}</button>`;
+    }
+    const sections = [];
+    let previousWorld;
+    for (const group of visibleScenarios()) {
+      if (!group.scenes.some(n => hits.has(n))) continue;
+      const world = group.scenes[0].world;
+      let html = world === previousWorld ? '' : `<div class="world-name">${esc(world)}</div>`;
+      previousWorld = world;
+      if (group.happy) {
+        html += row(group.happy, 0);
+        const errors = group.errors.filter(n => hits.has(n));
+        if (errors.length) {
+          const open = filtering || expandedErrors.has(group.key);
+          const errStatuses = errors.map(reviewStatusOf);
+          const counts = [
+            ['needs_change', 'fix', errStatuses.filter((s) => s === 'needs_change').length],
+            ['question', '?', errStatuses.filter((s) => s === 'question').length],
+            ['answered', '?✓', errStatuses.filter((s) => s === 'answered').length],
+            ['needs_review', '↻', errStatuses.filter((s) => s === 'changed' || s === 'updated' || s === 'needs_review').length],
+          ].filter(([, , count]) => count > 0);
+          const summaryBadges = counts.map(([cls, label, count]) => ` <span class="rbadge ${cls}">${count > 1 ? `${count} ` : ''}${label}</span>`).join('');
+          html += `<details class="error-paths" data-errors="${esc(group.key)}" ${open ? 'open' : ''}><summary>Error paths (${errors.length})${summaryBadges}</summary>${errors.map(n => row(n, 1)).join('')}</details>`;
+        }
+      } else {
+        html += group.scenes.filter(n => keep.has(n)).map(n => row(n)).join('');
+      }
+      sections.push(html);
+    }
+    $('tree').innerHTML = sections.join('') || '<div class="sub">No matching paths.</div>';
+    renderReviewSummary();
+  }
+
+  function renderReq() {
+    const row = filter && A.rows.find((r) => r.id === filter);
+    $('reqPanel').hidden = !row;
+    if (!row) return;
+    const scenes = [...new Map(row.tests.map((t) => [t.node, t.title])).entries()];
+    $('reqPanel').innerHTML = `<div><span class="pill">Tag in focus</span><b>${esc(row.id)}</b> <span class="state ${row.state}">${row.state}</span></div>
+      <div class="sub">Tagged on ${esc(row.implementedBy.join(', ') || 'nothing')}.</div>
+      <div class="sub">Asserted in ${scenes.length ? scenes.map(([id, t]) => `<button type="button" class="jump" data-node="${id}">${esc(t)}</button>`).join(' ') : 'no scene'}</div>
+      <div><button type="button" id="clearReq" data-clear="1">Clear focus</button></div>`;
+  }
+
+  function branchSource() {
+    const one = (st) => {
+      if (st.kind === 'call') return `call('${st.tool}', ${JSON.stringify(st.args)})`;
+      if (st.kind === 'user') return `user(${JSON.stringify(st.text)})`;
+      if (st.kind === 'start') return `start('${st.session}', { agent: '${st.agent}' })`;
+      if (st.kind === 'meanwhile') return `meanwhile(${JSON.stringify(st.label)}, /* the "${st.label}" action */)`;
+      return `${st.kind}()`;
+    };
+    const p = S.branchPlacement(def, leaf.id, pos);
+    const head = p.prefix ? [`  // the first ${p.prefix} step${p.prefix === 1 ? '' : 's'} of "${p.anchor.title}"`] : [];
+    return `// add ${placementText(p)}\nscene('Name this branch', [\n${[...head, ...live.map((s) => `  ${one(s)},`)].join('\n')}\n  expect('REQ-ID', 'what must hold here', (s, last) => true),\n]),`;
+  }
+
+  // Where the live branch goes in the scene tree (the same rule the save endpoint applies).
+  function placementText(p = S.branchPlacement(def, leaf.id, pos)) {
+    if (p.kind === 'child') return `as the last child of "${p.anchor.title}"`;
+    if (p.prefix) return `after "${p.anchor.title}", as a sibling that repeats its first ${p.prefix} step${p.prefix === 1 ? '' : 's'}`;
+    return `after "${p.anchor.title}", as its next sibling`;
+  }
+
+  // A live step as the save endpoint takes it (functions stay on the server: an action is named).
+  function stepPayload(st) {
+    if (st.kind === 'call') return { kind: 'call', tool: st.tool, args: st.args };
+    if (st.kind === 'user') return { kind: 'user', text: st.text };
+    if (st.kind === 'start') return { kind: 'start', session: st.session, agent: st.agent, env: st.env };
+    if (st.kind === 'meanwhile') return { kind: 'meanwhile', label: st.label };
+    return { kind: st.kind };
+  }
+
+  function showSaveStatus(ok, html) {
+    const box = $('saveStatus');
+    box.hidden = false;
+    box.className = ok ? 'pass' : 'fail';
+    box.innerHTML = html;
+  }
+
+  async function saveBranch() {
+    const title = $('branchTitle').value.trim();
+    if (!title) {
+      showSaveStatus(false, 'Name the branch before saving it.');
+      return;
+    }
+    const btn = $('saveBranch');
+    btn.disabled = true;
+    try {
+      const res = await fetch('/api/save-branch', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ simSha256, pathKey: leaf.pathKey, pos, title, steps: live.map(stepPayload), harness: harnessId, selection: pageSel }),
+      });
+      const out = await res.json();
+      if (!res.ok || !out.saved) {
+        showSaveStatus(false, `Not saved: ${esc(out.error || res.statusText)}`);
+        return;
+      }
+      applySim(out.sim);
+      const made = ns.find((n) => n.pathKey === out.pathKey);
+      if (made) select(made.id);
+      $('branchTitle').value = '';
+      const c = out.check;
+      const where = out.placement.kind === 'child' ? `under "${esc(out.placement.anchorTitle)}"` : `after "${esc(out.placement.anchorTitle)}"`;
+      const verdict = c.passed ? 'the check passes.' : `the check finds ${c.problems.length} gap${c.problems.length === 1 ? '' : 's'}${c.broken.length ? ` and ${c.broken.length} broken requirement${c.broken.length === 1 ? '' : 's'}` : ''}:`;
+      showSaveStatus(c.passed, `Saved "${esc(title)}" ${where}; ${verdict}${c.problems.length ? `<ul>${c.problems.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`);
+    } catch (err) {
+      showSaveStatus(false, `Not saved: ${esc(err.message)}`);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function ranges() {
+    let at = 0;
+    return leaf.chain.map((n) => {
+      const r = { n, from: at, to: at + n.own.length };
+      at = r.to + 1;
+      return r;
+    });
+  }
+  const sceneAt = (p) => (ranges().filter((r) => r.from < p).pop() || ranges()[0]).n;
+
+  function snap() {
+    const sc = $('scroller');
+    const el = sc.querySelector(`[data-scene="${node.id}"]`);
+    if (!el) return;
+    $('spacer').style.height = `${Math.max(0, sc.clientHeight - 48)}px`;
+    sc.scrollTop += el.getBoundingClientRect().top - sc.getBoundingClientRect().top;
+  }
+
+  function demoEntryHTML(ev) {
+    if (ev.type === 'turn-end') return ''; // pinned bottom prompt shows idle/working state
+    if (ev.type === 'note') {
+      return `<div class="demo-entry demo-note-wrap" data-step="${ev.step}"><div class="demo-note"><span class="demo-note-badge">✦</span><span>${fmtNote(ev.text)}</span></div></div>`;
+    }
+    if (ev.type === 'goto') {
+      const targetNode = ev.target ? ns.find((n) => n.id === ev.target) : null;
+      const st = targetNode ? reviewStatusOf(targetNode) : null;
+      const badge = st === 'approved' ? ' <span class="rbadge approved">✓ already approved</span>' : '';
+      const btn = targetNode ? `<button type="button" class="jump on" data-node="${targetNode.id}">↻ ${esc(targetNode.title)} →</button>` : esc(ev.targetTitle);
+      return `<div class="demo-entry" data-step="${ev.step}"><div class="demo-content"><div class="t-hook">↻ ${esc(ev.label)} ${btn}${badge}</div></div></div>`;
+    }
+    if (ev.actor) return '';
+    const u = ev.type === 'session'
+      ? `<div class="t-banner">${bannerHTML(ev.banner || S.bannerOf(harnessId))}  session ${esc(ev.session)}</div>`
+      : userCell(ev);
+    if (!u) return '';
+    const kind = ev.type === 'hook' ? `hook · ${ev.event}` : KIND[ev.type] || ev.type;
+    const ownerScene = leaf ? sceneAt(ev.step) : null;
+    const rec = ownerScene && (reviewState.paths || {})[ownerScene.pathKey];
+    const hasStepRec = rec && rec.stepRef && rec.stepRef.step === ev.step && rec.stepRef.type === ev.type;
+    const isFlagged = hasStepRec && rec.status === 'needs_change';
+    const isQuestion = hasStepRec && rec.status === 'question';
+    const isAnswered = hasStepRec && rec.status === 'answered';
+    const stepLabel = ev.tool ? `${kind}: ${ev.tool}` : ev.event ? `${kind}: ${ev.event}` : ev.skill ? `${kind}: ${ev.skill}` : ev.prompt ? `${kind}: ${ev.prompt}` : kind;
+    const noteMode = isQuestion || isAnswered ? 'question' : 'needs_change';
+    const noteBanner = isAnswered
+      ? `<div class="row-flag-note is-answered"><div class="qa-body"><div><strong>Question:</strong> <span>${esc(rec.note)}</span></div><div class="qa-answer"><strong>Answer:</strong> <span>${esc(rec.answer)}</span></div></div><span class="note-actions"><button type="button" class="scene-btn done" data-clear-flag="${ownerScene.id}">✓ Answers my question</button><button type="button" class="scene-btn" data-flag-mode="question" data-followup="1" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}">Ask follow-up</button></span></div>`
+      : (isFlagged || isQuestion) && rec.note
+        ? `<div class="row-flag-note ${isQuestion ? 'is-question' : ''}"><strong>${isQuestion ? 'Question:' : 'Flagged:'}</strong> <span class="note-text">${esc(rec.note)}</span><span class="note-actions"><button type="button" class="scene-btn" data-flag-mode="${noteMode}" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}">Edit</button><button type="button" class="scene-btn" data-clear-flag="${ownerScene.id}">Clear</button></span></div>`
+        : '';
+    return `<div class="demo-entry ${isFlagged ? 'flagged' : ''} ${isQuestion ? 'questioned' : ''} ${isAnswered ? 'answered' : ''}" data-step="${ev.step}"><div class="demo-content">${u}</div><span class="row-actions"><button type="button" class="det-btn" data-detail-step="${ev.step}" title="Inspect this step in Replay (Details) mode">ⓘ Details</button><button type="button" class="ask-btn" data-flag-mode="question" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}" title="Ask a question about this step">? Question</button><button type="button" class="flag-btn" data-flag-mode="needs_change" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}" title="Flag this step as needing change">⚑ Flag</button></span>${noteBanner}</div>`;
+  }
+
+  // The Monitor and hook watchers of the events replayed so far (#11274): running from the step that
+  // starts one until the push that ends it; the step that fires it shows it once as "fired".
+  function watcherIndicators(events) {
+    const ws = new Map();
+    events.forEach((ev, i) => {
+      if (ev.type === 'watch' && !(ev.problems && ev.problems.length) && (ev.via === 'monitor' || ev.via === 'hook')) {
+        const a = (ev.call && ev.call.args) || {};
+        const hk = (ev.config && ev.config.hooks) || {};
+        ws.set(ev.id, { id: ev.id, via: ev.via, label: ev.via === 'monitor' ? `Monitor ${ev.id}` : `asyncRewake hook ${ev.id}`, what: ev.via === 'monitor' ? (a.description || ev.event) : `${Object.keys(hk)[0] || 'SessionStart'}: ${ev.event}`, firedAt: null });
+      }
+      if (ev.type === 'push' && ev.watcher && ws.has(ev.watcher.id)) ws.get(ev.watcher.id).firedAt = i;
+    });
+    const last = events.length - 1;
+    const shown = [...ws.values()].filter((w) => w.firedAt === null || w.firedAt === last);
+    if (!shown.length) return '';
+    return `<div class="demo-watchers">${shown.map((w) => w.firedAt === null
+      ? `<div class="demo-watcher running" data-watcher="${esc(w.id)}"><span class="w-dot">●</span> ${esc(w.label)} running: ${esc(w.what)}</div>`
+      : `<div class="demo-watcher fired" data-watcher="${esc(w.id)}"><span class="w-dot">⚡</span> ${esc(w.label)} fired, finished</div>`).join('')}</div>`;
+  }
+
+  function isDemoMode() {
+    return location.hash === '#demo' || isRecordMode;
+  }
+
+  function render(scroll) {
+    const r = S.run(def, leaf.id, pos, live, runOpts());
+    const mine = ranges().find((x) => x.n === node);
+    if (isDemoMode()) {
+      // Alternate-screen TUI: only show events from the active session onward (no `$ claude` shell prompt).
+      let lastSessIdx = -1;
+      for (let i = r.events.length - 1; i >= 0; i--) {
+        if (r.events[i].type === 'session') { lastSessIdx = i; break; }
+      }
+      const visible = lastSessIdx >= 0 ? r.events.slice(lastSessIdx) : r.events;
+      const upcoming = nextStepObj(pos + 1);
+      const isPlaying = Boolean(timer || typeTimer);
+      const pendingLaunch = upcoming && upcoming.kind === 'start';
+      const inShell = (typingState && typingState.kind === 'shell')
+        || lastSessIdx < 0
+        || pendingLaunch
+        || (visible.length > 0 && visible.every((e) => e.type === 'session' || e.type === 'tools' || (e.type === 'hook' && !e.user)));
+      const launchCmdOf = (env) => S.launchCommand(harnessId, selection(), env);
+      const shellCmd = typingState && typingState.kind === 'shell'
+        ? `${typingState.text.slice(0, typingState.shown)}${typingState.pressingEnter ? ' ↵' : ''}`
+        : pendingLaunch
+          ? (isPlaying ? '' : launchCmdOf(upcoming.env))
+          : lastSessIdx < 0
+            ? ''
+            : launchCmdOf(visible[0] && visible[0].env);
+      const entries = inShell
+        ? `<div class="demo-entry"><div class="demo-content"><div class="t-prompt">$ ${esc(shellCmd)}<span class="p-cur" style="vertical-align:-2px;margin-left:2px"></span></div></div></div>`
+        : visible.map(demoEntryHTML).filter(Boolean).join('');
+      const lastEv = visible[visible.length - 1];
+      const watchersHTML = watcherIndicators(r.events);
+      const busy = !inShell && !typingState && !r.idle && lastEv && lastEv.type !== 'scene' && lastEv.type !== 'session';
+      const inputContent = typingState && typingState.kind === 'prompt'
+        ? `<span class="p-gt">&gt;</span><span>${esc(typingState.text.slice(0, typingState.shown))}</span><span class="p-cur"></span>${typingState.pressingEnter ? '<span class="t-dim" style="margin-left:auto">↵ Enter</span>' : ''}`
+        : (busy ? `<span class="p-busy">${esc(S.bannerOf(harnessId).glyph)} Working…</span>` : '<span class="p-gt">&gt;</span><span class="p-cur"></span><span class="t-dim">Try asking anything…</span>');
+      const shellStatus = typingState && typingState.kind === 'shell'
+        ? (typingState.pressingEnter ? 'Enter ↵' : 'typing…')
+        : pendingLaunch && !isPlaying
+          ? `ready to launch ${esc(hLabel())} (next step)`
+          : lastSessIdx < 0 && !isPlaying
+            ? 'press Play or Step to start'
+            : `launching ${esc(hLabel())}…`;
+      const footerHTML = inShell
+        ? `<div class="demo-footer"><div class="demo-status"><span>bash — ${shellStatus}</span><span>step ${pos}</span></div></div>`
+        : `<div class="demo-footer"><div class="demo-input">${inputContent}</div><div class="demo-status"><span>${esc(hLabel())} · ${esc(def.name)}</span>${watchersHTML}<span>${r.session ? `session ${esc(r.session)}` : 'not started'} · ? for shortcuts</span></div></div>`;
+      const envTag = lastSessIdx >= 0 && Object.keys(r.events[lastSessIdx].env || {}).length
+        ? ` (${Object.entries(r.events[lastSessIdx].env).map(([k, v]) => `${k}=${v}`).join(' ')})`
+        : '';
+      $('rows').innerHTML = `<div class="demo-window">
+        <div class="demo-chrome"><span class="demo-dot r"></span><span class="demo-dot y"></span><span class="demo-dot g"></span><span class="demo-title">${esc(inShell ? 'bash' : hLabel())} — ${esc(def.server)}${esc(envTag)}</span></div>
+        <div class="demo-body" id="demoBody">${entries || '<div class="t-dim">Press Play or Step to start the session…</div>'}</div>
+        ${footerHTML}
+      </div>`;
+      const body = $('demoBody');
+      if (body) body.scrollTop = body.scrollHeight;
+    } else {
+      const one = (ev) => {
+        const hit = filter && ((ev.reqs || []).includes(filter) || ev.req === filter);
+        const own = !ev.live && mine && ev.step >= mine.from && ev.step <= mine.to;
+        return rowHTML(ev).replace(/class="row(?! band fork)/, `class="row ${own ? 'own' : ''}${hit ? ' hit' : ''}`);
+      };
+      const html = r.events.map(one).join('');
+      $('rows').innerHTML = html || '<div class="row band note">Step 0. Press play, or act from here.</div>';
+    }
+    $('path').textContent = `${leaf.world} › ${leaf.chain.map((n) => n.title).join(' › ')}`;
+    $('slider').max = r.total;
+    $('slider').value = pos;
+    $('counter').textContent = `step ${pos} of ${r.total}${live.length ? ` + ${live.length} live` : ''}`;
+    window.__REHEARSAL_DEMO_POS__ = pos;
+    window.__REHEARSAL_DEMO_TOTAL__ = r.total;
+    $('ctxTotal').textContent = `≈ ${r.events.reduce((n, e) => n + e.tokens, 0)} tokens added to context so far`;
+    $('play').textContent = (timer || typeTimer) ? 'Pause' : 'Play';
+    const text = S.pretty(r.state);
+    $('state').textContent = text.length > 20000 ? `${text.slice(0, 20000)}\n… ${text.length - 20000} more characters` : text;
+    // Failure-only: silent while every check holds, names the count when any is broken.
+    const bad = r.checks.filter((c) => !c.pass).length;
+    $('verdict').hidden = !bad;
+    $('verdict').textContent = bad ? `${bad} check${bad === 1 ? '' : 's'} broken` : '';
+    $('branchBox').hidden = !live.length;
+    if (live.length) {
+      $('branch').value = branchSource();
+      $('saveBranchForm').hidden = !isLive;
+      $('branchHint').textContent = isLive
+        ? `Save writes it into the sim file ${placementText()}, then reloads and runs the check. Or copy the source below and paste it there yourself.`
+        : `Paste this into the sim file ${placementText()}.`;
+    }
+    renderLedgerFoot();
+    renderTree();
+    if (scroll && !isDemoMode()) {
+      const last = $('rows').lastElementChild;
+      if (last) {
+        const sc = $('scroller');
+        const box = sc.getBoundingClientRect();
+        const row = last.getBoundingClientRect();
+        if (row.bottom > box.bottom) sc.scrollTop += row.bottom - box.bottom + 8;
+        else if (row.top < box.top) sc.scrollTop += row.top - box.top;
+      }
+    }
+  }
+
+  const total = () => S.run(def, leaf.id, 0, undefined, runOpts()).total;
+  function go(n) {
+    pos = Math.max(0, Math.min(total(), n));
+    live = [];
+    render(true);
+  }
+  function halt() {
+    clearTimeout(timer);
+    clearInterval(typeTimer);
+    timer = null;
+    typeTimer = null;
+    typingState = null;
+  }
+
+  function nextStepObj(nextPos) {
+    const flat = [];
+    for (const n of leaf.chain) flat.push({ kind: 'scene', node: n }, ...n.own);
+    return flat[nextPos - 1] || null;
+  }
+
+  function schedulePlay() {
+    if (pos >= total()) {
+      halt();
+      window.__REHEARSAL_DEMO_DONE__ = true;
+      return render(false);
+    }
+    const nextPos = pos + 1;
+    const st = nextStepObj(nextPos);
+    if (isDemoMode() && st && (st.kind === 'start' || st.kind === 'user')) {
+      // The launch command is the adapter's, for the selected mode, with the step's environment.
+      const text = st.kind === 'start' ? S.launchCommand(harnessId, selection(), st.env) : st.text;
+      typingState = { kind: st.kind === 'start' ? 'shell' : 'prompt', text, shown: 0, pressingEnter: false };
+      render(false);
+      const stepMs = Math.max(14, Math.min(34, Math.floor(850 / Math.max(1, text.length))));
+      typeTimer = setInterval(() => {
+        if (!typingState) { clearInterval(typeTimer); typeTimer = null; return; }
+        if (typingState.shown < typingState.text.length) {
+          typingState.shown += 1;
+          render(false);
+        } else if (!typingState.pressingEnter) {
+          typingState.pressingEnter = true;
+          render(false);
+          clearInterval(typeTimer);
+          typeTimer = null;
+          timer = setTimeout(() => {
+            typingState = null;
+            go(nextPos);
+            if (pos < total()) timer = setTimeout(schedulePlay, 900);
+            else { halt(); window.__REHEARSAL_DEMO_DONE__ = true; render(false); }
+          }, 260);
+        }
+      }, stepMs);
+      return;
+    }
+    go(nextPos);
+    if (pos < total()) timer = setTimeout(schedulePlay, 1000);
+    else { halt(); window.__REHEARSAL_DEMO_DONE__ = true; render(false); }
+  }
+  function addLive(step) {
+    halt();
+    live.push(step);
+    $('liveError').textContent = '';
+    $('saveStatus').hidden = true;
+    render(true);
+  }
+
+  function revealScene(n) {
+    const group = scenarios.find(g => g.scenes.includes(n));
+    if ($('scenarioFilter').value && group) $('scenarioFilter').value = group.key;
+    if (group?.errors.includes(n)) expandedErrors.add(group.key);
+  }
+
+  const reviewTarget = n => def.reviewPaths?.length ? n : leafOf(n);
+
+  function select(id) {
+    halt();
+    node = ns.find((n) => n.id === id) || ns[0];
+    revealScene(node);
+    leaf = reviewTarget(node);
+    pos = isDemoMode() ? 0 : total();
+    live = [];
+    render(false);
+    snap();
+  }
+
+  function personaAvatar(p) {
+    const k = String((p && p.avatar) || (p && p.name) || '').toLowerCase();
+    if (k.includes('operator') || k.includes('human') || k.includes('lead')) {
+      return `<svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="avOp" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#2b5a8a"/><stop offset="100%" stop-color="#172a42"/></linearGradient></defs><rect width="48" height="48" fill="url(#avOp)"/><circle cx="24" cy="18" r="7.5" fill="#9bc7f5"/><path d="M11 40c1.6-7.5 6.8-11 13-11s11.4 3.5 13 11" fill="#6aa5e3"/><path d="M15.5 17a8.5 8.5 0 0 1 17 0" fill="none" stroke="#dcecff" stroke-width="2" stroke-linecap="round"/><rect x="13" y="16" width="3" height="6" rx="1.5" fill="#dcecff"/><rect x="32" y="16" width="3" height="6" rx="1.5" fill="#dcecff"/></svg>`;
+    }
+    if (k.includes('service') || k.includes('peer') || k.includes('ops') || k.includes('monitor')) {
+      return `<svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="avSvc" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#6b4b9e"/><stop offset="100%" stop-color="#251a3d"/></linearGradient></defs><rect width="48" height="48" fill="url(#avSvc)"/><circle cx="24" cy="24" r="13" fill="none" stroke="#b998f5" stroke-width="1.6" stroke-dasharray="3 3"/><circle cx="24" cy="24" r="7.5" fill="none" stroke="#d9c4ff" stroke-width="1.8"/><circle cx="24" cy="24" r="3" fill="#f0e6ff"/><path d="M24 24l8-8" stroke="#f0e6ff" stroke-width="2" stroke-linecap="round"/><circle cx="32" cy="16" r="2.2" fill="#e5c07b"/></svg>`;
+    }
+    return `<svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="avAg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1d6b57"/><stop offset="100%" stop-color="#0f2f28"/></linearGradient></defs><rect width="48" height="48" fill="url(#avAg)"/><rect x="12" y="14" width="24" height="19" rx="5" fill="#2c8a72" stroke="#8de8ce" stroke-width="1.8"/><circle cx="19.5" cy="23.5" r="2.3" fill="#d8fff3"/><circle cx="28.5" cy="23.5" r="2.3" fill="#d8fff3"/><path d="M24 9v5" stroke="#8de8ce" stroke-width="2" stroke-linecap="round"/><circle cx="24" cy="8.5" r="2" fill="#d8fff3"/><path d="M18 37h12" stroke="#8de8ce" stroke-width="2" stroke-linecap="round"/></svg>`;
+  }
+
+  function renderIntent() {
+    const el = $('viewIntent');
+    if (!el) return;
+    const intent = def.intent;
+    if (!intent) {
+      el.innerHTML = `<div class="intent-hero"><h2>Application Intent</h2><p>No <code>intent</code> block defined in this simulation yet. Add <code>intent: { summary, personas, stories }</code> to describe who uses this application and the stories it exists to serve.</p></div>`;
+      return;
+    }
+    const personasHTML = (intent.personas || []).map((p) => {
+      const goals = (p.goals || []).length
+        ? `<div class="persona-list-label">Goals</div><ul>${p.goals.map((g) => `<li>${esc(g)}</li>`).join('')}</ul>`
+        : '';
+      const pains = (p.pains || []).length
+        ? `<div class="persona-list-label">Frustrations / Constraints</div><ul>${p.pains.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`
+        : '';
+      return `<article class="persona-card">
+        <div class="persona-head"><span class="persona-avatar">${personaAvatar(p)}</span><div class="persona-meta"><h3>${esc(p.name)}</h3>${p.role ? `<span class="persona-role">${esc(p.role)}</span>` : ''}</div></div>
+        ${p.description ? `<p class="persona-desc">${esc(p.description)}</p>` : ''}
+        ${goals}${pains}
+      </article>`;
+    }).join('');
+    const storiesHTML = (intent.stories || []).map((st) => {
+      const links = (st.scenes || []).map((title) => {
+        const match = ns.find((n) => n.title === title || n.id === title);
+        return match
+          ? `<span class="story-scene"><button type="button" class="jump" data-jump-scene="${match.id}" data-jump-mode="replay">→ ${esc(match.title)}</button><button type="button" class="jump" data-jump-scene="${match.id}" data-jump-mode="demo" title="Watch in Demo mode">▶</button></span>`
+          : `<span class="sub">${esc(title)}</span>`;
+      }).join(' ');
+      return `<article class="story-card">
+        <div class="story-head">${st.persona ? `<span class="story-avatar" title="${esc(st.persona)}">${personaAvatar({ name: st.persona })}</span>` : ''}<h3>${esc(st.title)}</h3>${st.persona ? `<span class="persona-role">${esc(st.persona)}</span>` : ''}</div>
+        <p class="story-narrative">${esc(st.narrative)}</p>
+        ${links ? `<div class="story-scenes"><span class="sub">Simulated in:</span> ${links}</div>` : ''}
+      </article>`;
+    }).join('');
+    el.innerHTML = `${intent.summary ? `<section class="intent-hero"><h2>Application Intent</h2><p>${esc(intent.summary)}</p></section>` : ''}
+      ${personasHTML ? `<section class="intent-sec"><h2>Personas</h2><div class="persona-grid">${personasHTML}</div></section>` : ''}
+      ${storiesHTML ? `<section class="intent-sec"><h2>Scenario Stories</h2><div class="story-list">${storiesHTML}</div></section>` : ''}`;
+  }
+
+  function initModel(preserveSelection) {
+    const prevKey = preserveSelection && node ? node.pathKey : null;
+    const prevScroll = preserveSelection ? $('scroller').scrollTop : 0;
+    const previousFilter = $('scenarioFilter').value;
+    ns = S.nodes(def);
+    scenarios = buildScenarios();
+    $('scenarioFilter').replaceChildren(new Option('All scenarios', ''), ...scenarios.map(g => new Option(g.title, g.key)));
+    if (scenarios.some(g => g.key === previousFilter)) $('scenarioFilter').value = previousFilter;
+    A = S.analyze(def, runOpts());
+    node = (prevKey && ns.find((n) => n.pathKey === prevKey)) || scenarios[0].scenes[0];
+    leaf = reviewTarget(node);
+    pos = isDemoMode() ? 0 : total();
+    live = [];
+    populateHeader();
+    renderIntent();
+    renderReq();
+    render(false);
+    if (preserveSelection) $('scroller').scrollTop = prevScroll;
+  }
+
+  async function setReviewBatch(items) {
+    if (isLive) {
+      try {
+        const res = await fetch('/api/review', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ items }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        reviewState = await res.json();
+        $('reloadError').hidden = true;
+      } catch (err) {
+        $('reloadError').textContent = `Could not save review: live server is not reachable (${err.message}). Restart rehearsal serve and reload.`;
+        $('reloadError').hidden = false;
+        return;
+      }
+    } else {
+      for (const it of items) {
+        if (it.status === 'unreviewed') delete reviewState.paths[it.pathKey];
+        else reviewState.paths[it.pathKey] = { status: it.status, note: it.note || '', traceHash: it.traceHash, stepRef: it.stepRef || null, updatedAt: new Date().toISOString(), ...(it.reqStamps ? { reqStamps: it.reqStamps } : {}) };
+      }
+      saveLocalReview();
+      staleMemo.review = null; // the local review is changed in place, so the memo cannot see it
+    }
+    render(false);
+  }
+
+  async function setReview(status, opts = {}) {
+    const target = opts.target || leaf;
+    const note = opts.note !== undefined ? String(opts.note).trim() : '';
+    const traceHash = A.hashes[target.id];
+    const stepRef = opts.stepRef !== undefined ? opts.stepRef : null;
+    const reqStamps = status === 'approved' ? A.stamps[target.id] : undefined;
+    await setReviewBatch([{ pathKey: target.pathKey, status, note, traceHash, stepRef, ...(reqStamps ? { reqStamps } : {}) }]);
+  }
+
+  function nextUnreviewedScene() {
+    const needs = (n) => {
+      const st = reviewStatusOf(n);
+      return st === 'unreviewed' || st === 'changed' || st === 'updated' || st === 'needs_review';
+    };
+    const groups = visibleScenarios();
+    const matches = matchingScenes();
+    const order = [...groups.flatMap(g => g.happy ? [g.happy] : []),
+      ...groups.flatMap(g => g.happy ? [] : g.scenes), ...groups.flatMap(g => g.errors)];
+    const index = order.indexOf(node);
+    return [...order.slice(index + 1), ...order.slice(0, Math.max(index, 0))]
+      .find(n => matches.has(n) && needs(n)) || null;
+  }
+
+  function reviewNext() {
+    const target = nextUnreviewedScene();
+    if (!target) return;
+    halt();
+    const prevChain = leaf ? leaf.chain : [];
+    node = target;
+    revealScene(target);
+    leaf = reviewTarget(target);
+    // Find the lowest common ancestor (LCA) between prevChain and the new leaf.chain,
+    // then start right at the child scene immediately following that LCA.
+    let lcaIdx = -1;
+    while (lcaIdx + 1 < prevChain.length && lcaIdx + 1 < leaf.chain.length && prevChain[lcaIdx + 1] === leaf.chain[lcaIdx + 1]) {
+      lcaIdx++;
+    }
+    const branchStart = leaf.chain[Math.min(lcaIdx + 1, leaf.chain.length - 1)] || node;
+    const range = ranges().find((r) => r.n === branchStart);
+    // Land at the end of the parent (branch point) and play straight away: reviewing is a run of
+    // "review next, watch, approve", so no press of Play per scene (#11273). A scene picked from
+    // the menu still opens paused.
+    pos = range ? range.from : 0;
+    live = [];
+    render(true);
+    if (!isDemoMode()) {
+      const sc = $('scroller');
+      sc.scrollTop = sc.scrollHeight;
+    }
+    togglePlay();
+  }
+
+  // Feedback a reviewer left on a scene (#11275): needs change (or updated since), an open or answered
+  // question, or a note. A batch approve would overwrite it, so it is blocked while any exists.
+  const hasFeedback = (n) => {
+    const rec = (reviewState.paths || {})[n.pathKey];
+    return !!rec && (['needs_change', 'question', 'answered'].includes(rec.status) || !!(rec.note && String(rec.note).trim()));
+  };
+
+  function renderLedgerFoot() {
+    if (!leaf) return;
+    const allApproved = leaf.chain.every((n) => reviewStatusOf(n) === 'approved');
+    const withFeedback = leaf.chain.filter(hasFeedback);
+    const blocked = withFeedback.length > 0;
+    const next = nextUnreviewedScene();
+    const label = leaf.chain.map((n) => n.title).join(' › ');
+    const nextBtn = next
+      ? `<button type="button" id="btnReviewNext" title="Jump to ${esc(next.title)} at its parent branch point and play it">Review next →</button>`
+      : `<span class="sub">No other paths awaiting review</span>`;
+    $('ledgerFoot').innerHTML = `<span class="sub">End of path: <strong>${esc(label)}</strong></span>
+      <span class="scene-actions">
+        <button type="button" class="${allApproved ? 'scene-btn done' : 'primary'}" id="btnApproveFullPath" ${blocked ? `disabled title="Resolve the feedback first"` : ''}>${allApproved ? '✓ Full path approved' : '✓ Approve full path'}</button>
+        ${blocked ? `<span class="warn" id="approveBlocked" data-feedback-scenes>${withFeedback.length} scene${withFeedback.length === 1 ? '' : 's'} on this path ${withFeedback.length === 1 ? 'has' : 'have'} feedback to address: ${withFeedback.map((n) => esc(n.title)).join(', ')}</span>` : ''}
+        ${nextBtn}
+      </span>`;
+    const btn = $('btnApproveFullPath');
+    if (btn) {
+      btn.addEventListener('click', () => {
+        if (leaf.chain.some(hasFeedback)) return;
+        const items = leaf.chain.map((n) => ({ pathKey: n.pathKey, status: 'approved', note: '', traceHash: A.hashes[n.id], stepRef: null, reqStamps: A.stamps[n.id] }));
+        setReviewBatch(items);
+      });
+    }
+    const nb = $('btnReviewNext');
+    if (nb) nb.addEventListener('click', reviewNext);
+  }
+
+  let activeFlag = null;
+  function openFlagPopover(btn) {
+    const step = Number(btn.dataset.flagStep);
+    const mode = btn.dataset.flagMode || 'needs_change';
+    const target = sceneAt(step) || leaf;
+    activeFlag = {
+      mode,
+      step,
+      type: btn.dataset.flagType,
+      label: btn.dataset.flagLabel,
+      target,
+    };
+    const pop = $('flagPopover');
+    const isQ = mode === 'question';
+    pop.classList.toggle('is-question', isQ);
+    const rec = (reviewState.paths || {})[target.pathKey];
+    const isFollowup = btn.dataset.followup === '1';
+    $('flagPopTitle').textContent = `${isFollowup ? 'Follow-up question on' : isQ ? 'Question on' : 'Flag'} "${target.title}" · step ${activeFlag.step} (${activeFlag.label})`;
+    $('flagPopText').placeholder = isFollowup ? 'Ask a follow-up question about this step…' : isQ ? 'What would you like to ask about this step?' : "What's wrong here and how should it behave?";
+    $('flagPopSave').textContent = isQ ? 'Save question' : 'Save feedback';
+    $('flagPopText').value = isFollowup ? '' : ((rec && rec.status === mode && rec.stepRef && rec.stepRef.step === activeFlag.step && rec.note) || '');
+    pop.hidden = false;
+    const r = btn.getBoundingClientRect();
+    const top = Math.min(window.innerHeight - 190, Math.max(12, r.bottom + 6));
+    const left = Math.min(window.innerWidth - 440, Math.max(12, r.right - 420));
+    pop.style.top = `${top}px`;
+    pop.style.left = `${left}px`;
+    $('flagPopText').focus();
+  }
+  function closeFlagPopover() {
+    $('flagPopover').hidden = true;
+    activeFlag = null;
+  }
+  $('flagPopClose').addEventListener('click', closeFlagPopover);
+  $('flagPopCancel').addEventListener('click', closeFlagPopover);
+  $('flagPopSave').addEventListener('click', () => {
+    if (!activeFlag) return;
+    const note = $('flagPopText').value.trim();
+    const { target, mode } = activeFlag;
+    const stepRef = { step: activeFlag.step, type: activeFlag.type, label: activeFlag.label };
+    closeFlagPopover();
+    setReview(mode, { target, note, stepRef });
+  });
+  $('flagPopText').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeFlagPopover();
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $('flagPopSave').click(); }
+  });
+  document.addEventListener('mousedown', (e) => {
+    const pop = $('flagPopover');
+    if (!pop.hidden && !pop.contains(e.target) && !e.target.closest('[data-flag-step]')) closeFlagPopover();
+  });
+
+  $('harnessSelect').addEventListener('change', (e) => {
+    harnessId = e.target.value;
+    // A mode or surface the new adapter does not declare falls back to its default.
+    const h = S.harnesses[harnessId];
+    if (pageSel.mode && !(h.modes || []).includes(pageSel.mode)) pageSel.mode = '';
+    if (pageSel.surface && !(h.surfaces || []).includes(pageSel.surface)) pageSel.surface = '';
+    initModel(true);
+  });
+  $('modeSelect').addEventListener('change', (e) => { pageSel.mode = e.target.value; initModel(true); });
+  $('surfaceSelect').addEventListener('change', (e) => { pageSel.surface = e.target.value; initModel(true); });
+  $('versionInput').addEventListener('change', (e) => { pageSel.version = e.target.value.trim(); initModel(true); });
+
+  $('tree').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-node]');
+    if (b) select(b.dataset.node);
+  });
+  $('rows').addEventListener('click', (e) => {
+    const inspector = e.target.closest('.inspect-part');
+    if (inspector) {
+      if (timer || typeTimer) { halt(); $('play').textContent = 'Play'; }
+      const { kind, name } = inspector.dataset;
+      $('resultTitle').textContent = kind === 'Tool definitions' ? kind : name + ' · ' + kind;
+      const content = inspector.closest('.part').querySelector('pre');
+      $('resultBody').replaceChildren(...Array.from(content.childNodes, child => child.cloneNode(true)));
+      $('resultBody').scrollTop = 0;
+      $('resultViewer').showModal();
+      return;
+    }
+    const app = e.target.closest('[data-approve-node]');
+    if (app) {
+      const target = ns.find((n) => n.id === app.dataset.approveNode);
+      if (target) setReview('approved', { target, note: '' });
+      return;
+    }
+    const det = e.target.closest('[data-detail-step]');
+    if (det) {
+      const targetStep = Number(det.dataset.detailStep);
+      halt();
+      location.hash = '#replay';
+      view();
+      requestAnimationFrame(() => {
+        const el = $('rows').querySelector(`[data-step="${targetStep}"]`);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el.classList.add('hit');
+          setTimeout(() => el.classList.remove('hit'), 1800);
+        }
+      });
+      return;
+    }
+    const fl = e.target.closest('[data-flag-step]');
+    if (fl) {
+      openFlagPopover(fl);
+      return;
+    }
+    const clr = e.target.closest('[data-clear-flag]');
+    if (clr) {
+      const target = ns.find((n) => n.id === clr.dataset.clearFlag) || leaf;
+      setReview('unreviewed', { target });
+      return;
+    }
+    const b = e.target.closest('[data-node]');
+    if (b) select(b.dataset.node);
+  });
+  $('apiBody').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-api-scene]');
+    if (b) select(b.dataset.apiScene);
+  });
+  $('reqPanel').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-node]');
+    if (b) select(b.dataset.node);
+    if (e.target.closest('[data-clear]')) focus(null);
+  });
+  function focus(id) {
+    filter = id;
+    renderReq();
+    render(false);
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-req]');
+    if (!b) return;
+    focus(filter === b.dataset.req ? null : b.dataset.req);
+  });
+  $('viewIntent').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-jump-scene]');
+    if (!b) return;
+    const mode = b.dataset.jumpMode === 'demo' ? '#demo' : '#replay';
+    location.hash = mode;
+    view();
+    select(b.dataset.jumpScene);
+  });
+  $('viewTools').addEventListener('click', (e) => {
+    const copyBtn = e.target.closest('[data-copy-name]');
+    if (copyBtn) {
+      const name = copyBtn.dataset.copyName;
+      copyText(name).then(() => {
+        copyBtn.classList.add('copied');
+        copyBtn.innerHTML = copiedIconSvg;
+        copyBtn.title = `Copied ${name}`;
+        setTimeout(() => {
+          copyBtn.classList.remove('copied');
+          copyBtn.innerHTML = copyIconSvg;
+          copyBtn.title = `Copy ${name}`;
+        }, 1200);
+      });
+      return;
+    }
+    if (e.target.closest('#toolsSort')) {
+      if (!latestSpec) return;
+      toolsSort = toolsSort === 'alpha' ? 'alpha-desc' : 'alpha';
+      updateToolsSortButton();
+      renderToolsList(latestSpec);
+      return;
+    }
+    const b = e.target.closest('[data-catalog-kind]');
+    if (!b || !latestSpec) return;
+    selectedCatalog = { kind: b.dataset.catalogKind, name: b.dataset.catalogName };
+    renderToolsDetail(latestSpec);
+  });
+  $('viewTools').addEventListener('input', (e) => {
+    if (e.target.id !== 'toolsSearch' || !latestSpec) return;
+    toolsQuery = e.target.value;
+    renderToolsList(latestSpec);
+  });
+  $('viewApi').addEventListener('click', (e) => {
+    const copyBtn = e.target.closest('[data-copy-name]');
+    if (copyBtn) {
+      const name = copyBtn.dataset.copyName;
+      copyText(name).then(() => {
+        copyBtn.classList.add('copied');
+        copyBtn.innerHTML = copiedIconSvg;
+        copyBtn.title = `Copied ${name}`;
+        setTimeout(() => {
+          copyBtn.classList.remove('copied');
+          copyBtn.innerHTML = copyIconSvg;
+          copyBtn.title = `Copy ${name}`;
+        }, 1200);
+      });
+      return;
+    }
+    if (e.target.closest('#apiSort')) {
+      if (!latestSpec) return;
+      apiSort = apiSort === 'alpha' ? 'alpha-desc' : 'alpha';
+      updateApiSortButton();
+      renderRestApiList(latestSpec);
+      return;
+    }
+    const jumpTool = e.target.closest('[data-api-jump-tool]');
+    if (jumpTool && latestSpec) {
+      selectedCatalog = { kind: 'tool', name: jumpTool.dataset.apiJumpTool };
+      location.hash = '#tools';
+      view();
+      renderToolsDetail(latestSpec);
+      return;
+    }
+    const jump = e.target.closest('[data-api-jump-scene]');
+    if (jump) {
+      location.hash = '#replay';
+      view();
+      select(jump.dataset.apiJumpScene);
+      return;
+    }
+    const b = e.target.closest('[data-api-endpoint]');
+    if (!b || !latestSpec) return;
+    selectedApi = b.dataset.apiEndpoint;
+    renderRestApiDetail(latestSpec);
+  });
+  $('viewApi').addEventListener('input', (e) => {
+    if (e.target.id !== 'apiSearch' || !latestSpec) return;
+    apiQuery = e.target.value;
+    renderRestApiList(latestSpec);
+  });
+  function view() {
+    const hasApi = Boolean(latestSpec && latestSpec.rest && latestSpec.rest.length);
+    const intent = !isRecordMode && location.hash === '#intent';
+    const tools = !isRecordMode && location.hash === '#tools';
+    const api = !isRecordMode && hasApi && location.hash === '#api';
+    const protocol = !isRecordMode && location.hash === '#protocol';
+    const demo = location.hash === '#demo' || isRecordMode;
+    $('tabIntent').className = intent ? 'tab on' : 'tab';
+    $('tabReplay').className = (!intent && !demo && !tools && !api && !protocol) ? 'tab on' : 'tab';
+    $('tabDemo').className = demo ? 'tab on' : 'tab';
+    $('tabTools').className = tools ? 'tab on' : 'tab';
+    if ($('tabApi')) {
+      $('tabApi').hidden = !hasApi;
+      $('tabApi').className = api ? 'tab on' : 'tab';
+    }
+    $('tabProtocol').className = protocol ? 'tab on' : 'tab';
+    $('viewIntent').hidden = !intent;
+    $('viewTools').hidden = !tools;
+    if ($('viewApi')) $('viewApi').hidden = !api;
+    $('viewProtocol').hidden = !protocol;
+    $('viewReplay').hidden = intent || tools || api || protocol;
+    document.body.classList.toggle('is-intent', intent);
+    document.body.classList.toggle('is-protocol', protocol);
+    const main = document.querySelector('.main');
+    const enteringDemo = demo && (!main || !main.classList.contains('is-demo'));
+    if (main) main.classList.toggle('is-demo', demo);
+    if (enteringDemo && leaf && pos >= total()) pos = 0;
+    const recBtn = $('btnRecordMp4');
+    if (recBtn) recBtn.hidden = !(demo && isLive && !isRecordMode);
+    if (leaf && !intent && !tools && !api && !protocol) render(false);
+  }
+  window.addEventListener('hashchange', view);
+  $('prev').addEventListener('click', () => { halt(); go(pos - 1); });
+  $('next').addEventListener('click', () => { halt(); go(pos + 1); });
+  $('first').addEventListener('click', () => { halt(); go(0); });
+  $('slider').addEventListener('input', (e) => { halt(); go(Number(e.target.value)); });
+  function togglePlay() {
+    if (timer || typeTimer) {
+      halt();
+      return render(false);
+    }
+    if (pos >= total()) {
+      go(ranges().find((x) => x.n === node).from + 1);
+      snap();
+    }
+    timer = setTimeout(schedulePlay, 250);
+    render(false);
+  }
+  $('play').addEventListener('click', togglePlay);
+  $('closeResult').onclick = () => $('resultViewer').close();
+  document.addEventListener('keydown', (e) => {
+    if ($('resultViewer').open) return;
+    if ($('viewReplay').hidden) return;
+    // Typing in a note, answer or search field never drives playback.
+    if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.target.isContentEditable) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'ArrowRight') { halt(); go(pos + 1); }
+    if (e.key === 'ArrowLeft') { halt(); go(pos - 1); }
+    // Space on a focused button or link keeps that control's own action.
+    if ((e.key === ' ' || e.key === 'Spacebar') && !/BUTTON|A|SUMMARY/.test(e.target.tagName || '')) { e.preventDefault(); togglePlay(); }
+  });
+
+  $('tool').addEventListener('change', fillArgs);
+  $('callForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    let args;
+    try { args = JSON.parse($('args').value || '{}'); } catch (err) {
+      $('liveError').textContent = `The arguments are not valid JSON: ${err.message}`;
+      return;
+    }
+    addLive(S.steps.call($('tool').value, args));
+  });
+  $('promptForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = $('promptText').value.trim();
+    if (text) addLive(S.steps.user(text));
+    $('promptText').value = '';
+  });
+  $('endTurn').addEventListener('click', () => addLive(S.steps.stop()));
+  $('newSession').addEventListener('click', () => addLive(S.steps.start(`live-${live.length + 1}`, { agent: 'viewer' })));
+  $('undo').addEventListener('click', () => { live.pop(); render(false); });
+  $('tree').addEventListener('toggle', e => {
+    const detail = e.target;
+    if (!detail.matches('details[data-errors]') || !$('tree').contains(detail)) return;
+    if ($('treeSearch').value.trim() || $('treeStatus').value !== 'all') return;
+    if (detail.open) expandedErrors.add(detail.dataset.errors);
+    else expandedErrors.delete(detail.dataset.errors);
+  }, true);
+  $('scenarioFilter').addEventListener('change', () => {
+    const group = visibleScenarios()[0];
+    if ($('scenarioFilter').value && group) select(group.scenes[0].id);
+    else { renderTree(); renderLedgerFoot(); }
+  });
+  function updateFilters() { renderTree(); renderLedgerFoot(); }
+  $('treeSearch').addEventListener('input', updateFilters);
+  $('treeStatus').addEventListener('change', updateFilters);
+  $('treeSearch').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); e.target.value = ''; updateFilters(); }
+  });
+  $('actions').addEventListener('click', (e) => {
+    const name = e.target.dataset.action;
+    if (name) addLive(S.steps.meanwhile(name, def.actions[name]));
+  });
+  $('saveBranchForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (isLive && live.length) saveBranch();
+  });
+  $('copyBranch').addEventListener('click', () => {
+    const done = () => { $('copyBranch').textContent = 'Copied'; };
+    const fallback = () => { $('branch').select(); };
+    try { navigator.clipboard.writeText($('branch').value).then(done, fallback); } catch { fallback(); }
+  });
+
+  if (isLive) {
+    $('liveBadge').hidden = false;
+    fetch('/api/review').then((r) => r.json()).then((rev) => { reviewState = rev; renderTree(); }).catch(() => {});
+    const es = new EventSource('/events');
+    es.addEventListener('reload', (ev) => {
+      const payload = JSON.parse(ev.data);
+      // A save already applied this version: replaying it would drop the new scene's selection.
+      if (payload.ok && payload.simSha256 === simSha256) {
+        if (payload.review) { reviewState = payload.review; renderTree(); }
+        return;
+      }
+      applySim(payload);
+    });
+    es.addEventListener('review', (ev) => {
+      reviewState = JSON.parse(ev.data);
+      renderTree();
+    });
+    es.addEventListener('record-progress', (ev) => {
+      const info = JSON.parse(ev.data);
+      const box = $('recordStatus');
+      if (!box) return;
+      box.hidden = false;
+      $('recordFill').style.width = `${Math.max(0, Math.min(100, info.pct || 0))}%`;
+    });
+  } else {
+    reviewState = loadLocalReview();
+  }
+
+  $('btnRecordMp4').addEventListener('click', async () => {
+    const btn = $('btnRecordMp4');
+    if (btn.disabled) return;
+    btn.disabled = true;
+    const orig = btn.textContent;
+    btn.textContent = '⏺ Recording…';
+    $('recordStatus').hidden = false;
+    $('recordFill').style.width = '4%';
+    try {
+      const res = await fetch('/api/record', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ scene: leaf.id, harness: harnessId, mode: pageSel.mode, surface: pageSel.surface, version: pageSel.version, fps: 15 }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+        throw new Error(err.error || `HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+      const appSlug = slug(def.name || def.server || 'rehearsal') || 'rehearsal';
+      const sceneSlug = slug(leaf.title);
+      const fname = `${appSlug}-${leaf.id}${sceneSlug ? `-${sceneSlug}` : ''}.mp4`;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      $('recordFill').style.width = '100%';
+      setTimeout(() => { $('recordStatus').hidden = true; }, 1200);
+    } catch (err) {
+      $('recordStatus').hidden = true;
+      $('reloadError').textContent = `MP4 export failed: ${err.message}`;
+      $('reloadError').hidden = false;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  });
+
+  view();
+  initModel(false);
+  if (isRecordMode) {
+    const reqScene = urlParams.get('scene');
+    if (reqScene) {
+      const found = ns.find((n) => n.id === reqScene || n.title === reqScene || n.pathKey === reqScene);
+      if (found) { node = found; leaf = leafOf(found); }
+    }
+    pos = 0;
+    render(false);
+    window.__REHEARSAL_DEMO_DONE__ = false;
+    window.__REHEARSAL_START_DEMO__ = () => {
+      halt();
+      window.__REHEARSAL_DEMO_DONE__ = false;
+      pos = 0;
+      render(false);
+      timer = setTimeout(schedulePlay, 200);
+    };
+    window.__REHEARSAL_DEMO_READY__ = true;
+  }
+})();

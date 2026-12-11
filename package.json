@@ -1,0 +1,43 @@
+{
+  "name": "rehearsal",
+  "version": "0.2.0",
+  "description": "Scripted simulator and MCP server for agentic CLI experiences",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "rehearsal": "bin/rehearsal.mjs"
+  },
+  "files": [
+    "bin",
+    "api-spec.mjs",
+    "build.mjs",
+    "serve.mjs",
+    "mcp.mjs",
+    "record.mjs",
+    "save.mjs",
+    "engine.js",
+    "ui.js",
+    "page.html",
+    "examples"
+  ],
+  "scripts": {
+    "check": "node bin/rehearsal.mjs check examples/mail/mail.sim.js",
+    "build": "node bin/rehearsal.mjs build examples/mail/mail.sim.js",
+    "export": "node bin/rehearsal.mjs export examples/mail/mail.sim.js",
+    "api-spec": "node bin/rehearsal.mjs api-spec examples/mail/mail.sim.js",
+    "serve": "node bin/rehearsal.mjs serve examples/mail/mail.sim.js",
+    "mcp": "node bin/rehearsal.mjs mcp examples/mail/mail.sim.js",
+    "record": "node bin/rehearsal.mjs record examples/mail/mail.sim.js",
+    "test": "node --test tests/*.test.mjs",
+    "test:pack": "node --test tests/pack.slow.mjs",
+    "test:ui": "node --test tests/ui.slow.mjs"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DuaneNielsen/rehearsal.git"
+  },
+  "author": "Duane Nielsen"
+}

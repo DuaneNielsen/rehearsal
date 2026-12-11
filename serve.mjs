@@ -1,0 +1,364 @@
+#!/usr/bin/env node
+// Live HTTP + SSE dev server for Rehearsal.
+// Usage: node serve.mjs <file.sim.js> [--port 4173] [--host 127.0.0.1]
+import { createServer } from 'node:http';
+import { existsSync, readFileSync, writeFileSync, renameSync, watch, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, basename, resolve, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadSim, renderPage, reviewFilePath, readReview } from './build.mjs';
+import { saveBranch, SaveError } from './save.mjs';
+
+// The review file helpers live in build.mjs (the check reads stamps from it); re-exported here.
+export { reviewFilePath, readReview };
+
+export function writeReview(simPath, review) {
+  const p = reviewFilePath(simPath);
+  const tmp = `${p}.${process.pid}.${Date.now()}.tmp`;
+  const payload = { version: 1, paths: review.paths || {}, updatedAt: new Date().toISOString() };
+  writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+  renameSync(tmp, p);
+  return payload;
+}
+
+export function summarizeReview(loaded, review) {
+  const { S, def } = loaded;
+  const ns = S.nodes(def);
+  const a = S.analyze(def);
+  const paths = review.paths || {};
+  const stale = S.staleChecks(def, review, a);
+  const items = ns.map((n) => {
+    const hash = a.hashes[n.id];
+    const rec = paths[n.pathKey] || null;
+    const needsReview = stale.filter((x) => x.node === n.id).map(({ req, label, text }) => ({ req, label, text }));
+    let status = 'unreviewed';
+    if (rec && rec.status === 'approved') status = rec.traceHash !== hash ? 'changed' : needsReview.length ? 'needs_review' : 'approved';
+    else if (rec && rec.status === 'needs_change') status = rec.traceHash === hash ? 'needs_change' : 'updated';
+    else if (rec && rec.status === 'question') status = 'question';
+    else if (rec && rec.status === 'answered') status = 'answered';
+    return {
+      id: n.id,
+      leaf: n.leaf,
+      pathKey: n.pathKey,
+      world: n.world,
+      title: n.title,
+      checkStatus: a.status[n.id],
+      traceHash: hash,
+      reviewStatus: status,
+      needsReview,
+      note: (rec && rec.note) || '',
+      answer: (rec && rec.answer) || '',
+      stepRef: (rec && rec.stepRef) || null,
+      updatedAt: (rec && rec.updatedAt) || null,
+    };
+  });
+  return {
+    total: items.length,
+    approved: items.filter((x) => x.reviewStatus === 'approved').length,
+    changed: items.filter((x) => x.reviewStatus === 'changed').length,
+    updated: items.filter((x) => x.reviewStatus === 'updated').length,
+    needsChange: items.filter((x) => x.reviewStatus === 'needs_change').length,
+    questions: items.filter((x) => x.reviewStatus === 'question').length,
+    answered: items.filter((x) => x.reviewStatus === 'answered').length,
+    unreviewed: items.filter((x) => x.reviewStatus === 'unreviewed').length,
+    needsReview: items.filter((x) => x.reviewStatus === 'needs_review').length,
+    staleChecks: stale.map(({ node, pathKey, title, req, label }) => ({ node, pathKey, title, req, label })),
+    items,
+  };
+}
+
+const SAVE_STATUS = { 'bad-request': 400, stale: 409, exists: 409, unlocatable: 422, unverified: 422 };
+
+export function isLoopback(addr) {
+  const a = String(addr || '').replace(/^::ffff:/, '');
+  return a === '::1' || /^127\./.test(a);
+}
+
+export async function startServer({ simPath, port = 4173, host = '127.0.0.1' }) {
+  const absSim = resolve(simPath);
+  const clients = new Set();
+
+  const snapshot = () => {
+    const review = readReview(absSim);
+    try {
+      const loaded = loadSim(absSim);
+      return {
+        ok: true,
+        simSource: loaded.source,
+        simSha256: loaded.sha256,
+        name: loaded.def.name,
+        review,
+        updatedAt: new Date().toISOString(),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: String(err && err.message ? err.message : err),
+        review,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+  };
+
+  const broadcast = (event, data) => {
+    const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    for (const res of clients) {
+      try { res.write(frame); } catch { clients.delete(res); }
+    }
+  };
+
+  let debounce = null;
+  const revName = basename(reviewFilePath(absSim));
+  const watcher = watch(dirname(absSim), (_evt, filename) => {
+    if (filename === revName) {
+      broadcast('review', readReview(absSim));
+      return;
+    }
+    if (filename && filename !== basename(absSim)) return;
+    clearTimeout(debounce);
+    debounce = setTimeout(() => broadcast('reload', snapshot()), 80);
+  });
+
+  const server = createServer((req, res) => {
+    const url = new URL(req.url || '/', `http://${host}`);
+
+    if (req.method === 'GET' && url.pathname === '/') {
+      const snap = snapshot();
+      const simSource = snap.ok ? snap.simSource : `AgentSim.define({ name: 'Load error', server: 'rehearsal', requirements: {}, worlds: { Error: () => ({}) }, tools: {}, scenes: { Error: [AgentSim.scene('Fix syntax error', [AgentSim.steps.note(${JSON.stringify(snap.error)})])] } });`;
+      const html = renderPage({ simSource, title: `${snap.name || 'Rehearsal'} (live)`, live: true, simSha256: snap.ok ? snap.simSha256 : null });
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(html);
+      return;
+    }
+
+    // The page has no icon; answer the browser's request instead of logging a 404 on every load.
+    if (req.method === 'GET' && url.pathname === '/favicon.ico') {
+      res.writeHead(204, { 'cache-control': 'max-age=86400' });
+      res.end();
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/sim') {
+      const snap = snapshot();
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(JSON.stringify(snap));
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/review') {
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(JSON.stringify(readReview(absSim)));
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/review') {
+      let raw = '';
+      req.on('data', (chunk) => {
+        raw += chunk;
+        if (raw.length > 1024 * 256) req.destroy();
+      });
+      req.on('end', () => {
+        try {
+          const body = JSON.parse(raw || '{}');
+          const batch = Array.isArray(body.items) ? body.items : [body];
+          const current = readReview(absSim);
+          // Stamps for an approval the page did not stamp itself, from the sim on disk now.
+          let diskStamps = null;
+          const stampsFor = (pathKey) => {
+            if (!diskStamps) {
+              try {
+                const { S, def } = loadSim(absSim);
+                const a = S.analyze(def);
+                diskStamps = Object.fromEntries(S.nodes(def).map((n) => [n.pathKey, a.stamps[n.id]]));
+              } catch { diskStamps = {}; }
+            }
+            return diskStamps[pathKey] || null;
+          };
+          for (const item of batch) {
+            if (!item.pathKey || !['approved', 'needs_change', 'question', 'answered', 'unreviewed'].includes(item.status)) {
+              res.writeHead(400, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({ error: 'pathKey and valid status (approved|needs_change|question|answered|unreviewed) are required' }));
+              return;
+            }
+            if (item.status === 'unreviewed') {
+              delete current.paths[item.pathKey];
+            } else {
+              const prev = current.paths[item.pathKey] || {};
+              current.paths[item.pathKey] = {
+                status: item.status,
+                note: typeof item.note === 'string' ? item.note.trim() : (item.status === 'answered' ? (prev.note || '') : ''),
+                answer: item.status === 'answered' ? (typeof item.answer === 'string' ? item.answer.trim() : (prev.answer || '')) : '',
+                traceHash: typeof item.traceHash === 'string' ? item.traceHash : (prev.traceHash || null),
+                stepRef: item.stepRef && typeof item.stepRef === 'object' ? item.stepRef : (item.status === 'answered' ? (prev.stepRef || null) : null),
+                updatedAt: new Date().toISOString(),
+              };
+              // Approving (or re-approving) stamps the text of every requirement the scene's checks cite.
+              if (item.status === 'approved') {
+                const stamps = item.reqStamps && typeof item.reqStamps === 'object' && !Array.isArray(item.reqStamps) ? item.reqStamps : stampsFor(item.pathKey);
+                if (stamps) current.paths[item.pathKey].reqStamps = stamps;
+              }
+            }
+          }
+          const saved = writeReview(absSim, current);
+          broadcast('review', saved);
+          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(saved));
+        } catch (err) {
+          res.writeHead(400, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: String(err.message || err) }));
+        }
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/save-branch') {
+      const fail = (status, code, error) => {
+        res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ saved: false, code, error }));
+      };
+      // Writes the sim file: only from this machine, and only from the page this server served.
+      if (!isLoopback(req.socket.remoteAddress)) return fail(403, 'forbidden', 'save-branch only answers loopback clients');
+      const origin = req.headers.origin;
+      if (origin && origin !== `http://${req.headers.host}`) return fail(403, 'forbidden', `cross-origin save refused (${origin})`);
+      if (!/^application\/json\b/.test(req.headers['content-type'] || '')) return fail(415, 'bad-request', 'content-type must be application/json');
+      let raw = '';
+      let tooBig = false;
+      req.on('data', (chunk) => {
+        raw += chunk;
+        if (raw.length > 1024 * 256) { tooBig = true; req.destroy(); }
+      });
+      req.on('end', () => {
+        if (tooBig) return;
+        let body;
+        try { body = JSON.parse(raw || '{}'); } catch (err) { return fail(400, 'bad-request', `body is not JSON: ${err.message}`); }
+        try {
+          // The path is always the served sim; nothing in the request names a file.
+          const result = saveBranch({
+            simPath: absSim,
+            expectedSha256: body.simSha256,
+            leafPathKey: body.pathKey,
+            pos: body.pos,
+            title: body.title,
+            steps: body.steps,
+            runOpts: body.harness ? { harness: body.harness, selection: body.selection || {} } : {},
+          });
+          const snap = snapshot();
+          broadcast('reload', snap);
+          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+          res.end(JSON.stringify({ ...result, sim: snap }));
+        } catch (err) {
+          if (err instanceof SaveError) return fail(SAVE_STATUS[err.code] || 400, err.code, err.message);
+          fail(500, 'error', String(err && err.message ? err.message : err));
+        }
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/record') {
+      let raw = '';
+      req.on('data', (chunk) => {
+        raw += chunk;
+        if (raw.length > 16384) req.destroy();
+      });
+      req.on('end', async () => {
+        const tmpMp4 = join(tmpdir(), `rehearsal-demo-${process.pid}-${Date.now()}.mp4`);
+        try {
+          const body = JSON.parse(raw || '{}');
+          const { recordDemo } = await import('./record.mjs');
+          await recordDemo({
+            simPath: absSim,
+            scene: body.scene || null,
+            harness: body.harness || 'claude-code',
+            selection: { mode: body.mode, surface: body.surface, version: body.version },
+            outPath: tmpMp4,
+            fps: Number(body.fps) || 15,
+            onProgress: (info) => broadcast('record-progress', info),
+          });
+          const data = readFileSync(tmpMp4);
+          const snap = snapshot();
+          const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+          const appSlug = slug(snap.name || basename(absSim).replace(/\.sim\.js$/, '')) || 'rehearsal';
+          const safeName = `${appSlug}-${String(body.scene || 'demo').replace(/[^A-Za-z0-9_-]/g, '')}.mp4`;
+          res.writeHead(200, {
+            'content-type': 'video/mp4',
+            'content-length': String(data.length),
+            'content-disposition': `attachment; filename="${safeName}"`,
+            'cache-control': 'no-store',
+          });
+          res.end(data);
+        } catch (err) {
+          res.writeHead(500, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: String(err.message || err) }));
+        } finally {
+          try { unlinkSync(tmpMp4); } catch {}
+        }
+      });
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/events') {
+      res.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache',
+        connection: 'keep-alive',
+      });
+      res.write(': connected\n\n');
+      clients.add(res);
+      const ping = setInterval(() => {
+        try { res.write(': ping\n\n'); } catch { clearInterval(ping); clients.delete(res); }
+      }, 20000);
+      req.on('close', () => {
+        clearInterval(ping);
+        clients.delete(res);
+      });
+      return;
+    }
+
+    res.writeHead(404, { 'content-type': 'text/plain' });
+    res.end('Not found');
+  });
+
+  await new Promise((resolveListen, rejectListen) => {
+    server.once('error', rejectListen);
+    server.listen(port, host, () => resolveListen());
+  });
+  const addr = server.address();
+  const actualPort = typeof addr === 'object' && addr ? addr.port : port;
+  const baseUrl = `http://${host}:${actualPort}`;
+
+  return {
+    url: baseUrl,
+    port: actualPort,
+    host,
+    simPath: absSim,
+    close: () => new Promise((done) => {
+      clearTimeout(debounce);
+      watcher.close();
+      for (const res of clients) { try { res.end(); } catch {} }
+      clients.clear();
+      server.close(() => done());
+    }),
+  };
+}
+
+function parseArgs(argv) {
+  let simPath = null;
+  let port = 4173;
+  let host = '127.0.0.1';
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--port' && argv[i + 1]) port = Number(argv[++i]);
+    else if (argv[i] === '--host' && argv[i + 1]) host = argv[++i];
+    else if (!argv[i].startsWith('-') && !simPath) simPath = argv[i];
+  }
+  return { simPath, port, host };
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const opts = parseArgs(process.argv.slice(2));
+  if (!opts.simPath) {
+    console.error('usage: node serve.mjs <file.sim.js> [--port 4173] [--host 127.0.0.1]');
+    process.exit(2);
+  }
+  const srv = await startServer(opts);
+  console.log(`Rehearsal live server: ${srv.url} (watching ${srv.simPath})`);
+}

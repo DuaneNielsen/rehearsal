@@ -1,0 +1,402 @@
+# rehearsal
+
+Requirement modelling through simulation. Describe an agentic CLI experience (an MCP server, its
+hooks, the harness around it), script a scenario, and watch it replay: what the user sees beside
+what the agent sees. Change the sim, replay again. No real server is built to find out whether the
+experience is right.
+
+Version 0.1.0. The Claude Code adapter's support facts and hook rules were checked against
+https://code.claude.com/docs/en/{mcp,channels,channels-reference,hooks} on 2026-11-27 (SessionStart,
+UserPromptSubmit, Stop and async hook delivery, HTTP hooks not on SessionStart/Setup, channels,
+tasks, skills over MCP, elicitation). Features those pages do not mention are `unknown`, not `yes`.
+
+In Replay, filter the scenario rail by workflow, expand **Error paths** under its happy path,
+or use **Review next** to work through the happy paths first: it opens the next unreviewed scene and starts playing it at once (a scene picked from the rail opens paused). In the Demo view a running Monitor or `asyncRewake` hook watcher stays visible as a badge from the step that starts it until the push that ends it, and the step that fires it is marked in the transcript and on the badge. **Approve full path** is disabled while any scene on the path has feedback (needs change, updated, a question open or answered, or a note); it names those scenes, and a batch approve never overwrites feedback. Space pauses and resumes playback and the Left and Right arrows step one step back or forward; none of these keys act while you type in a note, answer or search field. A sim can declare optional
+`reviewPaths` entries with a `title`, a `happy` scene, and an `errors` array of scenes.
+Reference scenes by unique title or full path key. Scenes outside these groups remain accessible
+under their original scenario trees.
+
+## Install
+
+```sh
+npm install github:DuaneNielsen/rehearsal
+```
+
+Node 24 or newer. No dependencies.
+
+## Quickstart
+
+```sh
+npx rehearsal examples                        # list the bundled examples
+npx rehearsal init my-sim mini-mail           # copy one to start from
+npx rehearsal check my-sim/mini-mail.sim.js
+npx rehearsal build my-sim/mini-mail.sim.js   # writes ./out/mini-mail.html
+npx rehearsal serve my-sim/mini-mail.sim.js   # live dev server with review sync
+```
+
+Every command takes a sim path:
+
+| command | does |
+| --- | --- |
+| `check` | tree, traceability matrix, gaps, checks needing review; exit 1 on a broken check or a gap (`--fail-on-review`: also on a check needing review). Also times each scene's replay and prints a `Slow scenes` note (never a failure) for any over `--slow-ms N` (default 2000), plus the total replay time |
+| `build` | writes `./out/<name>.html`, one self-contained replay page |
+| `text` | every scenario as a plain transcript, then the check |
+| `reqs` | Markdown requirements document (id, text, implementers, testing scenes, status); `--out file.md` or stdout |
+| `api-spec` | clean API spec & task-importable Definition-of-Done tasks (no multi-harness matrix prose); `--format json\|md` (default `json`, inferred from `.md` `--out`), `--out file` or stdout |
+| `export` | deterministic JSON spec export on stdout |
+| `serve` | live HTTP + SSE dev server, per-path review sync (`<sim>.review.json`), Save to sim |
+| `mcp` | zero-dependency MCP server (stdio, or Streamable HTTP with `--http PORT`) + embedded live UI |
+| `record` | demo MP4 (needs Chrome and ffmpeg) |
+| `examples`, `init <dir> [example]` | list bundled examples, copy one |
+
+Add an example by dropping `examples/<name>/<name>.sim.js` (plus a README.md) into the package;
+`examples`, `init` and the packaging test pick it up with no other change.
+
+In this repo the `npm run check|build|export|serve|mcp|record` scripts run the same commands on
+`examples/mail/mail.sim.js`; `npm test` is the fast suite and `npm run test:pack`
+packs, installs and exercises the tarball.
+
+## A sim file
+
+One file holds everything, so requirements and scenarios cannot drift apart:
+
+| key | holds |
+| --- | --- |
+| `requirements` | `{ ID: 'one sentence' }` |
+| `worlds` | named starting states |
+| `tools` | real functions over the state, each listing the ids it `implements` |
+| `hooks` | `SessionStart`, `Stop`, ... returning `{ context, show, block }` (Rehearsal's harness-agnostic stand-in; real Claude Code hooks use `hookSpecificOutput.additionalContext`, `systemMessage`, and `{"decision":"block","reason":...}` or `{}`) |
+| `invariants` | checks run after every step on every path, each naming the id it `tests` |
+| `actions` | things the outside world can do, offered as buttons |
+| `scenes` | the scenario tree: `scene(title, steps, children)` per world |
+
+A scenario is a path from a world down to a scene. Scenarios script inputs only. Every result comes
+from the model, so two scenarios cannot disagree about what the system does. `start` takes
+`env: { NAME: 'value' }`, the variables the harness launches with.
+
+`examples/mail/mail.sim.js` is the worked example: the agent mail MCP server.
+
+### Opt-in modelling options
+
+- **Empty resources capability**: `resourcesConfig: {}` (or an explicit `resources: {}`) with no
+  resources declares `capabilities.resources: {}` and `resources/list` answers `{ resources: [] }`,
+ . A sim that declares neither still answers -32601.
+- **`tools.<name>.unlisted: true`**: `tools/list` never shows the tool, but `tools/call` still runs
+  it, whatever `enabled` says. This models a server that hides a toolset from the listing and keeps it callable.
+- **`skills.<name>.delivery: 'plugin'`**: a skill the harness loads from plugin files by its
+  description, not over MCP. `loadSkill` keeps the load step and the catalog text, but skips the
+  MCP Skills support row, its warning and the `skills/*` wire; a sim whose skills are all plugin
+  skills declares no skills extension. A plugin skill prints as `/<name>` (the live slash name, e.g.
+  `/acme:drive`), never prefixed with the MCP server name. The default stays MCP delivery.
+- **Stop hook `additionalContext`**: a hook may return `{ additionalContext: 'text' }` on `Stop`.
+  Under `claude-code` it reaches the agent as a system reminder without forcing a continuation, and
+  the hook step carries a caveat: Claude Code's hooks docs do not confirm the field for Stop, so the
+  delivery is partial and unverified, never `yes`. Other harnesses warn that it reaches nobody.
+  `context` on Stop is unchanged (warns, reaches nobody).
+- **`expect` sees a `meanwhile` reply**: each `w.call` log entry of the `meanwhile` (world) event
+  carries the tool's `result`, and the latest world event is `last.world` (the 7th `expect`
+  argument), so `last.world.log[0].result` reads the reply without stashing it in state.
+- **`scene(title, steps, children, { expectViolation: 'REQ' })`**: commits the red side of an
+  invariant. The scene's own steps pass only when the invariant that tests `REQ` goes red in them
+  (the check reads "Invariant broken, as expected"); an invariant that holds fails the scene. A
+  scene without the option still fails `check` when an invariant breaks. An array names several.
+- **`w.call(tool, args, agent, { session })`** in `meanwhile`: the session id the call carries,
+  default the agent. Pass an existing session id to model a second actor that shares another's
+  session (a worker spawned inside the coordinator's session), or a distinct one to keep them apart.
+
+### The MCP protocol layer (2026-07-28 stateless core)
+
+A sim that leaves it out replays with no protocol layer: tools are always reachable. To model it,
+declare the server's protocol as `mcp: { implements, versions, serverInfo, instructions, ttlMs,
+cacheScope }` (`versions` may be a function of the world state; dates from `2026-07-28` on are
+modern, earlier ones legacy) and connect with `start(session, { mcp: { client } })` or a
+`connect({ client })` step. `client` is `modern`, `dual` or `legacy`; `versions`,
+`legacyProtocol`, `capabilities`, `clientInfo` and `omit` (leave a `_meta` key out) script the rest.
+
+- **Modern / dual-era client** probes with `server/discover`. A `-32022` retries with a mutual
+  version (never `initialize`); a dual-era client falls back to `initialize` on any non-MCP
+  error; a modern-only client fails.
+- **Legacy client** sends `initialize`; a modern-only server refuses it with `-32022` naming its
+  versions.
+- **User** sees one connect line (connected, or `1 MCP server failed to connect`). **Agent**
+  sees the server `instructions` (Claude Code: `# MCP Server Instructions`) and, on failure, no
+  tool definitions: a later `call` returns `No such tool available`.
+- On a modern connection every `tools/call` carries `_meta` (`protocolVersion`,
+  `clientCapabilities`, `clientInfo`) and its result `resultType` and `serverInfo`. A tool's
+  `requires: { elicitation: {} }` answers `-32021` with `data.requiredCapabilities` when the client
+  did not declare it. Each event's `wire` holds the JSON-RPC both ways; the page shows it
+  collapsed, as something neither the user nor the agent sees.
+
+`examples/mcp-core/mcp-core.sim.js` is the worked example. `mcp.mjs` itself is dual-era:
+`server/discover`, per-request `_meta` validation (`-32602`, `-32022`), `resultType`, `serverInfo`
+and cache hints for modern requests, and the 2024-11-05 `initialize` handshake (with `ping`) for
+legacy clients; `--modern-only` refuses `initialize`, naming the supported versions.
+
+`rehearsal mcp <sim> --http PORT` serves the same handler over Streamable HTTP instead of stdio:
+one POST endpoint at `http://127.0.0.1:PORT/mcp` (`--http-host` to bind elsewhere, `0` for an
+ephemeral port, printed on stderr). It validates `MCP-Protocol-Version` (against the body's
+`_meta`), `Mcp-Method`, `Mcp-Name` (on `tools/call`, `resources/read`, `prompts/get`, base64
+sentinel accepted) and `Mcp-Param-*` (`-32020`, HTTP 400), `Content-Type` (415), `Accept` (406)
+and `Origin` (403; loopback origins and each `--http-origin URL` allowed), answers GET and DELETE
+with 405 (no HTTP+SSE stream), a notification with 202 and `-32601` with 404, and replies JSON.
+It is modern-only: `initialize` is refused with `-32022`.
+
+### Multi round-trip requests (MRTR)
+
+A tool asks the client for more input by returning `ctx.inputRequired({ inputRequests,
+requestState })` (also `AgentSim.inputRequired`) instead of a result. `inputRequests` maps a key to
+`{ method, params }`, where `method` is `elicitation/create`, `sampling/createMessage` or
+`roots/list`. The `mrtr(tool, args, answers)` step scripts the client: `answers` is one
+`inputResponses` map per round, or `(inputRequests, round, state, requestState) => map`; `null`
+means the client stops retrying. Each retry is a new `tools/call` with a new JSON-RPC id,
+`inputResponses` and `requestState` echoed unchanged. The tool reads `ctx.inputResponses`,
+`ctx.requestState`, `ctx.round` and `ctx.clientCapabilities` (from the connection, or
+`mrtr(..., { capabilities })` without one). A `requestState`-only answer is retried at once.
+
+- **User** sees each round's elicitation form or link, a sampling request to their model, and
+  (dimmed) roots the client shares on its own. **Agent** sees one `tool_use` and the final
+  `tool_result`; a stopped client gives it a tool error.
+- The step flags (as `problems`) an input_required with neither field, a method outside the three,
+  a request for a capability the client did not declare, malformed answers, and a server error
+  after missing answers (it SHOULD ask again). A `call` step that gets `input_required` is an error.
+- One loop (`mrtrLoop` in `engine.js`) runs every input_required round: the `mrtr` step
+  (`tools/call`, with the same preflight and error policy as `call`), `resources/read` of a
+  resource with `ask` (so a client that did not declare `elicitation` is flagged there too),
+  `prompts/get`, and the single-round `elicit` step, which keeps its own event shape. Tasks'
+  `taskInput` answers through `tasks/update` and is separate. `apiSpec` lists each tool's and each
+  prompt's `inputRequired` methods. `examples/mrtr/mrtr.sim.js` is the worked example.
+- A prompt's `get(state, args, ctx)` may return `ctx.inputRequired(...)` too. The
+  `prompt(name, args, answers, { capabilities })` step scripts the client exactly as `mrtr` does;
+  each retry is a new `prompts/get` carrying `inputResponses` and `requestState`. The user sees
+  each round's form or link, the agent only the final messages; a stopped client puts nothing in
+  the conversation. The `MRTR` and per-method support rows gate it as they gate tools, and a
+  prompt that completes at once keeps its one-round event. `examples/prompts` shows one.
+
+### Deprecation flags on a resource that asks
+
+A resource's `ask` is an elicitation by default. Give it `method: 'roots/list'` or
+`method: 'sampling/createMessage'` (plus `params`) and `readResource` shows the same deprecation
+flags the `mrtr` step raises (in `ev.deprecations`, the warning text, `analyze().deprecations`
+and `apiSpec().deprecated`), including `sampling.includeContext`. A plain elicitation raises none.
+
+### List changes with an agent effect (`refetch`)
+
+`listChanged('tools' | 'prompts' | 'resources', { change?, refetch: true })` also plays the client
+re-listing after the notification. The event gains `refetch` (the list request and response, the names,
+`stale`) and, for tools, `agentTools`: the set the agent holds afterwards, which gains or loses tools that
+declare `enabled(state)`. Where the harness does not refresh that list the agent stays stale and the event
+warns; where its support is undocumented the refetch is shown with a caveat. Without `refetch` nothing changes.
+
+### Authorization extensions and token refresh
+
+`authorize()` (HTTP only; a stdio server has no auth) takes opt-in options for the two MCP
+authorization extensions and for an expired token. Without them a step is unchanged.
+
+- `extension: 'client-credentials'` with `credentials: 'jwt' | 'secret'`, `clientId`, and optionally
+  `aud` and `expectedIssuer`: no browser and no consent; the token request carries `resource`.
+- `extension: 'enterprise-managed'` with `idp` (and `policy: 'deny'` for the IdP refusing): the ID-JAG
+  exchange at the IdP, then the jwt-bearer grant at the authorization server.
+- `refreshToken: true` on a grant, then `expired: true` on a later step: the 401 `invalid_token`, the
+  refresh, the retried call. `refreshFails: true` (or a grant with no refresh token) sends the user
+  back through consent. The event carries `refresh: 'ok' | 'failed' | 'none'`.
+
+## Harness adapters
+
+`engine.js` holds one adapter per harness (`claude-code`, `codex`, `gemini-cli`, `antigravity`, `copilot`; Copilot has three surfaces: `cli`, `ide` for VS Code agent mode, `sdk`). An adapter has
+a `label`, a `launch` command per mode (`{ interactive: 'claude', headless: 'claude -p' }`), a
+`banner` (`{ glyph, title }`), the `modes` and `surfaces` it runs in, `defaults` for the
+selection, `toolName()`, `hook()` and `push()`, and a `support` table:
+
+- `support.mcp` has one entry per row of the MCP standards matrix (`AgentSim.MCP_FEATURES`,
+  milestones `REHEARSAL-M-MCP-*`): `CORE`, `TRANSPORT`, `TOOLS`, `RESOURCES`, `PROMPTS`,
+  `ELICITATION`, `MRTR`, `SUBSCRIPTIONS`, `TASKS`, `SKILLS`, `APPS`, `AUTH`, `PROGRESS`,
+  `PAGINATION`, `COMPLETION`, `ERRORS`, `DEPRECATED`.
+- `support.hooks` has `http` and `async`, in the same shape.
+
+Each entry is `{ status, conditions?, source, note? }`, where `status` is `yes | partial | no |
+unknown`, `source` is the URL the fact comes from (or `null` when unverified), and `conditions`
+may name `modes`, `surfaces`, `minVersion`, `optIn` and `minProtocol`.
+`AgentSim.validateAdapter(id, adapter)` lists contract violations.
+
+A run replays under a selection `{ mode, surface, version, protocol, optIns }`: the adapter's
+`defaults`, then the sim's `harnessOptions`, then the caller (`run`/`analyze`/`exportSpec` take
+`mode`, `surface`, `version`, `protocol`, `optIns` or `selection`; the page has mode, surface and
+version controls and reads `?mode=&surface=&version=`). A condition the selection fails makes the
+feature unavailable, and the step warns. A `partial`, an `unknown`, or a condition the selection
+leaves open (no version pinned) becomes a caveat on the step, shown as an amber warning and
+exported as `caveats`. The export also carries `harnessSelection` and the resolved
+`harnessSupport` matrix.
+
+Every `codex` and `gemini-cli` entry is either sourced to the vendor's own docs (read
+2026-11-27) or an explicit `unknown` (`codex` leaves `source: null` and says the page is silent;
+`gemini-cli` cites the page it read). The `examples/` sims pin the Claude Code channel selection in
+`harnessOptions` (`--channels`, protocol 2025-11-25): Claude Code's v2 runtime does not register a
+channel server that negotiates 2026-07-28, and MCP Tasks need 2026-07-28, so a sim cannot have both.
+
+## Keeping a live branch
+
+From any step the page lets you act live: call a tool, type a prompt, end the turn, start a session,
+fire an action. Those live steps can become a scene. Where it goes follows from the step you were
+at (`AgentSim.branchPlacement(def, nodeId, step)`):
+
+- At the end of a scene (all its own steps ran), the branch is that scene's last child.
+- Part-way through a scene, it is the next sibling of that scene. The new scene starts with the
+  scene's steps that already ran, copied from the source, so it replays the same path.
+
+Under `rehearsal serve` the branch box has a scene title and **Save to sim**. It POSTs to
+`/api/save-branch` on the serve process, which:
+
+- answers loopback peers only, refuses a cross-origin request, and only takes `application/json`;
+- writes only the sim file it serves (nothing in the request names a path);
+- refuses with 409 when the file on disk no longer has the sha256 the page loaded, or when the parent
+  already has a scene with that title;
+- finds the parent's `scene(...)` call in the source (by its call site; a scene built by a helper
+  function is refused with 422), splices the new scene in as text, then loads and replays the result
+  and refuses with 422 unless it holds the old tree plus the new scene, replaying what the live branch did;
+- writes it atomically (a temp file beside the sim, then rename, keeping the file mode);
+- reloads the sim and runs the check, returning the gaps. The saved scene has no `expect` yet, so the check
+  lists `leaf "<title>" checks no requirement` until you add one.
+
+The page then reloads the sim, selects the new scene and shows the check. A static `build` page
+has no server: it prints the scene source and where to paste it.
+
+## What the check refuses
+
+- a requirement that no tool or hook implements, or that no scene tests
+- a tool, hook or check that cites no requirement, or an unknown id
+- a leaf scene that checks nothing, or does not end with the agent idle
+- a branch that repeats its sibling's steps
+- a non-root scene whose own steps call `start()`, and any scene with more than one `start()`: a new session below the root is a scenario inside a scenario. Make it its own root scene that starts from the world (the review UI shows the same warning on the scene)
+
+Paths that end in the same server state are listed as information.
+
+## Reviews and stamps
+
+`serve` and `mcp` keep the owner's review of each scene in `<name>.review.json` beside the sim. An
+approval records the scene's `traceHash` (its observable behaviour) and, as `reqStamps`, a stamp
+(the FNV-1a hash, `AgentSim.requirementStamp(text)`) of the text of every requirement the scene's
+own checks cite. A change to the trace turns the approval into `changed`. Rewording a requirement
+does not change the trace, so the stamp catches it:
+
+- `check` lists, under `## Needs review`, every check of an approved scene whose cited requirement
+  text no longer matches its stamp, naming the requirement, the scene and the check. It does not
+  fail the run; `--fail-on-review` makes it exit 1.
+- The page marks such a scene `↻` in the tree (status `needs_review`, under "needs attention"),
+  counts it in the review summary, tags the check `needs review`, and offers `↻ Re-approve`.
+- `summarizeReview` (and the MCP `rehearsal_status`, `rehearsal_list_scenes` and
+  `rehearsal_get_feedback` tools) report `needs_review` per scene with its `needsReview` checks.
+- Re-approving the scene refreshes its stamps. An approval posted without `reqStamps` is stamped
+  by the server from the sim on disk. `AgentSim.staleChecks(def, review, analysis)` is the one
+  comparison everything above uses; `analyze` returns `cites` and `stamps` per scene.
+
+Neither the sim file nor older review files change: a review record with no `reqStamps` reports
+nothing new.
+
+## MCP Events: push and poll
+
+`push(event, payload)` delivers through the harness channel and also appends to the run's one event
+log. `eventsList()` models `events/list`; `eventsPoll(event, { cursor, limit })` models `events/poll`
+(cursor-based, returns `events`, `nextCursor`, `hasMore`). Webhook delivery is server-to-server and is
+not modelled. See `MCP-MATRIX.md` row 18.
+
+## MCP Apps: display modes and teardown
+
+The `app()` bridge models the host's side of two more `ui/*` exchanges; the app HTML is still never
+run. `{ displayMode: 'inline' | 'fullscreen' | 'pip' }` is the app's `ui/request-display-mode`: the
+host answers with the mode actually set (the current one when it declines) and, on a change, sends
+`ui/notifications/host-context-changed`. A tool's `ui.displayModes` is the app's declared
+`availableDisplayModes` and `def.uiHost = { availableDisplayModes }` is the host's; a mode outside
+either is declined with a problem. `{ teardown: 'reason', fail?: 'message' }` is the host's
+`ui/resource-teardown` request and the app's answer (`{}` or a `-32000` error); after it the app
+is gone and later interactions are problems. Both are opt-in: a trace that uses neither is
+unchanged. `size-changed` is not modelled. See `MCP-MATRIX.md` row 17.
+
+## MCP Events: events/stream
+
+`eventsStream(event, { cursor?, heartbeatMs?, heartbeat?, name? })` models `events/stream` (push
+delivery) over the same event log and the listen registry. The step answers with
+`notifications/events/active` (cursor, `truncated: false`, the granted `heartbeatMs`) and, for a
+`cursor` of the form `c<n>`, replays the log after it; without one the stream starts from now. Each
+later `push()` of that event carries the occurrence as `notifications/events/event` (`eventId`,
+`name`, `data`, `cursor`) on its `wire`. The stream is an entry in the listen registry, so
+`endListen(name, 'cancel' | 'server')` closes it and a reconnect or restart drops it. An unknown event
+or bad cursor is `-32602`; a server with no events answers `-32601`. `eventsList` and `eventsPoll`
+are unchanged. Webhook delivery is server-to-server and is not modelled. See `MCP-MATRIX.md` row 18.
+
+## Antigravity: background watcher wake-up
+
+Antigravity (`agy`) documents no MCP event channel, so a sim whose events come from an outside stream
+(`GET /api/v1/events` SSE) cannot use `push()` alone under `harness: 'antigravity'`: the event is dropped and
+nothing wakes an idle session. What agy documents is a background task whose completion wakes the agent. The
+`backgroundWatch(event, opts)` step models the agent starting one:
+
+```js
+backgroundWatch('mail.arrived', { command: 'curl -N http://localhost:8080/api/v1/events | head -n 1', endpoint: 'GET /api/v1/events' }),
+stop(),
+push('mail.arrived', { from: 'OPS' }),   // the watcher finishes; the idle session wakes
+```
+
+- `via: 'run_command'` (default, needs `command`; optional `waitMs` is `WaitMsBeforeAsync`) starts a
+  `run_command` background task. `via: 'tool'` (needs `tool`, optional `args`) is an MCP tool configured with
+  `tools.<name>.background: "always"`; the step shows that setting. `endpoint` is a label (a declared `rest`
+  endpoint adds its requirements); `name` is the watcher id (default `w1`, `w2`, ...).
+- The next `push()` of that event completes the watcher. It is one-shot: after it, start another
+  `backgroundWatch` to hear the next event. A completion wakes an idle session; mid-turn it is queued and does not
+  wake. The event log and any open `eventsStream` see the push as usual.
+- Sourced (antigravity.google/docs: hooks, mcp, changelog, schedule): the `run_command` and `manage_task`
+  arguments, the per-tool `background` setting, that a finished background task wakes the agent, that
+  completions arrive as queued messages, and that a "background task finished" notice appears in the turn.
+  **Unknown, so not modelled:** the completion message text (the notice wording is display-only), whether it carries
+  the task's stdout, so the event payload is not injected and the replay says so; when a mid-turn completion is read;
+  whether `IsDaemon` or `WaitMsBeforeAsync` tasks wake differently; whether an MCP tool's background call wakes
+  the way a `run_command` task does.
+- Other harnesses (except Claude Code, below) have no watcher model: the step is recorded with a warning and their
+  `push()` is unchanged. A `push()` with no open watcher under antigravity is dropped exactly as before. See
+  `MCP-MATRIX.md` row 18.
+
+## Modelling security: principals, scopes and 401/403 (opt-in)
+
+Security is modelled only when the sim declares it. With no `mcp.auth` nothing is guarded and every caller is the
+default local principal `{ subject: 'local', issuer: 'local', scopes: ['*'], claims: {} }`, readable as
+`ctx.principal` (tools, rest endpoints, hooks, events). Declare `mcp: { auth: { issuer?, server? } }` to turn it on:
+
+- A granted `authorize({ ..., principal: { subject, issuer?, scopes?, claims? }, session?: 'name' })` binds the
+  session to that principal (the identity the IdP returns; `scopes` default to the granted scope, `session` to the
+  current one). Several sessions may carry the same subject. The step's user line says who signed in; the event
+  carries `principal`, and later tool/rest events name who they ran as. A step-up widens the same session's scopes.
+- A session holding no token has `ctx.principal === null`. A tool or rest endpoint that declares `auth: true`,
+  `scopes: ['a']` or an `authorize(state, args, ctx)` hook (returns a deny reason string, or nothing to allow) is
+  answered **401** with its `WWW-Authenticate` challenge when there is no token, **403 insufficient_scope** (naming the
+  scope) when scopes are missing, and **403** with the reason when the hook denies. The event carries `challenge`;
+  no login tool is needed in the sim, and `'*'` satisfies any scope.
+- `apiSpec` lists `auth` and `scopes` per tool; a tool that requires auth on a server declaring no `mcp.auth`
+  is a problem (a rest endpoint's older `auth: 'required'` label stays documentation unless `mcp.auth` is declared). Who the caller is (from the token) is client-side; owners and certification stay server rules.
+
+## Actors: a service's sign-in and calls are not the agent's
+
+`authorize({ ..., actor: 'runner' })` and `rest(endpoint, req, { actor: 'runner' })` (or `rest(method, path, req, { actor })`)
+mark a non-agent caller, such as a service using client credentials. The actor's token binds a principal under its
+own name (not the agent session's), its REST calls run as that principal, and the replay draws them in a separate
+band ("Not the agent") instead of the user's terminal or the agent's context; the events carry `actor` and no agent
+`parts`. An actor that has not signed in is challenged 401 like any tokenless caller.
+
+## Claude Code: channels are stdio-only; HTTP servers use a watcher
+
+Claude Code channels (`notifications/claude/channel`, `--channels`) are for local stdio servers; the only documented
+push for a remote HTTP server is `list_changed`. So under `claude-code` a `push()` depends on `def.mcp.transports`:
+
+- stdio only (`transports: { http: false }`): delivered as a channel, as before.
+- HTTP only (`transports: { stdio: false }`): dropped with a recorded warning; the idle session stays asleep, and a
+  `subscribe()` line is not shown to the agent. The event is still in the event log.
+- both (the default): delivered as a stdio channel, with a warning that the HTTP deployment gets nothing.
+
+`backgroundWatch` documents the wake paths for an HTTP server: `via: 'monitor'` (the Monitor tool on the SSE feed;
+whether a Monitor line wakes an idle session is **unverified** in the docs, so the replay does not show it waking)
+and `via: 'hook'` (an `asyncRewake` command hook, which wakes the idle session; `hookEvent` defaults to
+`SessionStart`). Both need `command`; the event payload is not injected. The replay draws a Monitor watcher as the `Monitor(description)`
+tool call with its command, and a hook watcher as the `asyncRewake` hook; "Ran command" is only for `run_command`.
+
+A requirement may be `{ text, owner: 'server' | 'client' }`. The owner shows in the traceability view and export,
+and a server element (tool, event, rest endpoint, ...) that `implements` a client-owned requirement is a problem:
+how an agent is woken is the client's behaviour, checked with `expect`, not a server feature. A client-owned
+requirement needs no implementing element: a passing `expect` makes it `holds`, and no test makes it `untested`.
