@@ -119,7 +119,9 @@ modern, earlier ones legacy) and connect with `start(session, { mcp: { client } 
 - **Legacy client** sends `initialize`; a modern-only server refuses it with `-32022` naming its
   versions.
 - **User** sees one connect line (connected, or `1 MCP server failed to connect`). **Agent**
-  sees the server `instructions` (Claude Code: `# MCP Server Instructions`) and, on failure, no
+  sees the server `instructions` (Claude Code: `# MCP Server Instructions`; the connect line in
+  the replay expands to the same text; `check` advises when `mcp.instructions` is empty, and
+  `--strict-advice` makes that exit 1) and, on failure, no
   tool definitions: a later `call` returns `No such tool available`.
 - On a modern connection every `tools/call` carries `_meta` (`protocolVersion`,
   `clientCapabilities`, `clientInfo`) and its result `resultType` and `serverInfo`. A tool's
