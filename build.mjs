@@ -108,6 +108,7 @@ export function requirementsDoc(def, a) {
   }
   out.push('', `## Gaps (${a.problems.length})`, '');
   out.push(...(a.problems.length ? a.problems.map((p) => `- ${p}`) : ['- none']));
+  if (a.advice && a.advice.length) out.push('', `## Advice (${a.advice.length})`, '', ...a.advice.map((p) => `- ${p}`));
   return `${out.join('\n')}\n`;
 }
 
@@ -128,6 +129,7 @@ function cli() {
   const [simPath, flag] = process.argv.slice(2);
   const extraArgs = process.argv.slice(3);
   const failOnReview = extraArgs.includes('--fail-on-review');
+  const strictAdvice = extraArgs.includes('--strict-advice');
   if (!simPath) {
     console.error('usage: node build.mjs <file.sim.js> [--check|--text|--export-json|--api-spec [--format json|md] [--out file]|--reqs [--out file.md]] [--fail-on-review]');
     process.exit(2);
@@ -219,6 +221,7 @@ function cli() {
     for (const r of a.rows) console.log(`| ${r.id} | ${r.state} | ${r.implementedBy.length} | ${new Set(r.tests.map((t) => t.node)).size} scenes |`);
     console.log(`\n## Gaps (${a.problems.length})\n`);
     for (const p of a.problems) console.log(`- ${p}`);
+    if (a.advice.length) console.log(`\n## Advice (${a.advice.length}, not a failure; pass --strict-advice to make it one)\n\n${a.advice.map((p) => `- ${p}`).join('\n')}`);
     if (a.converges.length) console.log(`\n## Same server state\n\n${a.converges.map((g) => `- ${g.join(' = ')}`).join('\n')}`);
     // Stamps: checks of approved scenes whose cited requirement was reworded since the approval.
     const stale = S.staleChecks(def, readReview(simPath), a);
@@ -235,7 +238,7 @@ function cli() {
     }
     console.log(`\nReplayed ${timings.length} scene${timings.length === 1 ? '' : 's'} in ${Math.round(timings.reduce((n, t) => n + t.ms, 0))} ms total.`);
     const broken = a.rows.filter((r) => r.state === 'broken').length;
-    process.exit(broken || a.problems.length || (failOnReview && stale.length) ? 1 : 0);
+    process.exit(broken || a.problems.length || (strictAdvice && a.advice.length) || (failOnReview && stale.length) ? 1 : 0);
   }
 
   const out = join(process.cwd(), 'out', basename(simPath).replace(/\.sim\.js$/, '') + '.html');

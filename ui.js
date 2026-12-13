@@ -669,7 +669,7 @@
       case 'transport':
         return `<div><span class="t-dot">●</span> ${esc(ev.user)} <span class="t-dim">[${esc(ev.transport)}]</span></div>${ev.stderr ? `<div class="t-dim">⎿ stderr: ${esc(ev.stderr)}</div>` : ''}${ev.resultText ? `<div class="t-res terminal-preview ${ev.error ? 't-err' : ''}">⎿ ${terminalPreview(ev.resultText)}</div>` : ''}`;
       case 'connect':
-        return ev.ok ? `<div class="t-dim">⎿ ${esc(ev.user)}</div>` : `<div class="t-err">✗ ${esc(ev.user)}</div>`;
+        return ev.ok ? `<div class="t-dim">⎿ ${esc(ev.user)}</div>${ev.instructions ? `<details class="t-dim connect-instructions"><summary>server instructions the agent receives (${ev.instructions.length} chars)</summary><div class="md">${S.markdownHTML(ev.instructions)}</div></details>` : ''}` : `<div class="t-err">✗ ${esc(ev.user)}</div>`;
       case 'say':
         return `<div class="t-say-row"><span class="t-dot t-say">●</span><div class="md">${S.markdownHTML(ev.text)}</div></div>`;
       case 'turn-end':

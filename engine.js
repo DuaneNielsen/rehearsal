@@ -1371,6 +1371,7 @@
       protocol: c.protocol,
       serverEra: c.srv.era,
       serverInfo: c.serverInfo || null,
+      instructions: c.ok ? c.instructions || null : null,
       error: c.ok ? null : c.reason,
       user: c.ok
         ? `${server} MCP server connected (protocol ${c.protocol}${c.era === 'legacy' ? ', legacy initialize' : ''}${info})`
@@ -5513,6 +5514,10 @@
     for (const x of checkResourceDefs(def)) problems.add(x);
     for (const x of checkCompletionDefs(def)) problems.add(x);
     for (const x of checkListConfigs(def)) problems.add(x);
+    const ins = def.mcp && def.mcp.instructions;
+    if (def.mcp && ins !== undefined && typeof ins !== 'string') problems.add('mcp.instructions must be a string (markdown)');
+    const advice = [];
+    if (def.mcp && !(typeof ins === 'string' && ins.trim())) advice.push('mcp.instructions is empty: declare a short golden-path string so InitializeResult.instructions reaches the agent on connect (Claude Code: system instructions; Antigravity: instructions.md). Without it agents probe tool schemas to guess the workflow.');
     if (!serverAuth(def)) {
       for (const [name, t] of Object.entries(def.tools || {})) if (requiresAuth(t)) problems.add(`tool ${name} requires authorization but the server declares no mcp.auth`);
     }
@@ -5595,7 +5600,7 @@
       .map((group) => group.filter((n) => !group.some((m) => m !== n && n.chain.includes(m))))
       .filter((group) => group.length > 1)
       .map((group) => group.map((n) => n.title));
-    return { rows: Object.values(rows), status, hashes, cites, stamps, problems: [...problems], converges, deprecations, sceneWarnings };
+    return { rows: Object.values(rows), status, hashes, cites, stamps, problems: [...problems], advice, converges, deprecations, sceneWarnings };
   }
 
   // Stamps. Approving a scene records, beside its traceHash, reqStamps: { ID: requirementStamp(text) }

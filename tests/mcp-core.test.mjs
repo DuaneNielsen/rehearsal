@@ -367,3 +367,30 @@ test('mcp.mjs over stdio: a modern client probes with server/discover and calls 
     assert.deepEqual(r.error.data.supported, ['2026-07-28']);
   });
 });
+
+test('instructions: round-trip through server/discover and initialize, reach the agent, and the connect event carries them', () => {
+  const ins = 'Golden path:\n1. call t\n2. read the result';
+  const mcp = `{ implements: ['P'], versions: ['2026-07-28', '2025-11-25'], instructions: ${JSON.stringify(ins)} }`;
+  for (const client of ['modern', 'legacy']) {
+    const { connect } = sim({ mcp, steps: `start('s', { mcp: { client: '${client}' } }), call('t')` });
+    assert.equal(connect.ok, true);
+    const res = connect.wire.map((w) => w.msg).find((m) => m.result);
+    assert.equal(res.result.instructions, ins, client + ' wire result');
+    assert.equal(connect.instructions, ins, client + ' connect event');
+    assert.match(connect.parts[0].text, /Golden path:\n1\. call t/);
+  }
+});
+
+test('instructions: an empty or missing declaration is advice (not a gap); a non-string is a gap', () => {
+  const S = sim({ mcp: "{ implements: ['P'], versions: ['2026-07-28'] }" }).S;
+  const adv = (m) => { const o = sim({ mcp: m }); return S.analyze(o.def); };
+  const none = adv("{ implements: ['P'], versions: ['2026-07-28'] }");
+  assert.equal(none.advice.length, 1);
+  assert.match(none.advice[0], /mcp\.instructions is empty/);
+  assert.equal(none.problems.length, 0);
+  assert.equal(adv("{ implements: ['P'], versions: ['2026-07-28'], instructions: '  ' }").advice.length, 1);
+  const ok = adv("{ implements: ['P'], versions: ['2026-07-28'], instructions: 'Use t.' }");
+  assert.deepEqual([ok.advice.length, ok.problems.length], [0, 0]);
+  assert.ok(adv("{ implements: ['P'], versions: ['2026-07-28'], instructions: 42 }").problems.some((p) => /instructions must be a string/.test(p)));
+  assert.equal(S.analyze(sim({ noMcp: true }).def).advice.length, 0);
+});
