@@ -828,3 +828,32 @@ AgentSim.define({ name: 'approve-fb', server: 'x', requirements: { A: 'a' },
     rmSync(join(ROOT, 'out/approve-fb.html'), { force: true });
   }
 });
+
+test('Scenario Stories list each scene on its own row with the play button in one column', { skip, timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-stories-'));
+  const simPath = join(dir, 'stories.sim.js');
+  writeFileSync(simPath, [
+    'const { start, user, say, stop } = AgentSim.steps; const scene = AgentSim.scene;',
+    'const mk = (t) => scene(t, [start(t, { agent: "a" }), user("hi"), say("ok"), stop()]);',
+    'AgentSim.define({',
+    "  name: 'st', server: 'st', worlds: { W: () => ({}) }, tools: { ping: { description: 'p', run: () => ({ ok: true }) } },",
+    "  intent: { summary: 's', personas: [{ name: 'Ana', role: 'R' }], stories: [{ title: 'A story', persona: 'Ana', narrative: 'n', scenes: ['Short', 'A much longer scene title that would wrap across a narrow row of chips', 'Third'] }] },",
+    "  scenes: { W: [mk('Short'), mk('A much longer scene title that would wrap across a narrow row of chips'), mk('Third')] },",
+    '});',
+  ].join('\n'));
+  const built = spawnSync(process.execPath, [join(ROOT, 'bin/rehearsal.mjs'), 'build', simPath], { cwd: dir, encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr);
+  const out = join(dir, 'out', readdirSync(join(dir, 'out')).find(f => f.endsWith('.html')));
+  const { send, evaluate, errors, close } = await openChrome();
+  try {
+    await send('Page.navigate', { url: pathToFileURL(out).href + '#intent' });
+    await waitFor(() => evaluate("document.querySelectorAll('.story-scene').length === 3"), 'three scene rows');
+    const got = await evaluate("(() => { const rows = [...document.querySelectorAll('.story-scene')]; return { tops: rows.map(r => Math.round(r.getBoundingClientRect().top)), playRights: rows.map(r => Math.round(r.lastElementChild.getBoundingClientRect().right)), playLefts: rows.map(r => Math.round(r.lastElementChild.getBoundingClientRect().left)) }; })()");
+    assert.equal(new Set(got.tops).size, 3, 'one scene per row');
+    assert.equal(new Set(got.playRights).size, 1, 'play buttons share a right edge');
+    assert.equal(new Set(got.playLefts).size, 1, 'play buttons line up in one column');
+    assert.deepEqual(errors, [], 'console errors: ' + errors.join('\n'));
+  } finally {
+    await close();
+  }
+});

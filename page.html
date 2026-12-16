@@ -360,11 +360,12 @@
   .story-avatar svg { width: 100%; height: 100%; display: block; }
   .story-head h3 { margin: 0; font-size: 14.5px; font-weight: 600; color: var(--fg); }
   .story-narrative { margin: 0; font-size: 13.5px; line-height: 1.55; color: var(--fg); }
-  .story-scenes { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding-top: 2px; }
+  .story-scenes { display: flex; flex-direction: column; gap: 6px; padding-top: 2px; }
+  .story-scene-list { display: flex; flex-direction: column; gap: 4px; }
   .story-scenes .sub { font-size: 11.5px; }
-  .story-scene { display: inline-flex; gap: 4px; align-items: center; max-width: 100%; }
+  .story-scene { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: stretch; }
   .story-scene .jump:first-child { min-width: 0; overflow-wrap: anywhere; text-align: left; }
-  .story-scene .jump:last-child { flex: none; }
+  .story-scene .jump:last-child { justify-self: end; }
   /* The scenario rail stays on the left at any width: it shrinks and scrolls on its own, and the
      main pane scrolls sideways when it runs out of room. */
   @media (max-width: 900px) {
