@@ -1302,13 +1302,13 @@
       const links = (st.scenes || []).map((title) => {
         const match = ns.find((n) => n.title === title || n.id === title);
         return match
-          ? `<span class="story-scene"><button type="button" class="jump" data-jump-scene="${match.id}" data-jump-mode="replay">→ ${esc(match.title)}</button><button type="button" class="jump" data-jump-scene="${match.id}" data-jump-mode="demo" title="Watch in Demo mode">▶</button></span>`
-          : `<span class="sub">${esc(title)}</span>`;
-      }).join(' ');
+          ? `<div class="story-scene"><button type="button" class="jump" data-jump-scene="${match.id}" data-jump-mode="replay">→ ${esc(match.title)}</button><button type="button" class="jump" data-jump-scene="${match.id}" data-jump-mode="demo" title="Watch in Demo mode">▶</button></div>`
+          : `<div class="story-scene"><span class="sub">${esc(title)}</span></div>`;
+      }).join('');
       return `<article class="story-card">
         <div class="story-head">${st.persona ? `<span class="story-avatar" title="${esc(st.persona)}">${personaAvatar({ name: st.persona })}</span>` : ''}<h3>${esc(st.title)}</h3>${st.persona ? `<span class="persona-role">${esc(st.persona)}</span>` : ''}</div>
         <p class="story-narrative">${esc(st.narrative)}</p>
-        ${links ? `<div class="story-scenes"><span class="sub">Simulated in:</span> ${links}</div>` : ''}
+        ${links ? `<div class="story-scenes"><span class="sub">Simulated in:</span><div class="story-scene-list">${links}</div></div>` : ''}
       </article>`;
     }).join('');
     el.innerHTML = `${intent.summary ? `<section class="intent-hero"><h2>Application Intent</h2><p>${esc(intent.summary)}</p></section>` : ''}
