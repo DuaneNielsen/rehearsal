@@ -36,7 +36,7 @@
   function dwellMs() {
     const last = $('rows').lastElementChild;
     const chars = last ? last.textContent.trim().length : 0;
-    return Math.round(Math.min(12000, 1200 + chars * 24) / speed);
+    return Math.round(Math.min(9000, 900 + chars * 17) / speed);
   }
   let typeTimer = null;
   let typingState = null; // { kind: 'shell'|'prompt', text: string, shown: number, pressingEnter: boolean }
