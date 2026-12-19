@@ -214,7 +214,8 @@ function cli() {
     console.log('\n## Scenario tree\n');
     let world = null;
     for (const n of ns) {
-      if (n.world !== world) console.log(`${(world = n.world)}`);
+      const head = n.act ? `${n.act} (${n.world})` : n.world;
+      if (head !== world) console.log(`${(world = head)}`);
       console.log(`${'  '.repeat(n.depth + 1)}[${a.status[n.id]}] ${n.title}`);
     }
     console.log('\n## Traceability\n\n| requirement | state | implemented by | tested in |\n| --- | --- | --- | --- |');

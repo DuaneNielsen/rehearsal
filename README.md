@@ -68,7 +68,7 @@ One file holds everything, so requirements and scenarios cannot drift apart:
 | `hooks` | `SessionStart`, `Stop`, ... returning `{ context, show, block }` (Rehearsal's harness-agnostic stand-in; real Claude Code hooks use `hookSpecificOutput.additionalContext`, `systemMessage`, and `{"decision":"block","reason":...}` or `{}`) |
 | `invariants` | checks run after every step on every path, each naming the id it `tests` |
 | `actions` | things the outside world can do, offered as buttons |
-| `scenes` | the scenario tree: `scene(title, steps, children)` per world |
+| `scenes` | the scenario tree: `scene(title, steps, children)` per world; `...act(title, [scenes])` groups a world's root scenes under a heading (a persona, a kind of scenario) with the world shown beside it |
 
 A scenario is a path from a world down to a scene. Scenarios script inputs only. Every result comes
 from the model, so two scenarios cannot disagree about what the system does. `start` takes
