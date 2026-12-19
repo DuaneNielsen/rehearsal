@@ -850,7 +850,7 @@
     if (!statusMatches(n, want)) return false;
     if (!terms.length) return true;
     const reqIds = A.rows.filter((r) => touches(n, r.id)).map((r) => r.id);
-    const hay = [n.title, n.world, ...ancestorsOf(n).map((a) => a.title), ...reqIds].join('\n').toLowerCase();
+    const hay = [n.title, n.world, n.act || '', ...ancestorsOf(n).map((a) => a.title), ...reqIds].join('\n').toLowerCase();
     return terms.every((t) => hay.includes(t));
   }
 
@@ -909,9 +909,14 @@
     let previousWorld;
     for (const group of visibleScenarios()) {
       if (!group.scenes.some(n => hits.has(n))) continue;
+      // Heading: the act on the left with its world (the setting) small on the right; no act, the world alone.
       const world = group.scenes[0].world;
-      let html = world === previousWorld ? '' : `<div class="world-name">${esc(world)}</div>`;
-      previousWorld = world;
+      const actName = group.scenes[0].act;
+      const headKey = `${actName || ''}|${world}`;
+      let html = headKey === previousWorld ? '' : actName
+        ? `<div class="world-name act-name"><span>${esc(actName)}</span><span class="world-of">(${esc(world)})</span></div>`
+        : `<div class="world-name">${esc(world)}</div>`;
+      previousWorld = headKey;
       if (group.happy) {
         html += row(group.happy, 0);
         const errors = group.errors.filter(n => hits.has(n));

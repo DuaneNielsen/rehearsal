@@ -18,6 +18,7 @@
 //   invariants    [ { tests: ID, label, check(event, state) } ]      checked after every step on every path
 //   actions       { label: (world) => ... }                          things the outside world can do
 //   scenes        { worldName: [ scene(title, steps, children) ] }   the scenario tree
+//                 act(title, [scene, ...]) groups root scenes of a world under a heading (spread it into the array)
 //                 scene(title, steps, children, { expectViolation: 'REQ' | ['REQ'] }) commits the red side of an
 //                 invariant: the scene passes only when that requirement's invariant goes red in its own steps
 //
@@ -2506,18 +2507,23 @@
   // to break. The scene's own steps then pass only when that invariant goes red in them.
   const scene = (title, own, children = [], opts = {}) => ({ title, steps: own, children, ...(opts.expectViolation === undefined ? {} : { expectViolation: [].concat(opts.expectViolation) }) });
 
+  // act(title, scenes): a heading for a run of root scenes inside a world (a persona, a kind of scenario).
+  // The world is the setting and can repeat across acts; an act only groups, it changes no state:
+  //   scenes: { 'Night': [...act('Worker', [scene(...), scene(...)]), ...act('Ops', [scene(...)])] }
+  const act = (title, scenes) => { for (const sc of scenes) sc.act = String(title); return scenes; };
+
   // Flattens the scene tree. A node's scenario is its chain of ancestors plus itself.
   function nodes(def) {
     const out = [];
     for (const [world, roots] of Object.entries(def.scenes)) {
       const walk = (sc, parent) => {
-        const n = { id: `n${out.length}`, title: sc.title, world, depth: parent ? parent.depth + 1 : 0, parent, own: sc.steps, leaf: !sc.children.length, src: sc };
+        const n = { id: `n${out.length}`, title: sc.title, world, depth: parent ? parent.depth + 1 : 0, parent, own: sc.steps, leaf: !sc.children.length, src: sc, act: parent ? parent.act : (sc.act || null) };
         n.chain = parent ? [...parent.chain, n] : [n];
         n.pathKey = `${world}::${n.chain.map((c) => c.title).join(' > ')}`;
         out.push(n);
         sc.children.forEach((c) => walk(c, n));
       };
-      roots.forEach((r) => walk(r, null));
+      roots.flat().forEach((r) => walk(r, null));
     }
     return out;
   }
@@ -6359,6 +6365,7 @@
   }
 
   g.AgentSim = {
+    act,
     steps,
     scene,
     harnesses,
