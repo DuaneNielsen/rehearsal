@@ -27,6 +27,17 @@
   let pos = 0;
   let live = [];
   let timer = null;
+  // Replay pacing: 'fresh' marks the row a step just added (it animates in and is scrolled to the reading line);
+  // 'speed' scales how long each step is held, which grows with how much the step has to read.
+  let fresh = false;
+  let speed = 1;
+  try { speed = Number(localStorage.getItem('rehearsal.speed')) || 1; } catch {}
+  const READ_LINE = 0.22; // new rows start this far down the replay pane, whatever their height
+  function dwellMs() {
+    const last = $('rows').lastElementChild;
+    const chars = last ? last.textContent.trim().length : 0;
+    return Math.round(Math.min(12000, 1200 + chars * 24) / speed);
+  }
   let typeTimer = null;
   let typingState = null; // { kind: 'shell'|'prompt', text: string, shown: number, pressingEnter: boolean }
   let filter = null;
@@ -1144,6 +1155,7 @@
       };
       const html = r.events.map(one).join('');
       $('rows').innerHTML = html || '<div class="row band note">Step 0. Press play, or act from here.</div>';
+      if (fresh && $('rows').lastElementChild) $('rows').lastElementChild.classList.add('fresh');
     }
     $('path').textContent = `${leaf.world} › ${leaf.chain.map((n) => n.title).join(' › ')}`;
     $('slider').max = r.total;
@@ -1175,17 +1187,23 @@
         const sc = $('scroller');
         const box = sc.getBoundingClientRect();
         const row = last.getBoundingClientRect();
-        if (row.bottom > box.bottom) sc.scrollTop += row.bottom - box.bottom + 8;
-        else if (row.top < box.top) sc.scrollTop += row.top - box.top;
+        // Put the top of the newest row on the reading line, so the eye stays in one place and each step
+        // starts there however tall it is. The pane has room below the last row for this (page.html).
+        const top = sc.scrollTop + (row.top - box.top) - box.height * READ_LINE;
+        const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        sc.scrollTo({ top: Math.max(0, top), behavior: fresh && !calm ? 'smooth' : 'auto' });
       }
     }
   }
 
   const total = () => S.run(def, leaf.id, 0, undefined, runOpts()).total;
   function go(n) {
-    pos = Math.max(0, Math.min(total(), n));
+    const next = Math.max(0, Math.min(total(), n));
+    fresh = next === pos + 1;
+    pos = next;
     live = [];
     render(true);
+    fresh = false;
   }
   function halt() {
     clearTimeout(timer);
@@ -1193,6 +1211,7 @@
     timer = null;
     typeTimer = null;
     typingState = null;
+    $('rows').classList.remove('playing');
   }
 
   function nextStepObj(nextPos) {
@@ -1236,8 +1255,13 @@
       return;
     }
     go(nextPos);
-    if (pos < total()) timer = setTimeout(schedulePlay, 1000);
-    else { halt(); window.__REHEARSAL_DEMO_DONE__ = true; render(false); }
+    if (pos < total()) {
+      // Recordings keep the fixed beat; a person watching gets time in proportion to what the step shows.
+      const hold = isDemoMode() ? 1000 : dwellMs();
+      $('rows').style.setProperty('--dwell', hold + 'ms');
+      $('rows').classList.add('playing');
+      timer = setTimeout(schedulePlay, hold);
+    } else { halt(); window.__REHEARSAL_DEMO_DONE__ = true; render(false); }
   }
   function addLive(step) {
     halt();
@@ -1426,10 +1450,6 @@
     pos = range ? range.from : 0;
     live = [];
     render(true);
-    if (!isDemoMode()) {
-      const sc = $('scroller');
-      sc.scrollTop = sc.scrollHeight;
-    }
     togglePlay();
   }
 
@@ -1749,6 +1769,11 @@
     render(false);
   }
   $('play').addEventListener('click', togglePlay);
+  $('speed').value = String(speed);
+  $('speed').addEventListener('change', (e) => {
+    speed = Number(e.target.value) || 1;
+    try { localStorage.setItem('rehearsal.speed', String(speed)); } catch {}
+  });
   $('closeResult').onclick = () => $('resultViewer').close();
   document.addEventListener('keydown', (e) => {
     if ($('resultViewer').open) return;

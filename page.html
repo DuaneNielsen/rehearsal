@@ -383,7 +383,16 @@
     .tools-index, .tools-detail { overflow: visible; }
     .tools-index .tools-desc { display: none; }
   }
-  @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+  /* Replay tracking: room below the last row so its top can sit on the reading line; the new row slides in,
+     earlier rows step back while playing, and a thin bar shows how long the step is held. */
+  .main:not(.is-demo) #rows { padding-bottom: 70vh; }
+  .row.fresh { animation: rowIn .32s ease-out; }
+  @keyframes rowIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+  #rows.playing .row { transition: opacity .3s; }
+  #rows.playing .row:not(:last-child) { opacity: .5; }
+  #rows.playing .row:last-child::after { content: ''; position: absolute; left: 0; bottom: -1px; height: 2px; width: 100%; background: var(--accent); transform-origin: left; animation: rowHold var(--dwell, 1s) linear both; }
+  @keyframes rowHold { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+  @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } .row.fresh, #rows.playing .row:last-child::after { animation: none; } }
 .json-key {color:var(--accent)}
 .json-string {color:var(--good)}
 .json-number {color:var(--hook)}
@@ -438,6 +447,9 @@
         <button type="button" id="first" aria-label="Back to step 0">Restart</button>
         <button type="button" id="prev" aria-label="Previous step">Back</button>
         <button type="button" id="play" class="primary">Play</button>
+        <select id="speed" aria-label="Replay speed" title="How long each step is held; longer steps are always held longer">
+          <option value="0.5">Slow</option><option value="1">Normal</option><option value="1.6">Fast</option><option value="3">Skim</option>
+        </select>
         <button type="button" id="next" aria-label="Next step">Step</button>
         <button type="button" id="btnRecordMp4" hidden title="Capture this Demo path to a Google Drive-compatible MP4">⏺ Export MP4</button>
         <input type="range" id="slider" min="0" max="1" value="0" aria-label="Step">
