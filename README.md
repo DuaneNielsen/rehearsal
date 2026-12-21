@@ -1,4 +1,4 @@
-# [![Rehearsal — Design MCP tools before you build them. Watch the 2:22 demo.](docs/rehearsal.png)](#demo)
+# [![Rehearsal — Design MCP tools before you build them. Watch the 2:22 demo.](docs/rehearsal.png)](https://github.com/user-attachments/assets/b293cd5e-7205-4783-889b-8fd013cb9d70 "Watch the Rehearsal demo")
 
 Rehearsal is a simulator for Model Context Protocol (MCP) tools and agent hooks.
 Replay a scenario with the **user’s terminal** beside the **agent’s context**.
@@ -12,7 +12,9 @@ Inspect each tool call, flag a problem and verify the fix before building the se
 prompt to the approved design. At **1:14**, a reviewer flags a search that only
 takes free text. At **1:44**, compare the original `query` with the new `author` field.
 
-[Read the transcript](docs/library-demo.md)
+https://github.com/user-attachments/assets/b293cd5e-7205-4783-889b-8fd013cb9d70
+
+[Read the transcript](docs/library-demo.md) · [Direct video link](https://github.com/user-attachments/assets/b293cd5e-7205-4783-889b-8fd013cb9d70)
 
 ## Quickstart
 
