@@ -288,6 +288,11 @@
   #scroller { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding-right: 6px; }
   .cols { padding-right: 12px; }
   .main > details { flex: 0 0 auto; max-height: 45vh; overflow-y: auto; }
+  /* The three drawers share one row while closed, so the ledger keeps the height; an open one takes the full row. */
+  .dock { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
+  .dock > details { flex: 1 1 260px; min-width: 0; max-height: 45vh; overflow-y: auto; }
+  .dock > details[open] { flex-basis: 100%; }
+  .dock > details > summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #viewTrace { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
   .intent-view { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 6px 4px 24px; display: flex; flex-direction: column; gap: 20px; max-width: 1080px; width: 100%; }
   .protocol-view { flex: 0 0 auto; padding: 6px 4px 24px; display: flex; flex-direction: column; gap: 18px; max-width: 1080px; width: 100%; }
@@ -393,7 +398,9 @@
   }
   /* Replay tracking: room below the last row so its top can sit on the reading line; the new row slides in,
      earlier rows step back while playing, and a thin bar shows how long the step is held. */
-  .main:not(.is-demo) #rows { padding-bottom: 70vh; }
+  /* Room below the last row is a share of the pane's own height (not the window's), so there is no dead space on a short pane. */
+  .main:not(.is-demo) #scroller { container-type: size; }
+  .main:not(.is-demo) #rows { padding-bottom: 40vh; padding-bottom: 70cqh; }
   .row.fresh { animation: rowIn .32s ease-out; }
   @keyframes rowIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
   #rows.playing .row { transition: opacity .3s; }
@@ -492,6 +499,7 @@
         </div>
       </div>
 
+      <div class="dock" id="dock">
       <details id="actPanel">
         <summary>Act from this step</summary>
         <div class="box flat">
@@ -539,6 +547,7 @@
         <summary>Model state at this step</summary>
         <pre id="state"></pre>
       </details>
+      </div>
     </div>
   </div>
 
