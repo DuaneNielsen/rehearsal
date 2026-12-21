@@ -171,6 +171,8 @@
   .main.is-demo #scroller { overflow: hidden; display: flex; flex-direction: column; gap: 10px; }
   .main.is-demo #rows { border: 0; background: none; overflow: visible; flex: 1 1 auto; min-height: 0; display: flex; align-items: stretch; }
   .main.is-demo #spacer { display: none; }
+  /* The window fills the room the page leaves it, so a short or resized window never clips its input line. */
+  body:not(.is-record) .main.is-demo .demo-window { height: auto; max-height: none; min-height: 120px; align-self: stretch; }
   .demo-window { width: 100%; max-width: 960px; height: min(560px, calc(100vh - 210px)); min-height: 360px; display: flex; flex-direction: column; border: 1px solid #2b3643; border-radius: 10px; overflow: hidden; background: #0a0e14; color: #d8dee9; font-family: var(--mono); font-size: 13px; line-height: 1.45; box-shadow: 0 12px 36px rgba(0,0,0,.38); }
   .demo-chrome { flex: 0 0 auto; display: flex; align-items: center; gap: 7px; padding: 8px 14px; background: #141a22; border-bottom: 1px solid #222c38; font-family: var(--mono); font-size: 11.5px; color: #7f8d9c; }
   .demo-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
