@@ -1295,7 +1295,90 @@
     snap();
   }
 
+  // Avatars: a person looks like a person, an agent like a robot, a service like a node graph.
+  // The look is picked from the persona's name, so the same persona always gets the same face and two
+  // personas get different ones. A persona can say what it is with avatar: 'human' | 'robot' | 'service'.
+  const AV_HUMAN_WORDS = ['operator', 'human', 'lead', 'patron', 'librarian', 'member', 'user', 'owner', 'person', 'customer', 'developer', 'engineer', 'reviewer', 'admin', 'manager', 'student', 'teacher', 'analyst', 'researcher', 'reader', 'author', 'clerk', 'staff'];
+  const AV_SERVICE_WORDS = ['service', 'peer', 'ops', 'monitor', 'system', 'server', 'database', 'registry'];
+  function avatarHash(s) {
+    let h = 2166136261;
+    for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); }
+    return h >>> 0;
+  }
+  // Pick one entry from a list using separate bits of the hash, so the choices vary independently.
+  const avPick = (h, shift, list) => list[(((h >>> shift) ^ (h >>> (shift + 7))) >>> 0) % list.length];
+
+  function personaKind(p) {
+    const named = (def.intent?.personas || []).find((x) => p && x.name === p.name);
+    const k = String((p && p.avatar) || (named && named.avatar) || (p && p.name) || '').toLowerCase();
+    if (k === 'human' || k === 'robot' || k === 'service') return k;
+    if (AV_HUMAN_WORDS.some((w) => k.includes(w))) return 'human';
+    if (AV_SERVICE_WORDS.some((w) => k.includes(w))) return 'service';
+    return 'robot';
+  }
+
+  function humanAvatar(h) {
+    const bg = avPick(h, 0, [['#2b5a8a', '#172a42'], ['#8a4b2b', '#42241a'], ['#2b8a6a', '#173a2e'], ['#7a2b8a', '#341742'], ['#8a7a2b', '#423a17'], ['#8a2b4b', '#421725']]);
+    const skin = avPick(h, 3, ['#f6d3b3', '#e8b48a', '#c98e62', '#a56b43', '#7a4a2e', '#fbe0c8']);
+    const hair = avPick(h, 6, ['#2a1a12', '#5a3a22', '#c9a24a', '#8a8f96', '#a8431f', '#111418']);
+    const top = avPick(h, 9, ['#6aa5e3', '#e38a6a', '#6ae3b0', '#c98ae3', '#e3d36a', '#e36a8a']);
+    const style = (h >>> 12) % 6;
+    const glasses = ((h >>> 17) & 3) === 0;
+    const id = 'avH' + h.toString(36);
+    const back = { // hair behind the head
+      1: `<path d="M15 20c0-9 3.8-13 9-13s9 4 9 13v13h-5v-9H20v9h-5z" fill="${hair}"/>`, // long
+      3: `<circle cx="24" cy="9" r="4.2" fill="${hair}"/>`, // bun
+    }[style] || '';
+    const front = [
+      `<path d="M16 18c0-6 3.4-9 8-9s8 3 8 9c-2.4-3-5.2-4.4-8-4.4S18.4 15 16 18z" fill="${hair}"/>`, // short
+      `<path d="M16 19c-.4-7 3.2-10.4 8-10.4s8.4 3.4 8 10.4c-1.4-4.6-4-6.4-8-6.4s-6.6 1.8-8 6.4z" fill="${hair}"/>`, // long
+      `<g fill="${hair}"><circle cx="17.5" cy="14" r="3.6"/><circle cx="22" cy="11.2" r="3.8"/><circle cx="27" cy="11.4" r="3.8"/><circle cx="30.8" cy="14.6" r="3.4"/></g>`, // curly
+      `<path d="M16 18c0-6 3.4-8.6 8-8.6s8 2.6 8 8.6c-3-1.6-5.4-3-8-3s-5 1.4-8 3z" fill="${hair}"/>`, // bun front
+      '', // bald
+      `<path d="M15.5 18.5c0-6.4 3.6-9.6 8.5-9.6s8.5 3.2 8.5 9.6l-2.2-3.2c-2 1.2-4 1.6-6.3 1.6s-4.3-.4-6.3-1.6z" fill="${hair}"/><rect x="14.6" y="17" width="18.8" height="2.6" rx="1.3" fill="#e8e8ea" opacity=".0"/>`, // swept
+    ][style];
+    const specs = glasses ? `<g fill="none" stroke="#1a1f26" stroke-width="1.2"><circle cx="20.6" cy="20.2" r="2.6"/><circle cx="27.4" cy="20.2" r="2.6"/><path d="M23.2 20.2h1.6"/></g>` : '';
+    return `<svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg[0]}"/><stop offset="100%" stop-color="${bg[1]}"/></linearGradient></defs><rect width="48" height="48" fill="url(#${id})"/>${back}<path d="M9 48c1-10 7-14 15-14s14 4 15 14z" fill="${top}"/><rect x="21" y="27" width="6" height="8" rx="2.5" fill="${skin}"/><ellipse cx="24" cy="20" rx="7.8" ry="8.6" fill="${skin}"/>${front}<circle cx="20.8" cy="20.4" r="1" fill="#1a1f26"/><circle cx="27.2" cy="20.4" r="1" fill="#1a1f26"/><path d="M21.4 24.4c1.6 1.4 3.6 1.4 5.2 0" fill="none" stroke="#1a1f26" stroke-width="1.1" stroke-linecap="round"/>${specs}</svg>`;
+  }
+
+  function robotAvatar(h) {
+    const bg = avPick(h, 0, [['#1d6b57', '#0f2f28'], ['#5b4fa8', '#1f1a3d'], ['#a8602b', '#3d2210'], ['#2b6aa8', '#10253d'], ['#a82b5b', '#3d1022'], ['#6a7a2b', '#272f10']]);
+    const body = avPick(h, 3, ['#c9d3dc', '#9fb3c4', '#e0c28a', '#a7d4c4', '#d4a7c8', '#b7b7ee']);
+    const glow = avPick(h, 6, ['#5af0c4', '#ffd25a', '#ff7a7a', '#6ac7ff', '#d58aff', '#9dff6a']);
+    const antenna = (h >>> 9) % 4;
+    const eyes = (h >>> 12) % 4;
+    const mouth = (h >>> 15) % 3;
+    const id = 'avR' + h.toString(36);
+    const ant = [
+      `<path d="M24 14V8" stroke="${body}" stroke-width="1.8"/><circle cx="24" cy="7" r="2.4" fill="${glow}"/>`,
+      `<path d="M19 14l-3-6M29 14l3-6" stroke="${body}" stroke-width="1.8" stroke-linecap="round"/><circle cx="15.6" cy="7" r="1.7" fill="${glow}"/><circle cx="32.4" cy="7" r="1.7" fill="${glow}"/>`,
+      `<path d="M24 14V9l4-2" stroke="${body}" stroke-width="1.8" stroke-linejoin="round" fill="none"/>`,
+      '',
+    ][antenna];
+    const eye = [
+      `<circle cx="19.2" cy="23" r="3" fill="#0d1218"/><circle cx="28.8" cy="23" r="3" fill="#0d1218"/><circle cx="19.2" cy="23" r="1.5" fill="${glow}"/><circle cx="28.8" cy="23" r="1.5" fill="${glow}"/>`,
+      `<rect x="15.5" y="20.5" width="17" height="5" rx="2.5" fill="#0d1218"/><rect x="17.5" y="22" width="13" height="2" rx="1" fill="${glow}"/>`,
+      `<rect x="16.5" y="20" width="5.6" height="5.6" rx="1" fill="${glow}"/><rect x="25.9" y="20" width="5.6" height="5.6" rx="1" fill="${glow}"/>`,
+      `<circle cx="24" cy="23" r="4.6" fill="#0d1218"/><circle cx="24" cy="23" r="2.2" fill="${glow}"/>`,
+    ][eyes];
+    const mo = [
+      `<path d="M19 30h10M19 32.4h10" stroke="#0d1218" stroke-width="1.3" stroke-linecap="round"/>`,
+      `<path d="M19.5 30.2c1.6 2.2 7.4 2.2 9 0" fill="none" stroke="#0d1218" stroke-width="1.4" stroke-linecap="round"/>`,
+      `<rect x="19" y="29.4" width="10" height="3.2" rx="1.2" fill="#0d1218"/><path d="M22 29.6v2.8M24 29.6v2.8M26 29.6v2.8" stroke="${body}" stroke-width=".8"/>`,
+    ][mouth];
+    return `<svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg[0]}"/><stop offset="100%" stop-color="${bg[1]}"/></linearGradient></defs><rect width="48" height="48" fill="url(#${id})"/>${ant}<rect x="10" y="20" width="3.4" height="9" rx="1.4" fill="${body}"/><rect x="34.6" y="20" width="3.4" height="9" rx="1.4" fill="${body}"/><rect x="12.5" y="14" width="23" height="21" rx="5.5" fill="${body}"/><rect x="21" y="35" width="6" height="3" fill="${body}"/><rect x="13" y="38" width="22" height="10" rx="4" fill="${body}" opacity=".85"/>${eye}${mo}</svg>`;
+  }
+
   function personaAvatar(p) {
+    const kind = personaKind(p);
+    const h = avatarHash(String((p && p.name) || ''));
+    if (kind === 'human') return humanAvatar(h);
+    if (kind === 'service') return stockAvatar({ name: 'ops' });
+    return robotAvatar(h);
+  }
+
+  // The original service avatar, kept for personas that are services.
+  function stockAvatar(p) {
     const k = String((p && p.avatar) || (p && p.name) || '').toLowerCase();
     if (k.includes('operator') || k.includes('human') || k.includes('lead')) {
       return `<svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="avOp" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#2b5a8a"/><stop offset="100%" stop-color="#172a42"/></linearGradient></defs><rect width="48" height="48" fill="url(#avOp)"/><circle cx="24" cy="18" r="7.5" fill="#9bc7f5"/><path d="M11 40c1.6-7.5 6.8-11 13-11s11.4 3.5 13 11" fill="#6aa5e3"/><path d="M15.5 17a8.5 8.5 0 0 1 17 0" fill="none" stroke="#dcecff" stroke-width="2" stroke-linecap="round"/><rect x="13" y="16" width="3" height="6" rx="1.5" fill="#dcecff"/><rect x="32" y="16" width="3" height="6" rx="1.5" fill="#dcecff"/></svg>`;
