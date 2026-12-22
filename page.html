@@ -105,7 +105,8 @@
   .cell { padding: 9px 12px; font-family: var(--mono); font-size: 12.5px; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
   .cell.agent { border-left: 1px solid var(--line); }
   .screen { background: var(--term-bg); color: var(--term-fg); border: 1px solid var(--term-line); border-radius: 4px; padding: 6px 8px; }
-  .cell > .screen, .cell > .t-prompt { margin-bottom: 4px; }
+  .cell > .screen { margin-bottom: 4px; }
+  .cell .screen .t-prompt { background: none; padding: 0; }
   /* Results run longer than calls, so they get more of the width and enough height that a normal one needs no scrolling. */
   .pair { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px; align-items: start; }
   .pair .part-pre { max-height: max(420px, 75cqh); }

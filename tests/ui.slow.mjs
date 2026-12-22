@@ -165,6 +165,9 @@ test('ui.js renders the mail replay page in headless Chrome', { skip, timeout: 6
     const fit = await evaluate(`(() => { const box = (e) => e.getBoundingClientRect(); const [use, result] = [...document.querySelector('#rows .pair').children].map(box); const [ask, flag] = [...document.querySelectorAll('#rows .kind .row-actions')][0].children; return { wider: result.width > use.width, oneLine: Math.abs(box(ask).top - box(flag).top) < 2, cap: parseFloat(getComputedStyle(document.querySelector('#rows .pair .part-pre')).maxHeight) }; })()`);
     const con = await evaluate(`(() => { const [use, result] = [...document.querySelectorAll('#rows .pair')][0].querySelectorAll('.part-pre'); const key = result.querySelector('.json-key'); return { result: result.classList.contains('console'), use: use.classList.contains('console'), elbow: getComputedStyle(result, '::before').content, plain: !key || getComputedStyle(key).color === getComputedStyle(result).color, text: result.textContent.includes('⎿') }; })()`);
     assert.deepEqual(con, { result: true, use: false, elbow: '"⎿"', plain: true, text: false }, 'the result looks like console output, and the elbow is not part of its text');
+    const roles = await evaluate("[...document.querySelectorAll('#rows .role')].map((r) => r.textContent)");
+    assert.ok(roles.includes('agent · tool_use'), 'a call is labelled as the agent\'s');
+    assert.ok(!roles.some((r) => /assistant/.test(r)), 'the API word assistant is not shown');
     assert.equal(fit.wider, true, 'the result gets more width than the call');
     assert.equal(fit.oneLine, true, 'Question and Flag share a line, so short rows stay short');
     assert.ok(fit.cap >= 420, `a normal result shows without scrolling (cap ${fit.cap}px)`);
@@ -335,7 +338,7 @@ test('the demo view renders a say reply as markdown: table, list, bold and code,
     await waitFor(() => evaluate("!!document.querySelector('#rows .md-table')"), 'markdown table in the demo transcript');
     const got = await evaluate("(() => { const r = document.querySelector('#rows .md'); return { rows: r.querySelectorAll('tbody tr').length, th: [...r.querySelectorAll('th')].map(e => e.textContent), cells: [...r.querySelectorAll('td')].map(e => e.textContent), li: r.querySelectorAll('li').length, strong: r.querySelector('strong') && r.querySelector('strong').textContent, code: r.querySelector('code') && r.querySelector('code').textContent, injected: r.querySelectorAll('b').length, pipes: r.textContent.includes('|') }; })()");
     assert.deepEqual(got.th, ['name', 'score']);
-    assert.equal(await evaluate("document.querySelector('#rows .cell > .t-prompt').textContent"), '> Show scores.', 'Replay shows the prompt as the user typed it');
+    assert.equal(await evaluate("document.querySelector('#rows .cell > .screen > .t-prompt').textContent"), '> Show scores.', 'Replay shows the prompt as the user typed it');
     assert.deepEqual(got.cells, ['ann', '3', 'bob', '5']);
     assert.equal(got.rows, 2);
     assert.equal(got.li, 2);

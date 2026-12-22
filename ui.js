@@ -745,6 +745,9 @@
     $('resultViewer').showModal();
   }
 
+  // The API calls the model's side "assistant"; on this page it is the agent.
+  const roleName = (role) => esc(role.replace(/^assistant\b/, 'agent'));
+
   function agentCell(ev) {
     if (ev.type === 'session') {
       const env = Object.entries(ev.env || {});
@@ -752,11 +755,11 @@
     }
     const parts = ev.parts.map(p => {
       const kind = p.role.includes('tool_result') ? 'Tool result' : p.role.includes('tool_use') ? 'Tool use' : p.definitions ? 'Tool definitions' : null;
-      if (!kind) return `<div class="part"><span class="role">${esc(p.role)}</span><pre class="part-pre">${esc(p.text)}</pre></div>`;
+      if (!kind) return `<div class="part"><span class="role">${roleName(p.role)}</span><pre class="part-pre">${esc(p.text)}</pre></div>`;
       const label = kind === 'Tool result' ? 'result' : kind.toLowerCase();
       const described = kind === 'Tool use' && (def.tools || {})[ev.tool];
       const docBtn = described ? `<button class="tool-doc" data-tool-doc="${esc(ev.tool)}" type="button" aria-haspopup="dialog" title="What the agent is told about ${esc(ev.tool)}">Tool description</button>` : '';
-      return `<div class="part"><div class="result-head"><span class="role">${esc(p.role)}</span>${docBtn}<button class="inspect-part" data-kind="${kind}" data-name="${esc(ev.tool || 'Tool')}" type="button" aria-haspopup="dialog" aria-label="Inspect ${label}" title="Inspect ${label}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg></button></div><pre class="part-pre${kind === 'Tool result' ? ` console${ev.error ? ' t-err' : ''}` : ''}">${colorPayload(p.definitions ? JSON.stringify(p.definitions) : p.text)}</pre></div>`;
+      return `<div class="part"><div class="result-head"><span class="role">${roleName(p.role)}</span>${docBtn}<button class="inspect-part" data-kind="${kind}" data-name="${esc(ev.tool || 'Tool')}" type="button" aria-haspopup="dialog" aria-label="Inspect ${label}" title="Inspect ${label}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg></button></div><pre class="part-pre${kind === 'Tool result' ? ` console${ev.error ? ' t-err' : ''}` : ''}">${colorPayload(p.definitions ? JSON.stringify(p.definitions) : p.text)}</pre></div>`;
     });
     // A call and its result read across: use on the left, result on the right.
     let h = '';
@@ -778,7 +781,7 @@
   function stepCell(ev, quiet) {
     const nothing = `<span class="nothing">${quiet ? 'hook ran, added nothing' : 'nothing enters context'}</span>`;
     const plain = (role) => ev.parts && ev.parts.length === 1 && ev.parts[0].role === role && ev.parts[0].text === ev.text;
-    if (ev.type === 'user' && plain('user')) return `${userCell(ev)}${agentCell({ ...ev, parts: [] })}`;
+    if (ev.type === 'user' && plain('user')) return `<div class="screen">${userCell(ev)}</div>${agentCell({ ...ev, parts: [] })}`;
     const seen = ev.type === 'turn-end' && !ev.continues ? '' : userCell(ev, true);
     if (ev.type === 'say' && plain('assistant')) return `<div class="screen">${seen}</div>${agentCell({ ...ev, parts: [] })}`;
     const screen = !seen ? '' : `<div class="part"><span class="role">on screen</span><div class="screen">${seen}</div></div>`;
