@@ -158,6 +158,7 @@
   .row-flag-note .qa-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
   .row-flag-note .qa-answer { color: var(--good); }
   .row.band.scene [data-scene-note] { flex-basis: 100%; width: 100%; font-weight: 400; }
+  .node .rbadge:not(.approved):not(.partial):hover { outline: 1px solid currentColor; }
   .flag-popover { position: fixed; z-index: 40; width: min(420px, calc(100vw - 24px)); background: var(--panel); border: 1px solid var(--bad); border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.25); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
   .flag-popover.is-question { border-color: var(--accent); }
   .flag-popover.is-question .pop-head { color: var(--accent); }

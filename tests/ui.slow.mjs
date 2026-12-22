@@ -818,11 +818,13 @@ AgentSim.define({ name: 'approve-fb', server: 'x', requirements: { A: 'a' },
       // Open feedback on the whole scene, or on a step the path no longer has, shows there too.
       await open({ 'W::Root': { status: 'needs_change', note: 'fix it all', traceHash: 'x', stepRef: { step: 99, type: 'tool' } } });
       assert.match(await evaluate("document.querySelector('#rows [data-scene-note]').textContent"), /fix it all/);
-      // Picking a scene whose feedback has been acted on (trace moved on since) opens on the step it was left on.
+      // The review badge in the menu opens the step the feedback was left on; the scene's name opens the scene.
       await open({});
       const ref = await evaluate("(() => { const r = [...document.querySelectorAll('#rows .row')].filter(x => x.querySelector('[data-flag-mode=needs_change]'))[0]; return { step: Number(r.dataset.step), type: r.querySelector('[data-flag-mode=needs_change]').dataset.flagType }; })()");
       await open({ 'W::Root': { status: 'needs_change', note: 'greet by name', traceHash: 'x', stepRef: ref } });
-      assert.equal(await evaluate("(() => { const ns = [...document.querySelectorAll('#tree .node:not(.goto-stub)')]; ns[0].click(); const n = document.querySelector('#rows .hit .row-flag-note'); return n ? n.textContent.includes('greet by name') : false; })()"), true, 'lands on the flagged step');
+      const pick = (what) => evaluate(`(() => { document.querySelector('#tree .node:not(.goto-stub) ${what}').click(); const n = document.querySelector('#rows .hit .row-flag-note'); return n ? n.textContent.includes('greet by name') : false; })()`);
+      assert.equal(await pick('.ntitle'), false, 'the name opens the scene, not the feedback');
+      assert.equal(await pick('.rbadge'), true, 'the badge lands on the flagged step');
       // No feedback: the button works as before.
       await open({});
       assert.equal(await evaluate("document.getElementById('btnApproveFullPath').disabled"), false);
