@@ -756,7 +756,7 @@
         ? `<span class="scene-actions"><button type="button" class="scene-btn ${st === 'approved' ? 'done' : ''}" data-approve-node="${n.id}">${st === 'approved' ? '✓ Approved' : st === 'needs_review' ? '↻ Re-approve' : '✓ Approve'}</button></span>`
         : '';
       const sceneWarn = ((A && A.sceneWarnings) || {})[ev.node] || [];
-      return `${fork}<div class="row band scene" data-scene="${ev.node}"><span>${ev.node === node.id ? '<span class="pill">Selected scene</span>' : ''}${esc(ev.title)}</span>${approveBtn}${sceneWarn.map((w) => `<div class="warn" data-scene-warn="${ev.node}">⚠ ${esc(w)}</div>`).join('')}</div>`;
+      return `${fork}<div class="row band scene" data-scene="${ev.node}"><span>${ev.node === node.id ? '<span class="pill">Selected scene</span>' : ''}${esc(ev.title)}</span>${approveBtn}${sceneWarn.map((w) => `<div class="warn" data-scene-warn="${ev.node}">⚠ ${esc(w)}</div>`).join('')}${sceneNoteHTML(n)}</div>`;
     }
     if (ev.type === 'note') return `<div class="row band note">${liveTag}<span class="pill">✦ note</span><span class="note-body">${fmtNote(ev.text)}</span></div>`;
     if (ev.type === 'goto') {
@@ -1300,6 +1300,29 @@
     live = [];
     render(false);
     snap();
+    showFeedback(node);
+  }
+
+  // Feedback that has been acted on since (the ↻ and ?✓ badges) is what the reviewer came to look at, so
+  // picking such a scene lands on the step it was left on, not at the top. Returns false when there is none.
+  function showFeedback(n) {
+    const rec = n && (reviewState.paths || {})[n.pathKey];
+    const st = reviewStatusOf(n);
+    if (!rec || isDemoMode()) return false;
+    const ref = st === 'updated' || st === 'answered' ? rec.stepRef
+      : st === 'changed' ? ((rec.resolved || []).filter((r) => r && r.stepRef).pop() || {}).stepRef : null;
+    const row = ref && $('rows').querySelector(`[data-step="${ref.step}"] .row-flag-note`);
+    if (!row) return false;
+    const sc = $('scroller');
+    const el = row.closest('[data-step]');
+    // The note sits at the foot of its row: bring the whole row in if it fits, else end on the note.
+    const box = sc.getBoundingClientRect();
+    const foot = $('ledgerFoot').offsetHeight;
+    const r = el.getBoundingClientRect();
+    sc.scrollTop += r.height <= box.height - foot ? r.top - box.top - (box.height - foot - r.height) / 2 : r.bottom - box.bottom + foot;
+    el.classList.add('hit');
+    setTimeout(() => el.classList.remove('hit'), 2400);
+    return true;
   }
 
   // Avatars: a person looks like a person, an agent like a robot, a service like a node graph.
@@ -1544,6 +1567,15 @@
     // the menu still opens paused.
     pos = range ? range.from : 0;
     live = [];
+    const st = reviewStatusOf(target);
+    if (st === 'updated' || st === 'answered') {
+      // Addressed feedback is read before anything is played: open on it.
+      pos = total();
+      render(false);
+      snap();
+      if (showFeedback(target)) return;
+      pos = range ? range.from : 0;
+    }
     render(true);
     togglePlay();
   }
@@ -1552,8 +1584,21 @@
   // question, or a note. A batch approve would overwrite it, so it is blocked while any exists.
   const hasFeedback = (n) => {
     const rec = (reviewState.paths || {})[n.pathKey];
-    return !!rec && (['needs_change', 'question', 'answered'].includes(rec.status) || !!(rec.note && String(rec.note).trim()));
+    // A note on an approved scene records why it was approved; it is not feedback waiting on anyone.
+    return !!rec && (['needs_change', 'question', 'answered'].includes(rec.status) || (rec.status !== 'approved' && !!(rec.note && String(rec.note).trim())));
   };
+
+  // A record's note shows on its step. One with no step to show on (an approval note, a note on the whole scene,
+  // or a step the path no longer has) shows under the scene's title, so no note is ever invisible.
+  function sceneNoteHTML(n) {
+    const rec = n && (reviewState.paths || {})[n.pathKey];
+    if (!rec || !(rec.note && String(rec.note).trim())) return '';
+    const open = ['needs_change', 'question', 'answered'].includes(rec.status);
+    const ref = rec.stepRef;
+    if (open && ref && S.run(def, leaf.id, total(), undefined, runOpts()).events.some((e) => e.step === ref.step && e.type === ref.type)) return '';
+    const label = rec.status === 'approved' ? 'Approval note' : rec.status === 'question' || rec.status === 'answered' ? 'Question' : 'Note';
+    return `<div class="row-flag-note ${rec.status === 'approved' ? 'is-resolved' : ''}" data-scene-note="${n.id}"><div class="qa-body"><div><strong>${label}:</strong> <span>${esc(rec.note)}</span></div>${rec.answer ? `<div><strong>Answer:</strong> <span>${esc(rec.answer)}</span></div>` : ''}</div></div>`;
+  }
 
   function renderLedgerFoot() {
     if (!leaf) return;
@@ -1578,7 +1623,11 @@
     if (btn) {
       btn.addEventListener('click', () => {
         if (leaf.chain.some(hasFeedback)) return;
-        const items = leaf.chain.map((n) => ({ pathKey: n.pathKey, status: 'approved', note: '', traceHash: A.hashes[n.id], stepRef: null, reqStamps: A.stamps[n.id] }));
+        const items = leaf.chain.map((n) => {
+      const rec = (reviewState.paths || {})[n.pathKey];
+      const note = rec && rec.status === 'approved' ? rec.note || '' : ''; // keep why an approved scene was approved
+      return { pathKey: n.pathKey, status: 'approved', note, traceHash: A.hashes[n.id], stepRef: null, reqStamps: A.stamps[n.id] };
+    });
         setReviewBatch(items);
       });
     }
