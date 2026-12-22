@@ -162,6 +162,12 @@ test('ui.js renders the mail replay page in headless Chrome', { skip, timeout: 6
     assert.deepEqual(look.tabs, ['Intent', 'Demo', 'Replay']);
     assert.equal(look.beside, true, 'the result sits to the right of its call');
     assert.equal(look.copies, 0, 'no terminal copy of the result');
+    const fit = await evaluate(`(() => { const box = (e) => e.getBoundingClientRect(); const [use, result] = [...document.querySelector('#rows .pair').children].map(box); const [ask, flag] = [...document.querySelectorAll('#rows .kind .row-actions')][0].children; return { wider: result.width > use.width, oneLine: Math.abs(box(ask).top - box(flag).top) < 2, cap: parseFloat(getComputedStyle(document.querySelector('#rows .pair .part-pre')).maxHeight) }; })()`);
+    const con = await evaluate(`(() => { const [use, result] = [...document.querySelectorAll('#rows .pair')][0].querySelectorAll('.part-pre'); const key = result.querySelector('.json-key'); return { result: result.classList.contains('console'), use: use.classList.contains('console'), elbow: getComputedStyle(result, '::before').content, plain: !key || getComputedStyle(key).color === getComputedStyle(result).color, text: result.textContent.includes('⎿') }; })()`);
+    assert.deepEqual(con, { result: true, use: false, elbow: '"⎿"', plain: true, text: false }, 'the result looks like console output, and the elbow is not part of its text');
+    assert.equal(fit.wider, true, 'the result gets more width than the call');
+    assert.equal(fit.oneLine, true, 'Question and Flag share a line, so short rows stay short');
+    assert.ok(fit.cap >= 420, `a normal result shows without scrolling (cap ${fit.cap}px)`);
     await send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
     assert.equal(await evaluate("(() => { const [use, result] = [...document.querySelector('#rows .pair').children].map((e) => e.getBoundingClientRect()); return result.top >= use.bottom; })()"), true, 'in a narrow pane the result stacks under its call');
     await send('Emulation.clearDeviceMetricsOverride');
