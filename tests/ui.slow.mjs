@@ -151,6 +151,11 @@ test('ui.js renders the mail replay page in headless Chrome', { skip, timeout: 6
     const jumped = await evaluate(`(() => { const b = document.querySelector('#apiBody [data-api-scene]'); b.click(); return b.dataset.apiScene; })()`);
     assert.equal(await evaluate(`!!document.querySelector('#rows [data-scene="${jumped}"]')`), true, 'api docs scene link selects that scene');
 
+    // A tool call offers the tool's description, the thing the agent has to go on.
+    const shown = await evaluate(`(() => { for (const n of document.querySelectorAll('#tree .node:not(.goto-stub)')) { n.click(); const b = document.querySelector('#rows [data-tool-doc]'); if (b) { b.click(); const d = document.getElementById('resultViewer'); const r = { open: d.open, name: b.dataset.toolDoc, body: document.getElementById('resultBody').textContent }; d.close(); return r; } } return null; })()`);
+    assert.ok(shown && shown.open, 'the description pops up from a tool call');
+    assert.ok(shown.body.startsWith(sim.def.tools[shown.name].doc), 'it shows that tool description');
+
     // Stamps: approving a scene stamps the requirements its checks cite; a stamp that no longer
     // matches (a reworded requirement) marks the scene and its check as needing review.
     const stamped = await evaluate(`(() => { const a = AgentSim.analyze(AgentSim.sim); const n = AgentSim.nodes(AgentSim.sim).find((x) => (a.cites[x.id] || []).length); document.querySelector('#tree .node[data-node="' + n.id + '"]').click(); return { id: n.id, pathKey: n.pathKey }; })()`);
