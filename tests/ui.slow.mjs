@@ -812,6 +812,17 @@ AgentSim.define({ name: 'approve-fb', server: 'x', requirements: { A: 'a' },
       await open({ 'W::Root > Child': { status: 'unreviewed', note: 'check later' } });
       assert.equal(await evaluate("document.getElementById('btnApproveFullPath').disabled"), true, 'a note disables it');
       assert.match(await evaluate("document.getElementById('ledgerFoot').textContent"), /1 scene on this path has feedback to address/);
+      // A note on an approved scene says why it was approved: it blocks nothing, shows under the scene title and survives a batch approve.
+      await open({ 'W::Root': { status: 'approved', note: 'carried forward', traceHash: 'x' } });
+      assert.match(await evaluate("document.querySelector('#rows [data-scene-note]').textContent"), /carried forward/);
+      // Open feedback on the whole scene, or on a step the path no longer has, shows there too.
+      await open({ 'W::Root': { status: 'needs_change', note: 'fix it all', traceHash: 'x', stepRef: { step: 99, type: 'tool' } } });
+      assert.match(await evaluate("document.querySelector('#rows [data-scene-note]').textContent"), /fix it all/);
+      // Picking a scene whose feedback has been acted on (trace moved on since) opens on the step it was left on.
+      await open({});
+      const ref = await evaluate("(() => { const r = [...document.querySelectorAll('#rows .row')].filter(x => x.querySelector('[data-flag-mode=needs_change]'))[0]; return { step: Number(r.dataset.step), type: r.querySelector('[data-flag-mode=needs_change]').dataset.flagType }; })()");
+      await open({ 'W::Root': { status: 'needs_change', note: 'greet by name', traceHash: 'x', stepRef: ref } });
+      assert.equal(await evaluate("(() => { const ns = [...document.querySelectorAll('#tree .node:not(.goto-stub)')]; ns[0].click(); const n = document.querySelector('#rows .hit .row-flag-note'); return n ? n.textContent.includes('greet by name') : false; })()"), true, 'lands on the flagged step');
       // No feedback: the button works as before.
       await open({});
       assert.equal(await evaluate("document.getElementById('btnApproveFullPath').disabled"), false);

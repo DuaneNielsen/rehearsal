@@ -1,5 +1,6 @@
 <meta charset="utf-8">
 <title><!--TITLE--></title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Crect%20width%3D%2224%22%20height%3D%2224%22%20rx%3D%225%22%20fill%3D%22%230b6e8f%22%2F%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M5%205.5h14a.8.8%200%200%201%20.8.8v8a.8.8%200%200%201-.8.8h-6.5l-3.5%203.4v-3.4H5a.8.8%200%200%201-.8-.8v-8a.8.8%200%200%201%20.8-.8z%22%2F%3E%3C%2Fg%3E%3Cpath%20d%3D%22M9.8%208.6%2013.6%2010.3%209.8%2012z%22%20fill%3D%22%23fff%22%2F%3E%3C%2Fsvg%3E">
 <meta name="claude:viewport-fit-sides" content="cover">
 <style>
   /* Layout: the scenario tree in a left rail. Beside it, a sticky transport bar over a
@@ -31,6 +32,9 @@
   .wrap { max-width: 1440px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
   .shell { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 18px; align-items: start; }
   .main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .brand { display: inline-flex; align-items: center; gap: 7px; color: var(--accent); text-decoration: none; font-weight: 700; font-size: 15px; letter-spacing: .02em; padding-right: 14px; border-right: 1px solid var(--line); align-self: center; }
+  .brand b { color: var(--fg); font-weight: 700; }
+  .brand small { font-weight: 500; font-size: 11px; color: var(--muted); letter-spacing: .06em; text-transform: uppercase; }
   h1 { font-size: 22px; font-weight: 600; margin: 0; text-wrap: balance; }
   h2 { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0; }
   .head { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; }
@@ -153,6 +157,7 @@
   .row-flag-note.is-answered { background: var(--good-bg); color: var(--fg); border-top-color: var(--good); align-items: flex-start; }
   .row-flag-note .qa-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
   .row-flag-note .qa-answer { color: var(--good); }
+  .row.band.scene [data-scene-note] { flex-basis: 100%; width: 100%; font-weight: 400; }
   .flag-popover { position: fixed; z-index: 40; width: min(420px, calc(100vw - 24px)); background: var(--panel); border: 1px solid var(--bad); border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.25); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
   .flag-popover.is-question { border-color: var(--accent); }
   .flag-popover.is-question .pop-head { color: var(--accent); }
@@ -160,6 +165,8 @@
   .flag-popover textarea { width: 100%; min-height: 72px; resize: vertical; box-sizing: border-box; }
   .flag-popover .pop-head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 600; color: var(--bad); }
   .flag-popover .pop-foot { display: flex; gap: 8px; justify-content: flex-end; }
+  /* Pinned to the bottom of the pane, so Approve and Review next are in reach wherever the ledger is scrolled. */
+  #ledgerFoot { position: sticky; bottom: 0; z-index: 4; }
   .ledger-foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 10px 12px; background: var(--bg); border-top: 1px solid var(--line); }
 
   /* Demo mode: fixed-size authentic Claude Code CLI terminal window */
@@ -167,6 +174,8 @@
   .main.is-demo #scroller { overflow: hidden; display: flex; flex-direction: column; gap: 10px; }
   .main.is-demo #rows { border: 0; background: none; overflow: visible; flex: 1 1 auto; min-height: 0; display: flex; align-items: stretch; }
   .main.is-demo #spacer { display: none; }
+  /* The window fills the room the page leaves it, so a short or resized window never clips its input line. */
+  body:not(.is-record) .main.is-demo .demo-window { height: auto; max-height: none; min-height: 120px; align-self: stretch; }
   .demo-window { width: 100%; max-width: 960px; height: min(560px, calc(100vh - 210px)); min-height: 360px; display: flex; flex-direction: column; border: 1px solid #2b3643; border-radius: 10px; overflow: hidden; background: #0a0e14; color: #d8dee9; font-family: var(--mono); font-size: 13px; line-height: 1.45; box-shadow: 0 12px 36px rgba(0,0,0,.38); }
   .demo-chrome { flex: 0 0 auto; display: flex; align-items: center; gap: 7px; padding: 8px 14px; background: #141a22; border-bottom: 1px solid #222c38; font-family: var(--mono); font-size: 11.5px; color: #7f8d9c; }
   .demo-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
@@ -282,6 +291,11 @@
   #scroller { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding-right: 6px; }
   .cols { padding-right: 12px; }
   .main > details { flex: 0 0 auto; max-height: 45vh; overflow-y: auto; }
+  /* The three drawers share one row while closed, so the ledger keeps the height; an open one takes the full row. */
+  .dock { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
+  .dock > details { flex: 1 1 260px; min-width: 0; max-height: 45vh; overflow-y: auto; }
+  .dock > details[open] { flex-basis: 100%; }
+  .dock > details > summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #viewTrace { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
   .intent-view { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 6px 4px 24px; display: flex; flex-direction: column; gap: 20px; max-width: 1080px; width: 100%; }
   .protocol-view { flex: 0 0 auto; padding: 6px 4px 24px; display: flex; flex-direction: column; gap: 18px; max-width: 1080px; width: 100%; }
@@ -387,7 +401,11 @@
   }
   /* Replay tracking: room below the last row so its top can sit on the reading line; the new row slides in,
      earlier rows step back while playing, and a thin bar shows how long the step is held. */
-  .main:not(.is-demo) #rows { padding-bottom: 70vh; }
+  /* Room below the last row is a share of the pane's own height (not the window's), so there is no dead space on a short pane. */
+  .main:not(.is-demo) #scroller { container-type: size; }
+  .main:not(.is-demo) #rows { padding-bottom: 40vh; padding-bottom: 70cqh; }
+  /* At the last step nothing more is coming, so the ledger ends at its last row. */
+  .main:not(.is-demo) #scroller.at-end #rows { padding-bottom: 0; }
   .row.fresh { animation: rowIn .32s ease-out; }
   @keyframes rowIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
   #rows.playing .row { transition: opacity .3s; }
@@ -411,6 +429,7 @@
 
 <div class="wrap">
   <div class="head">
+    <a class="brand" href="https://github.com/DuaneNielsen/rehearsal" target="_blank" rel="noopener" title="Rehearsal: scripted simulator for agentic CLI experiences"><svg class="brand-mark" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-7l-4 4v-4H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M9.5 8.5 13 10l-3.5 1.5z" fill="currentColor"/></svg><span><b>rehearsal</b> <small>simulator</small></span></a>
     <h1 id="simName"></h1>
     <select id="harnessSelect" class="chip" aria-label="Target harness"></select>
     <select id="modeSelect" class="chip" aria-label="Harness mode"></select>
@@ -485,6 +504,7 @@
         </div>
       </div>
 
+      <div class="dock" id="dock">
       <details id="actPanel">
         <summary>Act from this step</summary>
         <div class="box flat">
@@ -532,6 +552,7 @@
         <summary>Model state at this step</summary>
         <pre id="state"></pre>
       </details>
+      </div>
     </div>
   </div>
 
