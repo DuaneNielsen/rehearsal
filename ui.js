@@ -515,7 +515,8 @@
   }
 
   const inlineArgs = (a) => Object.entries(a || {}).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(', ');
-  const chips = (ids) => (ids || []).map((id) => `<button type="button" class="req" data-req="${esc(id)}" title="Highlight ${esc(id)}">${esc(id)}</button>`).join('');
+  const reqText = (id) => { const r = (def.requirements || {})[id]; return (r && typeof r === 'object' ? r.text : r) || ''; };
+  const chips = (ids) => (ids || []).map((id) => `<button type="button" class="req" data-req="${esc(id)}" title="${esc(`Requirement ${id}${reqText(id) ? `: ${reqText(id)}` : ''}\nClick to highlight the steps tied to it`)}">${esc(id)}</button>`).join('');
   const fmtNote = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
 
   function terminalPreview(text) {
@@ -824,7 +825,7 @@
         ? `<div class="row-flag-note ${isQuestion ? 'is-question' : ''}"><strong>${isQuestion ? 'Question:' : 'Flagged:'}</strong> <span class="note-text">${esc(rec.note)}</span><span class="note-actions"><button type="button" class="scene-btn" data-flag-mode="${noteMode}" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}">Edit</button><button type="button" class="scene-btn tick" data-accept-flag="${ownerScene.id}" title="Accept: approve this scene at its current trace and keep the note as resolved history">✓ Accept</button><button type="button" class="scene-btn" data-clear-flag="${ownerScene.id}">Clear</button></span></div>`
         : '';
     return `<div class="row ${cls} ${isFlagged ? 'flagged' : ''} ${isQuestion ? 'questioned' : ''} ${isAnswered ? 'answered' : ''}" data-step="${ev.step}">
-      <div class="kind">${liveTag}${esc(kind)}<div class="reqs">${chips(ev.reqs)}</div>
+      <div class="kind">${liveTag}${esc(kind)}${ev.reqs && ev.reqs.length ? `<div class="reqs"><span class="reqs-label" title="The requirements this step helps meet">${ev.reqs.length > 1 ? 'Requirements' : 'Requirement'}</span>${chips(ev.reqs)}</div>` : ''}
         <span class="row-actions">
           <button type="button" class="ask-btn" data-flag-mode="question" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}" title="Ask a question about this step">? Question</button>
           <button type="button" class="flag-btn" data-flag-mode="needs_change" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}" title="Flag this step as needing change">⚑ Flag</button>
