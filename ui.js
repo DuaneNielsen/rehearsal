@@ -769,7 +769,7 @@
       const fork = sibs.length > 1 ? `<div class="row band fork"><span class="pill">The path forks here</span>${sibs.map((x) => `<button type="button" class="jump ${x === n ? 'on' : ''}" data-node="${x.id}">${esc(x.title)}</button>`).join(' ')}</div>` : '';
       const st = n ? reviewStatusOf(n) : null;
       const approveBtn = n
-        ? `<span class="scene-actions"><button type="button" class="scene-btn ${st === 'approved' ? 'done' : ''}" data-approve-node="${n.id}">${st === 'approved' ? '✓ Approved' : st === 'needs_review' ? '↻ Re-approve' : '✓ Approve'}</button></span>`
+        ? `<span class="scene-actions"><button type="button" class="scene-btn ${st === 'approved' ? 'done' : ''}" data-approve-node="${n.id}">${st === 'approved' ? '✓ Approved' : st === 'needs_review' || st === 'changed' ? '↻ Re-approve' : '✓ Approve'}</button></span>`
         : '';
       const sceneWarn = ((A && A.sceneWarnings) || {})[ev.node] || [];
       return `${fork}<div class="row band scene" data-scene="${ev.node}"><span>${ev.node === node.id ? '<span class="pill">Selected scene</span>' : ''}${esc(ev.title)}</span>${approveBtn}${sceneWarn.map((w) => `<div class="warn" data-scene-warn="${ev.node}">⚠ ${esc(w)}</div>`).join('')}${sceneNoteHTML(n)}</div>`;
@@ -898,6 +898,11 @@
     return new Set(visibleScenarios().flatMap(g => g.scenes).filter(n => sceneMatches(n, terms, status)));
   }
 
+  // ↻ shows only where clicking it lands on something: addressed feedback, or a check whose requirement was
+  // reworded. An approved scene that merely plays differently now has neither; its header offers Re-approve.
+  const redoRef = (n) => ((((reviewState.paths || {})[n.pathKey] || {}).resolved || []).filter((r) => r && r.stepRef).pop() || {}).stepRef || null;
+  const hasRedo = (n, st) => st === 'updated' || st === 'needs_review' || (st === 'changed' && Boolean(redoRef(n)));
+
   function renderTree() {
     const hits = matchingScenes();
     const filtering = Boolean($('treeSearch').value.trim() || $('treeStatus').value !== 'all');
@@ -916,7 +921,7 @@
           : '<span class="rbadge partial" title="Re-enters flow — click to jump there">↪</span>';
         return `<button type="button" id="node-${i}" class="node goto-stub ${n.id === node.id ? 'on' : ''} ${leaf.chain.includes(n) ? 'path' : ''} ${dim ? 'dim' : ''} ${hits.has(n) ? '' : 'muted'}" data-node="${target.id}" title="Re-enters &quot;${esc(target.title)}&quot;${approved ? ' (already approved)' : ''}" style="padding-left:${8 + depth * 14}px"><span class="stub-icon">↪</span><span class="ntitle">${esc(target.title)}</span>${pill}</button>`;
       }
-      const badgeText = rs === 'approved' ? '✓' : rs === 'needs_change' ? 'fix' : rs === 'question' ? '?' : rs === 'answered' ? '?✓' : (rs === 'changed' || rs === 'updated' || rs === 'needs_review') ? '↻' : '';
+      const badgeText = rs === 'approved' ? '✓' : rs === 'needs_change' ? 'fix' : rs === 'question' ? '?' : rs === 'answered' ? '?✓' : hasRedo(n, rs) ? '↻' : '';
       const badgeTitle = rs === 'approved' ? 'Approved' : rs === 'needs_change' ? 'Needs change' : rs === 'question' ? 'Question open' : rs === 'answered' ? 'Question answered — click to read & acknowledge' : rs === 'changed' ? 'Changed — re-review' : rs === 'updated' ? 'Updated — re-review' : rs === 'needs_review' ? `Requirement reworded since approval — needs review: ${staleOf(n).map((x) => `${x.req} (${x.label})`).join(', ')}` : '';
       const badge = badgeText ? `<span class="rbadge ${rs}" title="${badgeTitle}">${badgeText}</span>` : '';
       return `<button type="button" id="node-${i}" class="node ${n.id === node.id ? 'on' : ''} ${leaf.chain.includes(n) ? 'path' : ''} ${dim ? 'dim' : ''} ${hits.has(n) ? '' : 'muted'}" data-node="${n.id}" style="padding-left:${8 + depth * 14}px"><span class="dot ${A.status[n.id]}"></span><span class="ntitle">${esc(n.title)}</span>${badge}</button>`;
@@ -943,7 +948,7 @@
             ['needs_change', 'fix', errStatuses.filter((s) => s === 'needs_change').length],
             ['question', '?', errStatuses.filter((s) => s === 'question').length],
             ['answered', '?✓', errStatuses.filter((s) => s === 'answered').length],
-            ['needs_review', '↻', errStatuses.filter((s) => s === 'changed' || s === 'updated' || s === 'needs_review').length],
+            ['needs_review', '↻', errors.filter((n, i) => hasRedo(n, errStatuses[i])).length],
           ].filter(([, , count]) => count > 0);
           const summaryBadges = counts.map(([cls, label, count]) => ` <span class="rbadge ${cls}">${count > 1 ? `${count} ` : ''}${label}</span>`).join('');
           html += `<details class="error-paths" data-errors="${esc(group.key)}" ${open ? 'open' : ''}><summary>Error paths (${errors.length})${summaryBadges}</summary>${errors.map(n => row(n, 1)).join('')}</details>`;
@@ -1326,11 +1331,12 @@
     const st = reviewStatusOf(n);
     if (!rec || isDemoMode()) return false;
     const ref = ['needs_change', 'question', 'updated', 'answered'].includes(st) ? rec.stepRef
-      : st === 'changed' ? ((rec.resolved || []).filter((r) => r && r.stepRef).pop() || {}).stepRef : null;
-    const row = ref && $('rows').querySelector(`[data-step="${ref.step}"] .row-flag-note:not([data-scene-note])`);
+      : st === 'changed' ? redoRef(n) : null;
+    const row = st === 'needs_review' ? $('rows').querySelector('.expect .rbadge.needs_review')
+      : ref && $('rows').querySelector(`[data-step="${ref.step}"] .row-flag-note:not([data-scene-note])`);
     if (!row) return false;
     const sc = $('scroller');
-    const el = row.closest('[data-step]');
+    const el = row.closest('[data-step]') || row.closest('.row');
     // The note sits at the foot of its row: bring the whole row in if it fits, else end on the note.
     const box = sc.getBoundingClientRect();
     const foot = $('ledgerFoot').offsetHeight;
