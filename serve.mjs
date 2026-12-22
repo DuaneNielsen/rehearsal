@@ -180,7 +180,9 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1' }) 
               res.end(JSON.stringify({ error: 'pathKey and valid status (approved|needs_change|question|answered|unreviewed) are required' }));
               return;
             }
-            if (item.status === 'unreviewed') {
+            // Unreviewed with nothing to keep is no record; an undone approval keeps the scene's note and accepted history.
+            const keeps = (typeof item.note === 'string' && item.note.trim()) || (Array.isArray(item.resolved) && item.resolved.length);
+            if (item.status === 'unreviewed' && !keeps) {
               delete current.paths[item.pathKey];
             } else {
               const prev = current.paths[item.pathKey] || {};

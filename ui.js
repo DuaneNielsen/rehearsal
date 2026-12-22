@@ -856,7 +856,7 @@
       // The scene is approved at its end, once it has been read (sceneEndHTML); up here is only where it stands.
       const folded = n && isFolded(n);
       const state = st === 'approved'
-        ? `<span class="scene-actions"><span class="scene-ok">✓ Approved</span><button type="button" class="scene-btn" data-fold-node="${n.id}" aria-expanded="${!folded}">${folded ? `Show ${n.own.length} step${n.own.length === 1 ? '' : 's'}` : 'Hide'}</button></span>`
+        ? `<span class="scene-actions"><span class="scene-ok">✓ Approved</span><button type="button" class="scene-btn" data-undo-node="${n.id}" title="Take back this approval">Undo</button><button type="button" class="scene-btn" data-fold-node="${n.id}" aria-expanded="${!folded}">${folded ? `Show ${n.own.length} step${n.own.length === 1 ? '' : 's'}` : 'Hide'}</button></span>`
         : st === 'needs_review' || st === 'changed' ? '<span class="scene-actions"><span class="sub">changed since it was approved</span></span>' : '';
       const sceneWarn = ((A && A.sceneWarnings) || {})[ev.node] || [];
       return `${fork}<div class="row band scene" data-scene="${ev.node}"><span>${ev.node === node.id ? '<span class="pill">Selected scene</span>' : ''}${esc(ev.title)}</span>${state}${sceneWarn.map((w) => `<div class="warn" data-scene-warn="${ev.node}">⚠ ${esc(w)}</div>`).join('')}${folded ? '' : sceneNoteHTML(n)}</div>`;
@@ -1586,7 +1586,69 @@
     if (preserveSelection) $('scroller').scrollTop = prevScroll;
   }
 
-  async function setReviewBatch(items) {
+  // Every review change can be undone for as long as the page is open: what each scene's record was before.
+  const undoStack = [];
+  const recordOf = (pathKey) => (reviewState.paths || {})[pathKey] || null;
+  const copyOf = (x) => (x ? JSON.parse(JSON.stringify(x)) : null);
+  // A scene someone else has changed since is not ours to put back.
+  const undoable = (entry) => entry.scenes.filter((s) => ((recordOf(s.pathKey) || {}).updatedAt || null) === s.savedAt && ns.some((n) => n.pathKey === s.pathKey));
+  const lastUndo = () => {
+    while (undoStack.length && !undoable(undoStack[undoStack.length - 1]).length) undoStack.pop();
+    return undoStack[undoStack.length - 1] || null;
+  };
+  const undoLabel = (entry) => {
+    const scenes = undoable(entry);
+    const what = { approved: 'approval', needs_change: 'feedback', question: 'question', unreviewed: 'clearing' }[entry.status] || 'review';
+    return scenes.length === 1 ? `${what} of "${ns.find((n) => n.pathKey === scenes[0].pathKey).title}"` : `${what} of ${scenes.length} scenes`;
+  };
+
+  async function undoReview(entry, scenes) {
+    if (!scenes.length) return;
+    halt();
+    const back = scenes.map(({ pathKey, before }) => (before
+      ? { pathKey, status: before.status, note: before.note || '', answer: before.answer || '', traceHash: before.traceHash, stepRef: before.stepRef || null, resolved: before.resolved || [], ...(before.status === 'approved' ? { reqStamps: before.reqStamps || {} } : {}) }
+      : { pathKey, status: 'unreviewed', resolved: [] }));
+    if (!await setReviewBatch(back, { undo: true })) return; // not saved: the error bar says why, and undo is still there
+    if (entry) entry.scenes = entry.scenes.filter((s) => !scenes.includes(s));
+    // The save gave the restored record a new time: carry it to the change before this one, so undo can go on.
+    for (const s of scenes) {
+      const was = (s.before && s.before.updatedAt) || null;
+      const now = (recordOf(s.pathKey) || {}).updatedAt || null;
+      for (const e of undoStack) for (const x of e.scenes) if (x.pathKey === s.pathKey && x.savedAt === was) x.savedAt = now;
+    }
+    renderLedgerFoot();
+    for (const s of scenes) foldChoice.delete(s.pathKey);
+    // Show what was put back, going to its path if another one is open.
+    const first = ns.find((n) => n.pathKey === scenes[0].pathKey);
+    if (!leaf.chain.includes(first)) return select(first.id);
+    render(false);
+    const el = $('rows').querySelector(`[data-scene="${first.id}"]`);
+    const sc = $('scroller');
+    if (el) sc.scrollTop += el.getBoundingClientRect().top - sc.getBoundingClientRect().top;
+  }
+  function undoLast() {
+    const entry = lastUndo();
+    if (entry) undoReview(entry, undoable(entry));
+  }
+  // Undo on one approved scene. An approval from before this page was opened has no earlier record to go back to.
+  // If it was an Accept, the feedback it closed (stamped at that moment) is reopened as addressed, to be looked at
+  // again; if not, the scene becomes unreviewed. Older accepted history stays.
+  function undoApproval(scene) {
+    const n = recordOf(scene.pathKey) ? scene : gotoTargetOf(scene) || scene; // a link to a scene shows that scene's approval
+    const entry = [...undoStack].reverse().find((e) => undoable(e).some((s) => s.pathKey === n.pathKey));
+    if (entry) return undoReview(entry, undoable(entry).filter((s) => s.pathKey === n.pathKey));
+    const rec = recordOf(n.pathKey);
+    const resolved = (rec && rec.resolved) || [];
+    const last = resolved[resolved.length - 1];
+    if (last && last.note && Math.abs(Date.parse(rec.updatedAt) - Date.parse(last.at)) < 5000) {
+      const status = last.answer ? 'answered' : last.kind === 'question' ? 'question' : 'needs_change';
+      return undoReview(null, [{ pathKey: n.pathKey, before: { status, note: last.note, answer: last.answer || '', stepRef: last.stepRef, traceHash: '', resolved: resolved.slice(0, -1) } }]);
+    }
+    return undoReview(null, [{ pathKey: n.pathKey, before: resolved.length ? { status: 'unreviewed', traceHash: rec.traceHash, resolved } : null }]);
+  }
+
+  async function setReviewBatch(items, { undo = false } = {}) {
+    const before = items.map((it) => ({ pathKey: it.pathKey, before: copyOf(recordOf(it.pathKey)) }));
     if (isLive) {
       try {
         const res = await fetch('/api/review', {
@@ -1600,20 +1662,22 @@
       } catch (err) {
         $('reloadError').textContent = `Could not save review: live server is not reachable (${err.message}). Restart rehearsal serve and reload.`;
         $('reloadError').hidden = false;
-        return;
+        return false;
       }
     } else {
       for (const it of items) {
-        if (it.status === 'unreviewed') delete reviewState.paths[it.pathKey];
+        if (it.status === 'unreviewed' && !it.note && !(it.resolved || []).length) delete reviewState.paths[it.pathKey];
         else {
           const resolved = Array.isArray(it.resolved) ? it.resolved : ((reviewState.paths[it.pathKey] || {}).resolved);
-          reviewState.paths[it.pathKey] = { status: it.status, note: it.note || '', traceHash: it.traceHash, stepRef: it.stepRef || null, updatedAt: new Date().toISOString(), ...(it.reqStamps ? { reqStamps: it.reqStamps } : {}), ...(resolved && resolved.length ? { resolved } : {}) };
+          reviewState.paths[it.pathKey] = { status: it.status, note: it.note || '', ...(it.answer ? { answer: it.answer } : {}), traceHash: it.traceHash, stepRef: it.stepRef || null, updatedAt: new Date().toISOString(), ...(it.reqStamps ? { reqStamps: it.reqStamps } : {}), ...(resolved && resolved.length ? { resolved } : {}) };
         }
       }
       saveLocalReview();
       staleMemo.review = null; // the local review is changed in place, so the memo cannot see it
     }
+    if (!undo) undoStack.push({ status: items[0].status, scenes: before.map((s) => ({ ...s, savedAt: (recordOf(s.pathKey) || {}).updatedAt || null })) });
     render(false);
+    return true;
   }
 
   // Accept feedback (#11277): approve the scene at its current trace and keep what was asked (and answered)
@@ -1711,6 +1775,9 @@
 
   function renderLedgerFoot() {
     if (!leaf) return;
+    const undo = isDemoMode() ? null : lastUndo();
+    $('undoReview').hidden = !undo;
+    if (undo) $('undoReview').title = `Undo ${undoLabel(undo)} (Ctrl+Z)`;
     const allApproved = leaf.chain.every((n) => reviewStatusOf(n) === 'approved');
     const withFeedback = leaf.chain.filter(hasFeedback);
     const blocked = withFeedback.length > 0;
@@ -1833,6 +1900,12 @@
     if (app) {
       const target = ns.find((n) => n.id === app.dataset.approveNode);
       if (target) approveScene(target);
+      return;
+    }
+    const undo = e.target.closest('[data-undo-node]');
+    if (undo) {
+      const target = ns.find((n) => n.id === undo.dataset.undoNode);
+      if (target) undoApproval(target);
       return;
     }
     const fold = e.target.closest('[data-fold-node]');
@@ -2034,6 +2107,7 @@
     render(false);
   }
   $('play').addEventListener('click', togglePlay);
+  $('undoReview').addEventListener('click', undoLast);
   $('speed').value = String(speed);
   $('speed').addEventListener('change', (e) => {
     speed = Number(e.target.value) || 1;
@@ -2045,6 +2119,7 @@
     if ($('viewReplay').hidden) return;
     // Typing in a note, answer or search field never drives playback.
     if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.target.isContentEditable) return;
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && !isDemoMode()) { e.preventDefault(); undoLast(); return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'ArrowRight') { halt(); go(pos + 1); }
     if (e.key === 'ArrowLeft') { halt(); go(pos - 1); }

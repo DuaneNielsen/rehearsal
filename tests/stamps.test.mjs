@@ -164,6 +164,35 @@ test('the live server stamps an approval, and re-approving refreshes the stamp',
   }
 });
 
+test('the live server puts back what an approval replaced, and keeps history on an unreviewed scene', async () => {
+  const { dir, simPath } = workdir();
+  const srv = await startServer({ simPath, port: 0, host: '127.0.0.1' });
+  const post = (items) => fetch(`${srv.url}/api/review`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ items }) });
+  try {
+    const { S, def } = loadSim(simPath);
+    const n = S.nodes(def)[0];
+    const traceHash = S.analyze(def).hashes[n.id];
+    const flag = { pathKey: n.pathKey, status: 'needs_change', note: 'reword', traceHash, stepRef: { step: 1, type: 'user' } };
+    const history = [{ at: null, kind: 'needs_change', note: 'reword', stepRef: flag.stepRef }];
+    await post([flag]);
+    await post([{ pathKey: n.pathKey, status: 'approved', note: '', traceHash, resolved: history }]);
+    // The undo of an accept: the flag again, without the history the accept added.
+    await post([{ ...flag, resolved: [] }]);
+    const back = readReview(simPath).paths[n.pathKey];
+    eq([back.status, back.note, back.stepRef, back.resolved, back.reqStamps], ['needs_change', 'reword', flag.stepRef, undefined, undefined]);
+    // Unreviewed with accepted history keeps the history; with nothing to keep there is no record.
+    await post([{ pathKey: n.pathKey, status: 'unreviewed', traceHash, resolved: history }]);
+    assert.equal(readReview(simPath).paths[n.pathKey].status, 'unreviewed');
+    eq(readReview(simPath).paths[n.pathKey].resolved, history);
+    assert.equal(summarizeReview(loadSim(simPath), readReview(simPath)).items.find((x) => x.pathKey === n.pathKey).reviewStatus, 'unreviewed');
+    await post([{ pathKey: n.pathKey, status: 'unreviewed', resolved: [] }]);
+    assert.equal(readReview(simPath).paths[n.pathKey], undefined);
+  } finally {
+    await srv.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('the live server keeps accepted feedback as resolved history through a later approval', async () => {
   const { dir, simPath } = workdir();
   const srv = await startServer({ simPath, port: 0, host: '127.0.0.1' });
