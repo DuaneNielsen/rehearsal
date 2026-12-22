@@ -32,7 +32,7 @@ And you can see we've called the search catalog in response to this query. And t
 
 ## 0:55 · Inspect the request and result
 
-> Replay shows the user and agent views side by side. The call sends `{"query": "Le Guin"}`. The result lists the books and how many copies are available.
+> Replay shows what the agent sees, with each tool call beside its result. The call sends `{"query": "Le Guin"}`. The result lists the books and how many copies are available.
 
 Then if we want to inspect it in more detail, we can use the Replay view.
 

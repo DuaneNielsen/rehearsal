@@ -156,6 +156,16 @@ test('ui.js renders the mail replay page in headless Chrome', { skip, timeout: 6
     assert.ok(shown && shown.open, 'the description pops up from a tool call');
     assert.ok(shown.body.startsWith(sim.def.tools[shown.name].doc), 'it shows that tool description');
 
+    // Replay shows a call beside its result; the terminal's copy of the call is Demo's job.
+    await send('Emulation.setDeviceMetricsOverride', { width: 1500, height: 900, deviceScaleFactor: 1, mobile: false });
+    const look = await evaluate(`(() => { const box = (e) => e.getBoundingClientRect(); const pair = document.querySelector('#rows .pair'); const [use, result] = pair ? [...pair.children].map(box) : []; return { tabs: [...document.querySelectorAll('.tabs .tab')].slice(0, 3).map((t) => t.textContent), beside: !!pair && Math.abs(use.top - result.top) < 2 && result.left >= use.right, copies: document.querySelectorAll('#rows .t-res').length }; })()`);
+    assert.deepEqual(look.tabs, ['Intent', 'Demo', 'Replay']);
+    assert.equal(look.beside, true, 'the result sits to the right of its call');
+    assert.equal(look.copies, 0, 'no terminal copy of the result');
+    await send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
+    assert.equal(await evaluate("(() => { const [use, result] = [...document.querySelector('#rows .pair').children].map((e) => e.getBoundingClientRect()); return result.top >= use.bottom; })()"), true, 'in a narrow pane the result stacks under its call');
+    await send('Emulation.clearDeviceMetricsOverride');
+
     // The ids beside a step say what they are, and each carries its requirement's text.
     const reqs = await evaluate(`(() => { const box = document.querySelector('#rows .kind .reqs'); const b = box.querySelector('[data-req]'); return { label: box.querySelector('.reqs-label').textContent, id: b.dataset.req, title: b.title }; })()`);
     assert.match(reqs.label, /^Requirements?$/, 'the ids are labelled as requirements');
@@ -319,6 +329,7 @@ test('the demo view renders a say reply as markdown: table, list, bold and code,
     await waitFor(() => evaluate("!!document.querySelector('#rows .md-table')"), 'markdown table in the demo transcript');
     const got = await evaluate("(() => { const r = document.querySelector('#rows .md'); return { rows: r.querySelectorAll('tbody tr').length, th: [...r.querySelectorAll('th')].map(e => e.textContent), cells: [...r.querySelectorAll('td')].map(e => e.textContent), li: r.querySelectorAll('li').length, strong: r.querySelector('strong') && r.querySelector('strong').textContent, code: r.querySelector('code') && r.querySelector('code').textContent, injected: r.querySelectorAll('b').length, pipes: r.textContent.includes('|') }; })()");
     assert.deepEqual(got.th, ['name', 'score']);
+    assert.equal(await evaluate("document.querySelector('#rows .cell > .t-prompt').textContent"), '> Show scores.', 'Replay shows the prompt as the user typed it');
     assert.deepEqual(got.cells, ['ann', '3', 'bob', '5']);
     assert.equal(got.rows, 2);
     assert.equal(got.li, 2);
@@ -629,7 +640,7 @@ AgentSim.define({ name: 'cc-watch', server: 'watchy', requirements: { A: 'a' },
       await send('Page.navigate', { url: `${pathToFileURL(page).href}?harness=claude-code` });
       await waitFor(() => evaluate("document.querySelectorAll('#tree .node').length > 0"), 'scenario tree');
       await evaluate("(() => { const ns = [...document.querySelectorAll('#tree .node:not(.goto-stub)')]; ns[ns.length - 1].click(); })()");
-      const user = await waitFor(() => evaluate("(() => { const t = [...document.querySelectorAll('#rows .cell.user')].map((c) => c.textContent).join('\\n'); return t.includes('Monitor') ? t : null; })()"), 'the monitor row');
+      const user = await waitFor(() => evaluate("(() => { const t = [...document.querySelectorAll('#rows .cell .screen')].map((c) => c.textContent).join('\\n'); return t.includes('Monitor') ? t : null; })()"), 'the monitor row');
       assert.match(user, /Monitor\(.*curl -N http:\/\/localhost\/api\/v1\/events/s);
       assert.match(user, /watch ledger events/);
       assert.match(user, /asyncRewake/);
