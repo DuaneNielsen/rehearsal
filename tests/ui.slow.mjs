@@ -156,6 +156,12 @@ test('ui.js renders the mail replay page in headless Chrome', { skip, timeout: 6
     assert.ok(shown && shown.open, 'the description pops up from a tool call');
     assert.ok(shown.body.startsWith(sim.def.tools[shown.name].doc), 'it shows that tool description');
 
+    // The ids beside a step say what they are, and each carries its requirement's text.
+    const reqs = await evaluate(`(() => { const box = document.querySelector('#rows .kind .reqs'); const b = box.querySelector('[data-req]'); return { label: box.querySelector('.reqs-label').textContent, id: b.dataset.req, title: b.title }; })()`);
+    assert.match(reqs.label, /^Requirements?$/, 'the ids are labelled as requirements');
+    const declared = sim.def.requirements[reqs.id];
+    assert.ok(reqs.title.includes(typeof declared === 'string' ? declared : declared.text), 'the tooltip shows the requirement text');
+
     // Stamps: approving a scene stamps the requirements its checks cite; a stamp that no longer
     // matches (a reworded requirement) marks the scene and its check as needing review.
     const stamped = await evaluate(`(() => { const a = AgentSim.analyze(AgentSim.sim); const n = AgentSim.nodes(AgentSim.sim).find((x) => (a.cites[x.id] || []).length); document.querySelector('#tree .node[data-node="' + n.id + '"]').click(); return { id: n.id, pathKey: n.pathKey }; })()`);
