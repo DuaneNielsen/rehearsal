@@ -788,6 +788,64 @@
     return screen + (agentCell(ev) || nothing);
   }
 
+  // An approved scene folds to its title, so a path shared by many scenes is read once. The selected scene stays
+  // open, and so does one being played; the reader's own Show, Hide or approval wins until another scene is opened.
+  const foldChoice = new Map();
+  function isFolded(n) {
+    if (reviewStatusOf(n) !== 'approved') return false;
+    const range = ranges().find((r) => r.n === n);
+    if (!range || pos <= range.to) return false;
+    return foldChoice.has(n.pathKey) ? foldChoice.get(n.pathKey) : n !== node && !filter;
+  }
+
+  // The foot of a scene: read it, then approve it here and move on to the next.
+  function sceneEndHTML(n) {
+    const st = reviewStatusOf(n);
+    const waiting = st === 'needs_change' || st === 'question';
+    const label = st === 'approved' ? '✓ Approved' : hasFeedback(n) ? '✓ Accept' : st === 'needs_review' || st === 'changed' ? '↻ Re-approve' : '✓ Approve';
+    return `<div class="row band scene-end ${n === node ? 'own' : ''}" data-scene-end="${n.id}"><span class="sub">End of <strong>${esc(n.title)}</strong></span><span class="scene-actions">${waiting
+      ? `<span class="sub">${st === 'question' ? 'Your question is open' : 'Your feedback is open'}</span>`
+      : `<button type="button" class="scene-btn ${st === 'approved' ? 'done' : 'primary'}" data-approve-node="${n.id}" title="Approve this scene and go to the next one on the path">${label}</button>`}</span></div>`;
+  }
+
+  // Rows scene by scene: a folded scene keeps its title only, a finished one ends with its approve button.
+  function replayHTML(r, one) {
+    const groups = [];
+    for (const ev of r.events) {
+      if (!groups.length || (ev.type === 'scene' && !ev.live)) groups.push({ n: ev.type === 'scene' ? ns.find((x) => x.id === ev.node) : null, own: [], live: [] });
+      groups[groups.length - 1][ev.live ? 'live' : 'own'].push(ev);
+    }
+    const playing = Boolean(timer || typeTimer);
+    return groups.map((g, i) => {
+      if (!g.n) return [...g.own, ...g.live].map(one).join('');
+      const range = ranges().find((x) => x.n === g.n);
+      const done = range && pos > range.to && !(playing && i === groups.length - 1); // the newest row stays last while playing
+      const rows = isFolded(g.n) ? one(g.own[0]) : g.own.map(one).join('') + (done ? sceneEndHTML(g.n) : '');
+      return rows + g.live.map(one).join('');
+    }).join('');
+  }
+  const newestRow = () => [...$('rows').children].filter((el) => !el.classList.contains('scene-end')).pop();
+
+  async function approveScene(target) {
+    if (reviewStatusOf(target) !== 'approved') {
+      if (hasFeedback(target)) await acceptFeedback(target);
+      else {
+        const rec = (reviewState.paths || {})[target.pathKey];
+        await setReview('approved', { target, note: rec && rec.status === 'approved' ? rec.note : '' });
+      }
+      if (reviewStatusOf(target) !== 'approved') return; // not saved: the error bar says why
+    }
+    foldChoice.set(target.pathKey, true);
+    if (timer || typeTimer) return render(true);
+    render(false);
+    // Bring up the next scene on the path that still needs a look, or the end of the path when none does.
+    const next = leaf.chain.slice(leaf.chain.indexOf(target) + 1).find((n) => reviewStatusOf(n) !== 'approved');
+    const el = next && $('rows').querySelector(`[data-scene="${next.id}"]`);
+    const sc = $('scroller');
+    if (el) sc.scrollTop += el.getBoundingClientRect().top - sc.getBoundingClientRect().top;
+    else sc.scrollTop = sc.scrollHeight;
+  }
+
   function rowHTML(ev) {
     const liveTag = ev.live ? '<span class="live">live</span>' : '';
     if (ev.type === 'scene') {
@@ -795,11 +853,13 @@
       const sibs = n && n.parent ? ns.filter((x) => x.parent === n.parent) : [];
       const fork = sibs.length > 1 ? `<div class="row band fork"><span class="pill">The path forks here</span>${sibs.map((x) => `<button type="button" class="jump ${x === n ? 'on' : ''}" data-node="${x.id}">${esc(x.title)}</button>`).join(' ')}</div>` : '';
       const st = n ? reviewStatusOf(n) : null;
-      const approveBtn = n
-        ? `<span class="scene-actions"><button type="button" class="scene-btn ${st === 'approved' ? 'done' : ''}" data-approve-node="${n.id}">${st === 'approved' ? '✓ Approved' : st === 'needs_review' || st === 'changed' ? '↻ Re-approve' : '✓ Approve'}</button></span>`
-        : '';
+      // The scene is approved at its end, once it has been read (sceneEndHTML); up here is only where it stands.
+      const folded = n && isFolded(n);
+      const state = st === 'approved'
+        ? `<span class="scene-actions"><span class="scene-ok">✓ Approved</span><button type="button" class="scene-btn" data-fold-node="${n.id}" aria-expanded="${!folded}">${folded ? `Show ${n.own.length} step${n.own.length === 1 ? '' : 's'}` : 'Hide'}</button></span>`
+        : st === 'needs_review' || st === 'changed' ? '<span class="scene-actions"><span class="sub">changed since it was approved</span></span>' : '';
       const sceneWarn = ((A && A.sceneWarnings) || {})[ev.node] || [];
-      return `${fork}<div class="row band scene" data-scene="${ev.node}"><span>${ev.node === node.id ? '<span class="pill">Selected scene</span>' : ''}${esc(ev.title)}</span>${approveBtn}${sceneWarn.map((w) => `<div class="warn" data-scene-warn="${ev.node}">⚠ ${esc(w)}</div>`).join('')}${sceneNoteHTML(n)}</div>`;
+      return `${fork}<div class="row band scene" data-scene="${ev.node}"><span>${ev.node === node.id ? '<span class="pill">Selected scene</span>' : ''}${esc(ev.title)}</span>${state}${sceneWarn.map((w) => `<div class="warn" data-scene-warn="${ev.node}">⚠ ${esc(w)}</div>`).join('')}${folded ? '' : sceneNoteHTML(n)}</div>`;
     }
     if (ev.type === 'note') return `<div class="row band note">${liveTag}<span class="pill">✦ note</span><span class="note-body">${fmtNote(ev.text)}</span></div>`;
     if (ev.type === 'goto') {
@@ -1207,9 +1267,9 @@
         const own = !ev.live && mine && ev.step >= mine.from && ev.step <= mine.to;
         return rowHTML(ev).replace(/class="row(?! band fork)/, `class="row ${own ? 'own' : ''}${hit ? ' hit' : ''}`);
       };
-      const html = r.events.map(one).join('');
+      const html = replayHTML(r, one);
       $('rows').innerHTML = html || '<div class="row band note">Step 0. Press play, or act from here.</div>';
-      if (fresh && $('rows').lastElementChild) $('rows').lastElementChild.classList.add('fresh');
+      if (fresh && newestRow()) newestRow().classList.add('fresh');
     }
     $('path').textContent = `${leaf.world} › ${leaf.chain.map((n) => n.title).join(' › ')}`;
     $('slider').max = r.total;
@@ -1239,7 +1299,7 @@
     renderLedgerFoot();
     renderTree();
     if (scroll && !isDemoMode()) {
-      const last = $('rows').lastElementChild;
+      const last = newestRow();
       if (last) {
         const sc = $('scroller');
         const box = sc.getBoundingClientRect();
@@ -1258,6 +1318,7 @@
     const next = Math.max(0, Math.min(total(), n));
     fresh = next === pos + 1;
     pos = next;
+    foldChoice.set(sceneAt(pos).pathKey, false); // a scene being stepped through stays open
     live = [];
     render(true);
     fresh = false;
@@ -1338,6 +1399,7 @@
 
   function select(id, { toFeedback = false } = {}) {
     halt();
+    foldChoice.clear();
     node = ns.find((n) => n.id === id) || ns[0];
     revealScene(node);
     leaf = reviewTarget(node);
@@ -1596,6 +1658,7 @@
     const target = nextUnreviewedScene();
     if (!target) return;
     halt();
+    foldChoice.clear();
     const prevChain = leaf ? leaf.chain : [];
     node = target;
     revealScene(target);
@@ -1769,13 +1832,20 @@
     const app = e.target.closest('[data-approve-node]');
     if (app) {
       const target = ns.find((n) => n.id === app.dataset.approveNode);
-      if (target) setReview('approved', { target, note: '' });
+      if (target) approveScene(target);
+      return;
+    }
+    const fold = e.target.closest('[data-fold-node]');
+    if (fold) {
+      const target = ns.find((n) => n.id === fold.dataset.foldNode);
+      if (target) { foldChoice.set(target.pathKey, !isFolded(target)); render(false); }
       return;
     }
     const det = e.target.closest('[data-detail-step]');
     if (det) {
       const targetStep = Number(det.dataset.detailStep);
       halt();
+      foldChoice.set(sceneAt(targetStep).pathKey, false);
       location.hash = '#replay';
       view();
       requestAnimationFrame(() => {
@@ -2035,7 +2105,7 @@
 
   if (isLive) {
     $('liveBadge').hidden = false;
-    fetch('/api/review').then((r) => r.json()).then((rev) => { reviewState = rev; renderTree(); }).catch(() => {});
+    fetch('/api/review').then((r) => r.json()).then((rev) => { reviewState = rev; if (timer || typeTimer) renderTree(); else render(false); }).catch(() => {});
     const es = new EventSource('/events');
     es.addEventListener('reload', (ev) => {
       const payload = JSON.parse(ev.data);

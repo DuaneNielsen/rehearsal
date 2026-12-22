@@ -865,6 +865,32 @@ AgentSim.define({ name: 'approve-fb', server: 'x', requirements: { A: 'a' },
       await open({ 'W::Root': { status: 'approved', note: 'carried forward', traceHash: 'older', stepRef: null } });
       assert.equal(await redo(), 0, 'no badge without feedback to open');
       assert.ok(await evaluate("[...document.querySelectorAll('#rows [data-approve-node]')].some((b) => b.textContent.includes('Re-approve'))"), 'the scene itself still asks for a new approval');
+      // Each scene is approved at its end; approving it folds it, and it stays folded on the paths that share it.
+      await open({});
+      const layout = () => evaluate(`[...document.querySelectorAll('#rows > .row')].map((r) => r.dataset.scene ? 'title' : r.dataset.sceneEnd ? 'end:' + r.querySelector('button').textContent : 'step')`);
+      assert.equal(await evaluate("document.querySelectorAll('#rows .band.scene [data-approve-node]').length"), 0, 'nothing to approve above what is to be read');
+      const before2 = await layout();
+      assert.deepEqual([before2[0], ...before2.filter((x) => x.startsWith('end:'))], ['title', 'end:✓ Approve', 'end:✓ Approve']);
+      assert.equal(before2.at(-1), 'end:✓ Approve');
+      await evaluate("document.querySelector('#rows .scene-end [data-approve-node]').click()");
+      await waitFor(() => evaluate("!!document.querySelector('#rows [data-fold-node]')"), 'the approved scene folds');
+      const folded = await layout();
+      assert.deepEqual(folded.slice(0, 2), ['title', 'title'], 'the approved scene is its title only, the next follows it');
+      const partly = JSON.parse(await stored()).paths;
+      assert.equal(partly['W::Root'].status, 'approved');
+      assert.equal(partly['W::Root > Child'], undefined, 'only the piece that was read is approved');
+      await evaluate("document.querySelector('#rows [data-fold-node]').click()");
+      assert.equal((await layout())[1], 'step', 'Show opens it again');
+      await open(partly);
+      assert.deepEqual((await layout()).slice(0, 2), ['title', 'title'], 'an approved scene opens folded on a path that shares it');
+      await evaluate("document.querySelector('#rows .scene-end [data-approve-node]').click()");
+      await waitFor(() => evaluate("document.getElementById('btnApproveFullPath').textContent === '✓ Full path approved'"), 'approving every piece approves the path');
+      // Accepting at the end keeps the feedback as history, like Accept on the step.
+      await open({ 'W::Root': { status: 'needs_change', note: 'greet by name', traceHash: 'older', stepRef: ref } });
+      assert.equal(await evaluate("document.querySelector('#rows .scene-end button').textContent"), '✓ Accept');
+      await evaluate("document.querySelector('#rows .scene-end button').click()");
+      await waitFor(async () => JSON.parse(await stored()).paths['W::Root'].status === 'approved', 'the accepted scene');
+      assert.equal(JSON.parse(await stored()).paths['W::Root'].resolved[0].note, 'greet by name');
       // No feedback: the button works as before.
       await open({});
       assert.equal(await evaluate("document.getElementById('btnApproveFullPath').disabled"), false);
