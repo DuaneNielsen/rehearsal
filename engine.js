@@ -5403,7 +5403,7 @@
     }
     return {
       events: R.events, state: R.state, checks: R.checks, session: R.session,
-      idle: R.idle, ...(serverAuth(def) ? { principals: R.principals } : {}), total: flat.length, ownFrom: flat.length - node.own.length,
+      idle: R.idle, clock: new Date(R.clock).toISOString(), ...(serverAuth(def) ? { principals: R.principals } : {}), total: flat.length, ownFrom: flat.length - node.own.length,
     };
   }
 

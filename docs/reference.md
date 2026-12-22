@@ -21,6 +21,7 @@ Use `npx rehearsal examples` to list examples and `npx rehearsal init <dir> [exa
 | `text` | every scenario as a plain transcript, then the check |
 | `reqs` | Markdown requirements document (id, text, implementers, testing scenes, status); `--out file.md` or stdout |
 | `api-spec` | clean API spec & task-importable Definition-of-Done tasks (no multi-harness matrix prose); `--format json\|md` (default `json`, inferred from `.md` `--out`), `--out file` or stdout |
+| `spec` | a folder to build tests from: `--out DIR` writes Markdown per tool and per world, JSON unit cases and starting states; `--out DIR --check` writes nothing and exits 1 when the folder no longer matches the sim or its review |
 | `export` | deterministic JSON spec export on stdout |
 | `serve` | live HTTP + SSE dev server, per-path review sync (`<sim>.review.json`), Save to sim |
 | `mcp` | zero-dependency MCP server (stdio, or Streamable HTTP with `--http PORT`) + embedded live UI |
@@ -59,6 +60,10 @@ Markdown, including paragraphs, headings, lists, tables, fenced code, emphasis a
 A sim can declare optional `reviewPaths` entries with a `title`, a `happy` scene and an
 `errors` array of scenes. Refer to scenes by unique title or full path key. Scenes
 outside these groups stay accessible under their original scenario trees.
+
+`spec` marks each scene and case `approved` only when the review file approves it as it plays now. A unit case holds the
+world's fixture, `setup` changes to reach the state before the call, `args`, `result` or `error`, and the state `changes`.
+Changes are JSON Patch operations with the old value added as `was`. Its README lists the gaps, such as tools no scene calls.
 
 ## A sim file
 
