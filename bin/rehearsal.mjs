@@ -14,6 +14,7 @@ const COMMANDS = {
   check: ['build.mjs', ['--check'], 'tree, traceability matrix, gaps, checks needing review; exit 1 on a broken check or a gap  [--fail-on-review] [--slow-ms N, default 2000: note scenes that replay slower]'],
   reqs: ['build.mjs', ['--reqs'], 'Markdown requirements document: tools, scenes, status  [--out file.md]'],
   'api-spec': ['build.mjs', ['--api-spec'], 'clean API spec & task-importable Definition-of-Done tasks  [--format json|md] [--out file]'],
+  spec: ['build.mjs', ['--spec'], 'folder of Markdown specs and JSON unit cases, one per tool and world  --out DIR [--check: compare, do not write]'],
   build: ['build.mjs', [], 'write ./out/<name>.html, one self-contained replay page'],
   text: ['build.mjs', ['--text'], 'every scenario as a plain transcript, then the check'],
   export: ['build.mjs', ['--export-json'], 'deterministic JSON spec export on stdout'],

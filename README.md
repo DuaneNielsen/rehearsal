@@ -77,6 +77,7 @@ Run `npx rehearsal <command> <file.sim.js>` to check a design or share it with t
 | `check` | A report linking requirements to the tools that implement them and the scenes that test them. Broken checks and gaps fail the run. |
 | `reqs` | A Markdown requirements document with coverage and status. |
 | `api-spec` | An API specification and implementation tasks in JSON or Markdown. |
+| `spec` | A folder of Markdown specs and JSON unit cases, one per tool and world. |
 | `export` | A deterministic JSON description of the simulation. |
 | `record` | An MP4 of the demo. Requires Chrome and FFmpeg. |
 

@@ -4,12 +4,14 @@
 // node build.mjs examples/mail/mail.sim.js --text         -> the same, plus every scenario as a plain transcript
 // node build.mjs examples/mail/mail.sim.js --export-json  -> deterministic machine-readable JSON contract for downstream spec generators
 // node build.mjs examples/mail/mail.sim.js --api-spec     -> clean API spec & task-importable Definition-of-Done tasks [--format json|md] [--out file]
+// node build.mjs examples/mail/mail.sim.js --spec --out DIR [--check]  -> Markdown specs and JSON unit cases; --check compares instead of writing
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { cleanApiSpec, renderApiSpecMarkdown } from './api-spec.mjs';
+import { specDrift, specFiles, writeSpec } from './spec.mjs';
 
 export { cleanApiSpec, renderApiSpecMarkdown };
 
@@ -169,6 +171,31 @@ function cli() {
     } else {
       process.stdout.write(text);
     }
+    return;
+  }
+
+  if (flag === '--spec') {
+    const outFlag = readFlag(extraArgs, '--out');
+    if (!outFlag.value || outFlag.value.startsWith('--')) {
+      console.error('usage: rehearsal spec <sim.js> --out DIR [--check]');
+      process.exit(2);
+    }
+    const dir = resolve(outFlag.value);
+    const files = specFiles(def, S, readReview(simPath));
+    if (extraArgs.includes('--check')) {
+      const drift = specDrift(dir, files);
+      for (const d of drift) console.log(d);
+      console.log(drift.length ? `\n${outFlag.value} is out of date: run rehearsal spec again without --check.` : `${outFlag.value} matches the sim.`);
+      process.exitCode = drift.length ? 1 : 0;
+      return;
+    }
+    try {
+      writeSpec(dir, files);
+    } catch (err) {
+      console.error(err.message);
+      process.exit(1);
+    }
+    console.log(`wrote ${Object.keys(files).length} files to ${outFlag.value}`);
     return;
   }
 

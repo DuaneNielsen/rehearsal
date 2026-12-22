@@ -12,6 +12,7 @@
   "files": [
     "bin",
     "api-spec.mjs",
+    "spec.mjs",
     "build.mjs",
     "serve.mjs",
     "mcp.mjs",
