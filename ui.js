@@ -1291,7 +1291,7 @@
 
   const reviewTarget = n => def.reviewPaths?.length ? n : leafOf(n);
 
-  function select(id) {
+  function select(id, { toFeedback = false } = {}) {
     halt();
     node = ns.find((n) => n.id === id) || ns[0];
     revealScene(node);
@@ -1300,18 +1300,18 @@
     live = [];
     render(false);
     snap();
-    showFeedback(node);
+    if (toFeedback) showFeedback(node);
   }
 
-  // Feedback that has been acted on since (the ↻ and ?✓ badges) is what the reviewer came to look at, so
-  // picking such a scene lands on the step it was left on, not at the top. Returns false when there is none.
+  // A scene's name in the menu opens the scene; its review badge (↻, fix, ?) opens the step the feedback was
+  // left on. Returns false when there is no such step to show.
   function showFeedback(n) {
     const rec = n && (reviewState.paths || {})[n.pathKey];
     const st = reviewStatusOf(n);
     if (!rec || isDemoMode()) return false;
-    const ref = st === 'updated' || st === 'answered' ? rec.stepRef
+    const ref = ['needs_change', 'question', 'updated', 'answered'].includes(st) ? rec.stepRef
       : st === 'changed' ? ((rec.resolved || []).filter((r) => r && r.stepRef).pop() || {}).stepRef : null;
-    const row = ref && $('rows').querySelector(`[data-step="${ref.step}"] .row-flag-note`);
+    const row = ref && $('rows').querySelector(`[data-step="${ref.step}"] .row-flag-note:not([data-scene-note])`);
     if (!row) return false;
     const sc = $('scroller');
     const el = row.closest('[data-step]');
@@ -1701,7 +1701,7 @@
 
   $('tree').addEventListener('click', (e) => {
     const b = e.target.closest('[data-node]');
-    if (b) select(b.dataset.node);
+    if (b) select(b.dataset.node, { toFeedback: !!e.target.closest('.rbadge') });
   });
   $('rows').addEventListener('click', (e) => {
     const inspector = e.target.closest('.inspect-part');
