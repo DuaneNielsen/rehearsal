@@ -725,6 +725,19 @@
     }
   }
 
+  // The description and input the agent has to go on when it decides how to call a tool.
+  function showToolDoc(name) {
+    const t = def.tools[name];
+    if (timer || typeTimer) { halt(); $('play').textContent = 'Play'; }
+    const input = t.inputSchema
+      ? `Input schema\n${JSON.stringify(t.inputSchema, null, 2)}`
+      : `No input schema declared. Example input the agent is shown:\n${JSON.stringify(t.example || {}, null, 2)}`;
+    $('resultTitle').textContent = `${name} · Tool description`;
+    $('resultBody').textContent = `${t.doc || 'This tool has no description.'}\n\n${input}`;
+    $('resultBody').scrollTop = 0;
+    $('resultViewer').showModal();
+  }
+
   function agentCell(ev) {
     if (ev.type === 'session') {
       const env = Object.entries(ev.env || {});
@@ -734,7 +747,9 @@
       const kind = p.role.includes('tool_result') ? 'Tool result' : p.role.includes('tool_use') ? 'Tool use' : p.definitions ? 'Tool definitions' : null;
       if (!kind) return `<div class="part"><span class="role">${esc(p.role)}</span><pre class="part-pre">${esc(p.text)}</pre></div>`;
       const label = kind === 'Tool result' ? 'result' : kind.toLowerCase();
-      return `<div class="part"><div class="result-head"><span class="role">${esc(p.role)}</span><button class="inspect-part" data-kind="${kind}" data-name="${esc(ev.tool || 'Tool')}" type="button" aria-haspopup="dialog" aria-label="Inspect ${label}" title="Inspect ${label}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg></button></div><pre class="part-pre">${colorPayload(p.definitions ? JSON.stringify(p.definitions) : p.text)}</pre></div>`;
+      const described = kind === 'Tool use' && (def.tools || {})[ev.tool];
+      const docBtn = described ? `<button class="tool-doc" data-tool-doc="${esc(ev.tool)}" type="button" aria-haspopup="dialog" title="What the agent is told about ${esc(ev.tool)}">Tool description</button>` : '';
+      return `<div class="part"><div class="result-head"><span class="role">${esc(p.role)}</span>${docBtn}<button class="inspect-part" data-kind="${kind}" data-name="${esc(ev.tool || 'Tool')}" type="button" aria-haspopup="dialog" aria-label="Inspect ${label}" title="Inspect ${label}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg></button></div><pre class="part-pre">${colorPayload(p.definitions ? JSON.stringify(p.definitions) : p.text)}</pre></div>`;
     }).join('');
     if (ev.warn) h += `<div class="warn">${esc(ev.warn)}</div>`;
     for (const c of ev.caveats || []) h += `<div class="warn caveat">⚠ ${esc(c)}</div>`;
@@ -1713,6 +1728,11 @@
       $('resultBody').replaceChildren(...Array.from(content.childNodes, child => child.cloneNode(true)));
       $('resultBody').scrollTop = 0;
       $('resultViewer').showModal();
+      return;
+    }
+    const doc = e.target.closest('[data-tool-doc]');
+    if (doc) {
+      showToolDoc(doc.dataset.toolDoc);
       return;
     }
     const app = e.target.closest('[data-approve-node]');
