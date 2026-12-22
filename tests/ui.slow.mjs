@@ -176,6 +176,7 @@ test('ui.js renders the mail replay page in headless Chrome', { skip, timeout: 6
     await waitFor(() => evaluate(treeBadge('needs_review')), 'needs_review badge after the stamp went stale');
     await evaluate(`document.querySelector('#tree .node[data-node="${stamped.id}"]').click()`);
     await waitFor(() => evaluate(`!!document.querySelector('#rows .expect .rbadge.needs_review')`), 'needs review tag on the check');
+    assert.equal(await evaluate(`(() => { document.querySelector('#tree .node[data-node="${stamped.id}"] .rbadge').click(); return !!document.querySelector('#rows .expect.hit .rbadge.needs_review'); })()`), true, 'the ↻ lands on the check whose requirement was reworded');
     assert.equal(await evaluate(`document.querySelector('${approveSel}').textContent`), '↻ Re-approve');
     assert.match(await evaluate(`document.getElementById('reviewSum').textContent`), /1 with reworded requirements/);
     await evaluate(`document.querySelector('${approveSel}').click()`);
@@ -836,6 +837,14 @@ AgentSim.define({ name: 'approve-fb', server: 'x', requirements: { A: 'a' },
       const pick = (what) => evaluate(`(() => { document.querySelector('#tree .node:not(.goto-stub) ${what}').click(); const n = document.querySelector('#rows .hit .row-flag-note'); return n ? n.textContent.includes('greet by name') : false; })()`);
       assert.equal(await pick('.ntitle'), false, 'the name opens the scene, not the feedback');
       assert.equal(await pick('.rbadge'), true, 'the badge lands on the flagged step');
+      // Addressed feedback keeps its ↻; a scene that was only approved and now plays differently shows none.
+      const redo = () => evaluate("document.querySelectorAll('#tree .rbadge').length");
+      await open({ 'W::Root': { status: 'needs_change', note: 'greet by name', traceHash: 'older', stepRef: ref } });
+      assert.equal(await evaluate("document.querySelector('#tree .rbadge').textContent"), '↻');
+      assert.equal(await pick('.rbadge'), true, 'the ↻ lands on the addressed feedback');
+      await open({ 'W::Root': { status: 'approved', note: 'carried forward', traceHash: 'older', stepRef: null } });
+      assert.equal(await redo(), 0, 'no badge without feedback to open');
+      assert.ok(await evaluate("[...document.querySelectorAll('#rows [data-approve-node]')].some((b) => b.textContent.includes('Re-approve'))"), 'the scene itself still asks for a new approval');
       // No feedback: the button works as before.
       await open({});
       assert.equal(await evaluate("document.getElementById('btnApproveFullPath').disabled"), false);
