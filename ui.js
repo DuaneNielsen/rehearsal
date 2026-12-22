@@ -569,7 +569,8 @@
     'skill-edit': 'server change',
   };
 
-  function userCell(ev) {
+  // extras: only what the terminal adds to the call and result the agent sees (progress, a question to the user, an app).
+  function userCell(ev, extras = false) {
     switch (ev.type) {
       case 'session':
         return `<div class="t-prompt">$ ${esc(ev.launch || S.launchCommand(harnessId, selection(), ev.env))}</div><div class="t-banner">${bannerHTML(ev.banner || S.bannerOf(harnessId))}  session ${esc(ev.session)}</div>`;
@@ -582,6 +583,7 @@
         const logs = ev.logging ? ev.logging.messages.filter((l) => l.delivered).map((l) => `<div class="t-dim">⎿ [${esc(l.level)}${l.logger !== undefined ? ` ${esc(l.logger)}` : ''}] ${esc(typeof l.data === 'string' ? l.data : JSON.stringify(l.data))}</div>`).join('') : '';
         const lines = logs + (pr ? pr.notifications.map((n) => `<div class="t-dim">⎿ ${esc(n.message || 'progress')} ${esc(n.progress)}${n.total !== undefined ? `/${esc(n.total)}` : ''}</div>`).join('') : '');
         const cx = ev.cancel ? `<div class="t-hook">⎿ Interrupted${ev.cancel.by === 'user' ? ' by the user' : ' (client)'}${ev.cancel.reason ? `: ${esc(ev.cancel.reason)}` : ''}</div>` : '';
+        if (extras) return lines + cx;
         return `<div><span class="t-dot">●</span> ${esc(def.server)} - ${esc(ev.tool)} (MCP)(${esc(inlineArgs(ev.args))})${ev.asyncTask ? ' <span class="t-dim">[background task]</span>' : ''}</div>${lines}${cx}<div class="t-res terminal-preview ${ev.error ? 't-err' : ''}">⎿ ${terminalPreview(ev.resultText)}</div>`;
       }
       case 'skill':
@@ -625,13 +627,16 @@
         const body = ev.mode === 'url'
           ? `${esc(rq.message)}<br>Open ${esc(ev.host || rq.url)}? <span class="t-dim">(${esc(rq.url)})</span>`
           : `${esc(rq.message)}<br>${Object.entries((rq.requestedSchema || {}).properties || {}).map(([k, d]) => `  ${esc(d.title || k)}${(rq.requestedSchema.required || []).includes(k) ? ' *' : ''}: ${val(k)}`).join('<br>')}`;
-        return `<div><span class="t-dot">●</span> ${esc(def.server)} - ${esc(ev.tool)} (MCP)(${esc(inlineArgs(ev.args))})</div><div class="t-hook">⎿ ${esc(def.server)} asks (${esc(ev.mode)} elicitation):<br>${body}<br>User: ${esc(ev.action)}</div><div class="t-res terminal-preview ${ev.error ? 't-err' : ''}">⎿ ${terminalPreview(ev.resultText)}</div>`;
+        const asked = `<div class="t-hook">⎿ ${esc(def.server)} asks (${esc(ev.mode)} elicitation):<br>${body}<br>User: ${esc(ev.action)}</div>`;
+        if (extras) return asked;
+        return `<div><span class="t-dot">●</span> ${esc(def.server)} - ${esc(ev.tool)} (MCP)(${esc(inlineArgs(ev.args))})</div>${asked}<div class="t-res terminal-preview ${ev.error ? 't-err' : ''}">⎿ ${terminalPreview(ev.resultText)}</div>`;
       }
       case 'resources-list':
         return ev.error ? `<div class="t-err">⎿ ${esc(ev.error)}</div>` : `<div class="t-hook">⎿ ${esc(def.server)} ${ev.templates ? 'resource templates' : 'resources'} (picker, ${ev.shown.length} of ${ev.entries.length} shown):<br>${ev.shown.map((u) => `  ${esc(u)}`).join('<br>') || '<span class="t-dim">(none)</span>'}</div>`;
       case 'prompts-list':
         return ev.error ? `<div class="t-err">⎿ ${esc(ev.error)}</div>` : `<div class="t-hook">⎿ ${esc(def.server)} prompts (menu, ${ev.prompts.length}, ${ev.pages} page${ev.pages === 1 ? '' : 's'}):<br>${ev.prompts.map((n) => `  ${esc(n)}`).join('<br>') || '<span class="t-dim">(none)</span>'}</div>`;
       case 'resource':
+        if (extras && ev.by === 'agent') return '';
         return ev.by === 'agent'
           ? `<div><span class="t-dot">●</span> ${esc(def.server)} - read resource (MCP)(${esc(ev.uri)})</div><div class="t-res terminal-preview ${ev.error ? 't-err' : ''}">⎿ ${terminalPreview(ev.resultText)}</div>`
           : `<div class="t-prompt">&gt; @${esc(def.server)}:${esc(ev.uri)}</div>${ev.error ? `<div class="t-err">⎿ ${esc(ev.error)}</div>` : `<div class="t-hook">⎿ Attached ${esc(ev.uri)}</div>`}`;
@@ -647,6 +652,7 @@
       case 'mrtr': {
         const lines = mrtrRoundLines(ev, def);
         const n = ev.rounds.length;
+        if (extras) return lines.length ? `<div class="t-hook">${lines.join('<br>')}</div>` : '';
         return `<div><span class="t-dot">●</span> ${esc(def.server)} - ${esc(ev.tool)} (MCP)(${esc(inlineArgs(ev.args))}) <span class="t-dim">[${n} round${n === 1 ? '' : 's'}]</span></div>${lines.length ? `<div class="t-hook">${lines.join('<br>')}</div>` : ''}<div class="t-res terminal-preview ${ev.error ? 't-err' : ''}">⎿ ${terminalPreview(ev.resultText)}</div>`;
       }
       case 'removed':
@@ -654,8 +660,8 @@
       case 'auth':
         return `<div class="${ev.authorized ? 't-hook' : 't-err'}">⎿ ${esc(ev.user)}<br>Browser: ${esc(ev.host || ev.server)} · client ${esc(ev.registration)} · scope ${esc(ev.scope || '(none)')}</div>`;
       case 'app': {
-        const head = `<div><span class="t-dot">●</span> ${esc(def.server)} - ${esc(ev.tool)} (MCP)(${esc(inlineArgs(ev.args))})</div>`;
-        if (!ev.rendered) return `${head}<div class="t-res terminal-preview ${ev.error ? 't-err' : ''}">⎿ ${terminalPreview(ev.resultText)}</div><div class="t-dim">(no app rendered: text only)</div>`;
+        const head = extras ? '' : `<div><span class="t-dot">●</span> ${esc(def.server)} - ${esc(ev.tool)} (MCP)(${esc(inlineArgs(ev.args))})</div>`;
+        if (!ev.rendered) return `${head}${extras ? '' : `<div class="t-res terminal-preview ${ev.error ? 't-err' : ''}">⎿ ${terminalPreview(ev.resultText)}</div>`}<div class="t-dim">(no app rendered: text only)</div>`;
         const acts = (ev.interactions || []).map((a) => (a.kind === 'call' ? `app calls ${esc(a.tool)}${a.rejected ? ' (rejected by host)' : ''}` : a.kind === 'context' ? 'app updates model context' : a.kind === 'message' ? `app sends message: ${esc(a.text)}` : `app asks to open ${esc(a.url)}`)).join('<br>');
         return `${head}<div class="t-hook">⎿ MCP App (sandboxed iframe, inline) ${esc((ev.resource && ev.resource.title) || ev.resourceUri)}<br><span class="t-dim">${esc(ev.resourceUri)}</span>${acts ? `<br>${acts}` : ''}</div>`;
       }
@@ -744,14 +750,20 @@
       const env = Object.entries(ev.env || {});
       return `<div class="part"><span class="role">launch environment</span><pre>${env.length ? esc(env.map(([k, v]) => `${k}=${v}`).join('\n')) : 'no variables set'}</pre></div><span class="nothing">Hooks and tools read the environment. Nothing enters context.</span>`;
     }
-    let h = ev.parts.map(p => {
+    const parts = ev.parts.map(p => {
       const kind = p.role.includes('tool_result') ? 'Tool result' : p.role.includes('tool_use') ? 'Tool use' : p.definitions ? 'Tool definitions' : null;
       if (!kind) return `<div class="part"><span class="role">${esc(p.role)}</span><pre class="part-pre">${esc(p.text)}</pre></div>`;
       const label = kind === 'Tool result' ? 'result' : kind.toLowerCase();
       const described = kind === 'Tool use' && (def.tools || {})[ev.tool];
       const docBtn = described ? `<button class="tool-doc" data-tool-doc="${esc(ev.tool)}" type="button" aria-haspopup="dialog" title="What the agent is told about ${esc(ev.tool)}">Tool description</button>` : '';
       return `<div class="part"><div class="result-head"><span class="role">${esc(p.role)}</span>${docBtn}<button class="inspect-part" data-kind="${kind}" data-name="${esc(ev.tool || 'Tool')}" type="button" aria-haspopup="dialog" aria-label="Inspect ${label}" title="Inspect ${label}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg></button></div><pre class="part-pre">${colorPayload(p.definitions ? JSON.stringify(p.definitions) : p.text)}</pre></div>`;
-    }).join('');
+    });
+    // A call and its result read across: use on the left, result on the right.
+    let h = '';
+    for (let i = 0; i < parts.length; i++) {
+      const pair = /tool_use|resources\/read/.test(ev.parts[i].role) && ev.parts[i + 1] && ev.parts[i + 1].role.includes('tool_result');
+      h += pair ? `<div class="pair">${parts[i]}${parts[++i]}</div>` : parts[i];
+    }
     if (ev.warn) h += `<div class="warn">${esc(ev.warn)}</div>`;
     for (const c of ev.caveats || []) h += `<div class="warn caveat">⚠ ${esc(c)}</div>`;
     // The MCP wire (only when the sim models the protocol layer): neither the user nor the agent sees it.
@@ -759,6 +771,18 @@
     if (ev.type === 'app' && ev.wire && ev.wire.bridge && ev.wire.bridge.length) h += `<details class="wire"><summary class="t-dimtext">MCP App bridge · ${ev.wire.bridge.length} message(s), seen by neither</summary><pre class="part-pre">${esc(ev.wire.bridge.map((w) => `${w.dir}\n${JSON.stringify(w.msg, null, 2)}`).join('\n'))}</pre></details>`;
     if (ev.tokens) h += `<span class="tok">≈ ${ev.tokens} tok</span>`;
     return h;
+  }
+
+  // One replay row: what the user typed or read as it looked on screen, then what entered the agent's context.
+  // The terminal's own copy of a tool call is left to the Demo view.
+  function stepCell(ev, quiet) {
+    const nothing = `<span class="nothing">${quiet ? 'hook ran, added nothing' : 'nothing enters context'}</span>`;
+    const plain = (role) => ev.parts && ev.parts.length === 1 && ev.parts[0].role === role && ev.parts[0].text === ev.text;
+    if (ev.type === 'user' && plain('user')) return `${userCell(ev)}${agentCell({ ...ev, parts: [] })}`;
+    const seen = ev.type === 'turn-end' && !ev.continues ? '' : userCell(ev, true);
+    if (ev.type === 'say' && plain('assistant')) return `<div class="screen">${seen}</div>${agentCell({ ...ev, parts: [] })}`;
+    const screen = !seen ? '' : `<div class="part"><span class="role">on screen</span><div class="screen">${seen}</div></div>`;
+    return screen + (agentCell(ev) || nothing);
   }
 
   function rowHTML(ev) {
@@ -807,8 +831,6 @@
     const kind = ev.type === 'hook' ? `hook · ${ev.event}${ev.async ? ' (async)' : ''}`
       : ev.type === 'turn-end' ? (ev.continues ? 'turn continues' : 'turn ends')
       : KIND[ev.type] || ev.type;
-    const u = userCell(ev);
-    const a = agentCell(ev);
     const quiet = ev.type === 'hook' && ev.quiet;
     const cls = ev.type === 'hook' ? 'is-hook' : ev.type === 'push' ? 'is-push' : ev.type === 'skill' ? 'is-skill' : '';
     const ownerScene = leaf ? sceneAt(ev.step) : null;
@@ -831,8 +853,7 @@
           <button type="button" class="flag-btn" data-flag-mode="needs_change" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}" title="Flag this step as needing change">⚑ Flag</button>
         </span>
       </div>
-      <div class="cell user" data-label="user sees">${u || `<span class="nothing">${quiet ? 'hook ran, printed nothing' : 'nothing on screen'}</span>`}</div>
-      <div class="cell agent" data-label="agent sees">${a || `<span class="nothing">${quiet ? 'hook ran, added nothing' : 'nothing enters context'}</span>`}</div>
+      <div class="cell agent">${stepCell(ev, quiet)}</div>
       ${noteBanner}${resolvedBanner(ownerScene, ev)}
     </div>`;
   }
