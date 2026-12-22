@@ -50,6 +50,11 @@ Each scene on the path ends with its own **Approve** button. Approving a scene f
 title and brings up the next one that needs a look. An approved scene stays folded on every
 path that shares it; **Show** opens it.
 
+**Undo** on an approved scene takes that approval back, and
+reopens the feedback it accepted, also after a reload. **↶ Undo** beside the playback buttons
+(or Ctrl+Z) takes back the last review change, a whole **Approve full path** included, and
+puts back the feedback it replaced. It goes back as far as the page was opened.
+
 **Accept** resolves the feedback on a step and approves the scene at its current trace.
 **Accept feedback on this path** does the same for the whole path. The notes and answers
 remain in the review file as `resolved` history and appear dimmed. **Approve full path**

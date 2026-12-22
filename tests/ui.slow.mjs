@@ -891,6 +891,56 @@ AgentSim.define({ name: 'approve-fb', server: 'x', requirements: { A: 'a' },
       await evaluate("document.querySelector('#rows .scene-end button').click()");
       await waitFor(async () => JSON.parse(await stored()).paths['W::Root'].status === 'approved', 'the accepted scene');
       assert.equal(JSON.parse(await stored()).paths['W::Root'].resolved[0].note, 'greet by name');
+      // Undo puts back what the approval replaced, the feedback included, and then the change before it.
+      const rootRec = async () => JSON.parse(await stored()).paths['W::Root'];
+      const undoHidden = () => evaluate("document.getElementById('undoReview').hidden");
+      await evaluate("document.getElementById('undoReview').click()");
+      await waitFor(async () => (await rootRec()).status === 'needs_change', 'the feedback is back');
+      const back = await rootRec();
+      assert.deepEqual([back.note, back.traceHash, back.stepRef, back.resolved], ['greet by name', 'older', ref, undefined]);
+      assert.equal(await undoHidden(), true, 'nothing left to undo');
+      await open({});
+      assert.equal(await undoHidden(), true, 'no undo before anything is approved');
+      const approveRoot = "document.querySelector('#rows .scene-end [data-approve-node]').click()";
+      await evaluate(approveRoot);
+      await waitFor(() => evaluate("!!document.querySelector('#rows [data-undo-node]')"), 'Undo on the approved scene');
+      await evaluate("document.querySelector('#rows [data-undo-node]').click()");
+      await waitFor(async () => !(await rootRec()), 'the approval is gone');
+      assert.equal((await layout())[1], 'step', 'the scene is open again');
+      // Two approvals come back one at a time, with the keyboard too.
+      await evaluate(approveRoot);
+      await waitFor(rootRec, 'the first approval');
+      await evaluate(approveRoot);
+      const childRec = async () => JSON.parse(await stored()).paths['W::Root > Child'];
+      await waitFor(childRec, 'the second approval');
+      await evaluate("document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))");
+      await waitFor(async () => !(await childRec()), 'the second approval is undone');
+      assert.equal((await rootRec()).status, 'approved', 'the first one stands');
+      await evaluate("document.getElementById('undoReview').click()");
+      await waitFor(async () => !(await rootRec()), 'the first approval is undone');
+      // Approve full path comes back in one go.
+      await evaluate("document.getElementById('btnApproveFullPath').click()");
+      await waitFor(childRec, 'the full path approved');
+      await evaluate("document.getElementById('undoReview').click()");
+      await waitFor(async () => !(await childRec()) && !(await rootRec()), 'the whole path is undone');
+      // An approval from an earlier visit can be taken back as well; its accepted feedback stays as history.
+      const visit = { 'W::Root': { status: 'approved', note: '', traceHash: null, resolved: [{ at: 'x', kind: 'question', note: 'why?', stepRef: null }] } };
+      await open({});
+      await evaluate(approveRoot);
+      visit['W::Root'].traceHash = (await waitFor(rootRec, 'an approval to copy')).traceHash;
+      await open(visit);
+      assert.equal(await undoHidden(), true);
+      await evaluate("document.querySelector('#rows [data-undo-node]').click()");
+      await waitFor(async () => (await rootRec()).status === 'unreviewed', 'the earlier approval is taken back');
+      assert.equal((await rootRec()).resolved[0].note, 'why?');
+      // When that approval was an Accept, the feedback it closed is open again, on its step, for another look.
+      const at = new Date().toISOString();
+      await open({ 'W::Root': { ...visit['W::Root'], updatedAt: at, resolved: [...visit['W::Root'].resolved, { at, kind: 'needs_change', note: 'greet by name', stepRef: ref }] } });
+      await evaluate("document.querySelector('#rows [data-undo-node]').click()");
+      await waitFor(async () => (await rootRec()).status === 'needs_change', 'the accepted feedback is open again');
+      const reopened = await rootRec();
+      assert.deepEqual([reopened.note, reopened.stepRef, reopened.resolved.map((r) => r.note)], ['greet by name', ref, ['why?']]);
+      assert.equal(await evaluate("document.querySelector('#rows .scene-end button').textContent"), '✓ Accept');
       // No feedback: the button works as before.
       await open({});
       assert.equal(await evaluate("document.getElementById('btnApproveFullPath').disabled"), false);
