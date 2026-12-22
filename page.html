@@ -403,6 +403,8 @@
   /* Room below the last row is a share of the pane's own height (not the window's), so there is no dead space on a short pane. */
   .main:not(.is-demo) #scroller { container-type: size; }
   .main:not(.is-demo) #rows { padding-bottom: 40vh; padding-bottom: 70cqh; }
+  /* At the last step nothing more is coming, so the ledger ends at its last row. */
+  .main:not(.is-demo) #scroller.at-end #rows { padding-bottom: 0; }
   .row.fresh { animation: rowIn .32s ease-out; }
   @keyframes rowIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
   #rows.playing .row { transition: opacity .3s; }

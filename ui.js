@@ -1036,7 +1036,11 @@
     const sc = $('scroller');
     const el = sc.querySelector(`[data-scene="${node.id}"]`);
     if (!el) return;
-    $('spacer').style.height = `${Math.max(0, sc.clientHeight - 48)}px`;
+    // Only as much room as it takes to lift this scene to the top, so it never adds to the room rows already have.
+    const spacer = $('spacer');
+    spacer.style.height = '0px';
+    const below = sc.scrollHeight - sc.scrollTop - (el.getBoundingClientRect().top - sc.getBoundingClientRect().top);
+    if (!sc.classList.contains('at-end')) spacer.style.height = `${Math.max(0, sc.clientHeight - below)}px`;
     sc.scrollTop += el.getBoundingClientRect().top - sc.getBoundingClientRect().top;
   }
 
@@ -1184,6 +1188,9 @@
         ? `Save writes it into the sim file ${placementText()}, then reloads and runs the check. Or copy the source below and paste it there yourself.`
         : `Paste this into the sim file ${placementText()}.`;
     }
+    const atEnd = pos >= r.total && !live.length;
+    $('scroller').classList.toggle('at-end', atEnd);
+    if (atEnd) $('spacer').style.height = '0px';
     renderLedgerFoot();
     renderTree();
     if (scroll && !isDemoMode()) {
