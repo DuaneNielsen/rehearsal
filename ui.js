@@ -808,6 +808,16 @@
       : `<button type="button" class="scene-btn ${st === 'approved' ? 'done' : 'primary'}" data-approve-node="${n.id}" title="Approve this scene and go to the next one on the path">${label}</button>`}</span></div>`;
   }
 
+  // What stands in for the steps of a folded scene: a torn strip saying how many there are and what happened in them.
+  function foldTearHTML(n, events) {
+    const clip = (t, max) => (t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t);
+    const did = events.map((ev) => (ev.type === 'user' ? `<span class="tear-say">&gt; ${esc(clip(String(ev.text || ev.user || '').replace(/^>\s*/, '').replace(/\s+/g, ' ').trim(), 48))}</span>`
+      : ev.type === 'tool' ? `<code>${esc(String(ev.name || ev.tool || 'tool call').replace(/^mcp__.*?__/, ''))}</code>`
+        : ev.type === 'say' ? '<span>reply</span>' : '')).filter(Boolean);
+    const count = n.own.length;
+    return `<div class="row band fold-tear ${n === node ? 'own' : ''}"><button type="button" class="tear" data-fold-node="${n.id}" aria-expanded="false" title="Show the approved steps"><span class="tear-count">✓ ${count} step${count === 1 ? '' : 's'} you already approved</span><span class="tear-did">${did.join('<i>›</i>')}</span><span class="tear-open">Show ▾</span></button></div>`;
+  }
+
   // Rows scene by scene: a folded scene keeps its title only, a finished one ends with its approve button.
   function replayHTML(r, one) {
     const groups = [];
@@ -820,11 +830,11 @@
       if (!g.n) return [...g.own, ...g.live].map(one).join('');
       const range = ranges().find((x) => x.n === g.n);
       const done = range && pos > range.to && !(playing && i === groups.length - 1); // the newest row stays last while playing
-      const rows = isFolded(g.n) ? one(g.own[0]) : g.own.map(one).join('') + (done ? sceneEndHTML(g.n) : '');
+      const rows = isFolded(g.n) ? one(g.own[0]) + foldTearHTML(g.n, g.own.slice(1)) : g.own.map(one).join('') + (done ? sceneEndHTML(g.n) : '');
       return rows + g.live.map(one).join('');
     }).join('');
   }
-  const newestRow = () => [...$('rows').children].filter((el) => !el.classList.contains('scene-end')).pop();
+  const newestRow = () => [...$('rows').children].filter((el) => !el.matches('.scene-end, .fold-tear')).pop();
 
   async function approveScene(target) {
     if (reviewStatusOf(target) !== 'approved') {
@@ -856,7 +866,7 @@
       // The scene is approved at its end, once it has been read (sceneEndHTML); up here is only where it stands.
       const folded = n && isFolded(n);
       const state = st === 'approved'
-        ? `<span class="scene-actions"><span class="scene-ok">✓ Approved</span><button type="button" class="scene-btn" data-undo-node="${n.id}" title="Take back this approval">Undo</button><button type="button" class="scene-btn" data-fold-node="${n.id}" aria-expanded="${!folded}">${folded ? `Show ${n.own.length} step${n.own.length === 1 ? '' : 's'}` : 'Hide'}</button></span>`
+        ? `<span class="scene-actions"><span class="scene-ok">✓ Approved</span><button type="button" class="scene-btn" data-undo-node="${n.id}" title="Take back this approval">Undo</button>${folded ? '' : `<button type="button" class="scene-btn" data-fold-node="${n.id}" aria-expanded="true">Hide</button>`}</span>`
         : st === 'needs_review' || st === 'changed' ? '<span class="scene-actions"><span class="sub">changed since it was approved</span></span>' : '';
       const sceneWarn = ((A && A.sceneWarnings) || {})[ev.node] || [];
       return `${fork}<div class="row band scene" data-scene="${ev.node}"><span>${ev.node === node.id ? '<span class="pill">Selected scene</span>' : ''}${esc(ev.title)}</span>${state}${sceneWarn.map((w) => `<div class="warn" data-scene-warn="${ev.node}">⚠ ${esc(w)}</div>`).join('')}${folded ? '' : sceneNoteHTML(n)}</div>`;

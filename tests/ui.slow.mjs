@@ -72,7 +72,7 @@ async function openChrome() {
   try {
     const port = await waitFor(() => {
       try { return readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]; } catch { return null; }
-    }, 'DevToolsActivePort');
+    }, 'DevToolsActivePort', 30000); // a cold Chrome on a busy CI machine can need more than 10 s
     const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
     const target = targets.find((t) => t.type === 'page');
     ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -867,7 +867,7 @@ AgentSim.define({ name: 'approve-fb', server: 'x', requirements: { A: 'a' },
       assert.ok(await evaluate("[...document.querySelectorAll('#rows [data-approve-node]')].some((b) => b.textContent.includes('Re-approve'))"), 'the scene itself still asks for a new approval');
       // Each scene is approved at its end; approving it folds it, and it stays folded on the paths that share it.
       await open({});
-      const layout = () => evaluate(`[...document.querySelectorAll('#rows > .row')].map((r) => r.dataset.scene ? 'title' : r.dataset.sceneEnd ? 'end:' + r.querySelector('button').textContent : 'step')`);
+      const layout = () => evaluate(`[...document.querySelectorAll('#rows > .row')].map((r) => r.dataset.scene ? 'title' : r.querySelector('.tear') ? 'fold' : r.dataset.sceneEnd ? 'end:' + r.querySelector('button').textContent : 'step')`);
       assert.equal(await evaluate("document.querySelectorAll('#rows .band.scene [data-approve-node]').length"), 0, 'nothing to approve above what is to be read');
       const before2 = await layout();
       assert.deepEqual([before2[0], ...before2.filter((x) => x.startsWith('end:'))], ['title', 'end:✓ Approve', 'end:✓ Approve']);
@@ -875,14 +875,15 @@ AgentSim.define({ name: 'approve-fb', server: 'x', requirements: { A: 'a' },
       await evaluate("document.querySelector('#rows .scene-end [data-approve-node]').click()");
       await waitFor(() => evaluate("!!document.querySelector('#rows [data-fold-node]')"), 'the approved scene folds');
       const folded = await layout();
-      assert.deepEqual(folded.slice(0, 2), ['title', 'title'], 'the approved scene is its title only, the next follows it');
+      assert.deepEqual(folded.slice(0, 3), ['title', 'fold', 'title'], 'the approved scene is its title and a strip, the next follows it');
+      assert.match(await evaluate("document.querySelector('#rows .tear').textContent"), /^✓ \d+ steps? you already approved.*Show/);
       const partly = JSON.parse(await stored()).paths;
       assert.equal(partly['W::Root'].status, 'approved');
       assert.equal(partly['W::Root > Child'], undefined, 'only the piece that was read is approved');
       await evaluate("document.querySelector('#rows [data-fold-node]').click()");
       assert.equal((await layout())[1], 'step', 'Show opens it again');
       await open(partly);
-      assert.deepEqual((await layout()).slice(0, 2), ['title', 'title'], 'an approved scene opens folded on a path that shares it');
+      assert.deepEqual((await layout()).slice(0, 3), ['title', 'fold', 'title'], 'an approved scene opens folded on a path that shares it');
       await evaluate("document.querySelector('#rows .scene-end [data-approve-node]').click()");
       await waitFor(() => evaluate("document.getElementById('btnApproveFullPath').textContent === '✓ Full path approved'"), 'approving every piece approves the path');
       // Accepting at the end keeps the feedback as history, like Accept on the step.
