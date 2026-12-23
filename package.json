@@ -12,6 +12,7 @@
   "files": [
     "bin",
     "agent.mjs",
+    "findings.mjs",
     "api-spec.mjs",
     "spec.mjs",
     "build.mjs",

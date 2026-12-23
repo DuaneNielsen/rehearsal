@@ -27,7 +27,8 @@ Use `npx rehearsal examples` to list examples and `npx rehearsal init <dir> [exa
 | `mcp` | zero-dependency MCP server (stdio, or Streamable HTTP with `--http PORT`) + embedded live UI |
 | `prompts` | the user turns of every path as test prompts for a real agent, as JSON, with the tools the script calls; `--approved` keeps fully approved paths, `--scene S` one path |
 | `play` | MCP server (stdio) with the sim's own tools, answered by the sim: `--scene S --journal FILE` |
-| `turn`, `path` | start the next user turn of a played path; report whether the agent stayed on it (exit 1 when not) |
+| `turn`, `path` | start the next user turn of a played path; report whether the agent stayed on it (exit 1 when not); `--findings` puts where it first left it on the review page |
+| `findings` | list where agent runs first left the script; `--id ID` with `--verdict script\|instructions\|none` or `--clear` judges one |
 | `record` | demo MP4 (needs Chrome and ffmpeg) |
 | `examples`, `init <dir> [example]` | list bundled examples, copy one |
 
@@ -90,8 +91,26 @@ A sim can stand in for the server it describes, so you can see what a real agent
 
 The agent gets the sim's tool names, descriptions and schemas, and the results the sim gives for the arguments it sends.
 What others do in the scene (`meanwhile`, `push`) and the sign-in happen for it at the same point as in the script.
-The agent is on the path when it makes every scripted call in order and the scene's checks hold. The report marks other
-calls with `+`, missed ones with `-`, and names the arguments that differ. It does not judge what the agent says.
+The agent is on the path when it makes every scripted call and the scene's checks hold. The report marks calls made in
+another message or order with `~`, calls the script does not have with `+`, missed ones with `-`, and names the arguments
+that differ. It counts them (`Distance`), names the first point where the run leaves the script, and lists the hooks whose
+output the agent did not get. It does not judge what the agent says.
+
+The first point is the first scripted call the agent missed, made somewhere else or had refused, or the point where the
+calls the script does not have pass the allowance (3; `--allow-extra N`), whichever comes first. A run can stay on the path
+and still have one.
+
+### Findings on the review page
+
+`rehearsal path x.sim.js --scene S --journal run.jsonl --findings --model M --author A --replies replies.json` also puts that
+point on the review page, on the step and scene that own it. `replies.json` is an array of what the agent said to each
+message. Run it before you edit the sim: a run of an older version is refused. A newer run of the same path, author and
+model replaces the finding nobody has judged yet.
+
+Findings are drawn apart from your own notes and never change a note or an approval. The menu marks the path with `drift`;
+click it to go to the step. There, say whether the script or the instructions are wrong, or clear it.
+`rehearsal findings x.sim.js` lists them, and `--id ID --verdict script|instructions|none` or `--clear` does the same from
+the command line. They are kept in `x.findings.json` beside the sim.
 
 `prompts` lists under `unplayed` the steps a tools-only server cannot stand in for, such as skills and elicitation.
 The agent has no files unless you give it some: a scene that has it read a repository needs one in its working directory.

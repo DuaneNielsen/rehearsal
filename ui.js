@@ -119,6 +119,70 @@
     return list.map((r) => `<div class="row-flag-note is-resolved" data-resolved="${esc(r.kind || '')}"><div class="qa-body"><div><strong>${r.kind === 'question' ? 'Question' : 'Flagged'}:</strong> <span>${esc(r.note || '')}</span></div>${r.answer ? `<div><strong>Answer:</strong> <span>${esc(r.answer)}</span></div>` : ''}</div><span class="note-actions">✓ accepted ${esc(String(r.at || '').slice(0, 16).replace('T', ' '))}</span></div>`).join('');
   }
 
+  // Where runs by a real agent first left the script. They are the agent's, kept apart from the reviewer's own
+  // feedback: they never change a scene's status and never stop an approval.
+  let findings = [];
+  const justCleared = new Set(); // cleared while this page is open: still shown, so it can be undone
+  const FINDING_VERDICTS = { script: 'The script is wrong', instructions: 'The instructions are wrong' };
+  const isOpenFinding = (f) => !f.verdict;
+  const findingScene = (f) => ns.find((n) => n.pathKey === f.scene);
+  const findingsOn = (n) => (n ? findings.filter((f) => f.scene === n.pathKey && (f.verdict !== 'cleared' || justCleared.has(f.id))) : []);
+  const findingsOf = (n) => findings.filter((f) => f.path === n.pathKey && isOpenFinding(f)); // runs of this path
+
+  function findingHTML(f) {
+    if (f.verdict === 'cleared') {
+      return `<div class="row-flag-note is-finding is-judged" data-finding="${esc(f.id)}"><div class="qa-body">Agent finding cleared</div><span class="note-actions"><button type="button" class="scene-btn" data-judge="${esc(f.id)}" data-verdict="">Undo</button></span></div>`;
+    }
+    const owner = findingScene(f);
+    const run = ns.find((n) => n.pathKey === f.path);
+    const d = f.distance;
+    const judged = FINDING_VERDICTS[f.verdict];
+    const facts = [
+      d && `${d.made} of ${d.scripted} scripted calls made${d.moved ? ` (${d.moved} in another place)` : ''} · ${d.missed} missed · ${d.extra} extra${d.extra ? `: ${d.repeats} to tools the script uses, ${d.unscripted} to tools it never uses` : ''}`,
+      f.argsDiffer && `Other values than the script up to here: ${f.argsDiffer.join('; ')}`,
+      f.hooksNotRun && `This agent did not get what these hooks add: ${f.hooksNotRun.join(', ')}`,
+      owner && f.traceHash !== A.hashes[owner.id] && 'This scene changed since the run',
+    ].filter(Boolean);
+    const judge = (verdict, label, title) => `<button type="button" class="scene-btn" data-judge="${esc(f.id)}" data-verdict="${verdict}" title="${title}">${label}</button>`;
+    return `<div class="row-flag-note is-finding ${judged ? 'is-judged' : ''}" data-finding="${esc(f.id)}"><div class="qa-body">
+      <div><span class="pill">Agent run</span><strong>${esc(f.title)}</strong></div>
+      <div class="finding-meta">${esc([f.model, String(f.run || '').slice(0, 16).replace('T', ' '), `message ${f.message} of “${run ? run.title : f.path}”`, `by ${f.author}`].filter(Boolean).join(' · '))}</div>
+      <div><strong>Script:</strong> <span>${esc(f.expected)}</span></div>
+      <div><strong>Agent:</strong> <span>${esc(f.actual)}</span></div>
+      ${f.reply ? `<details><summary>What the agent replied</summary><div class="finding-reply">${esc(f.reply)}</div></details>` : ''}
+      ${facts.map((x) => `<div class="finding-meta">${esc(x)}</div>`).join('')}
+    </div><span class="note-actions">${judged
+      ? `<span>${judged}</span>${judge('', 'Undo', 'Take back this verdict')}`
+      : judge('script', 'Script wrong', 'The agent was right to go another way: the script needs changing') + judge('instructions', 'Instructions wrong', 'The agent got lost: the tool descriptions or skill need changing')}${judge('cleared', 'Clear', 'Take this finding off the page')}</span></div>`;
+  }
+  const findingBanners = (ownerScene, ev) => (ev.live ? '' : findingsOn(ownerScene).filter((f) => f.step === ev.step && f.type === ev.type).map(findingHTML).join(''));
+
+  // One whose step is no longer on the path shows under its scene's title, so none is ever invisible.
+  function strayFindingsHTML(n) {
+    const mine = findingsOn(n);
+    if (!mine.length) return '';
+    const { events } = S.run(def, leaf.id, total(), undefined, runOpts());
+    return mine.filter((f) => !events.some((e) => e.step === f.step && e.type === f.type && !e.actor)).map(findingHTML).join('');
+  }
+
+  async function judgeFinding(id, verdict) {
+    // Before the save: the server tells every page, this one included, before it answers.
+    const target = findings.find((f) => f.id === id);
+    if (target) foldChoice.set(target.scene, false); // stay open, so the verdict can be taken back
+    if (verdict === 'cleared') justCleared.add(id);
+    try {
+      const res = await fetch('/api/findings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, verdict: verdict || null }) });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error);
+      findings = body;
+      $('reloadError').hidden = true;
+      render(false);
+    } catch (err) {
+      $('reloadError').textContent = `Could not save the verdict: ${err.message}`;
+      $('reloadError').hidden = false;
+    }
+  }
+
   function populateHeader() {
     $('simName').textContent = def.name;
     const sel = $('harnessSelect');
@@ -795,7 +859,7 @@
     if (reviewStatusOf(n) !== 'approved') return false;
     const range = ranges().find((r) => r.n === n);
     if (!range || pos <= range.to) return false;
-    return foldChoice.has(n.pathKey) ? foldChoice.get(n.pathKey) : n !== node && !filter;
+    return foldChoice.has(n.pathKey) ? foldChoice.get(n.pathKey) : n !== node && !filter && !findingsOn(n).some(isOpenFinding);
   }
 
   // The foot of a scene: read it, then approve it here and move on to the next.
@@ -869,7 +933,7 @@
         ? `<span class="scene-actions"><span class="scene-ok">✓ Approved</span><button type="button" class="scene-btn" data-undo-node="${n.id}" title="Take back this approval">Undo</button>${folded ? '' : `<button type="button" class="scene-btn" data-fold-node="${n.id}" aria-expanded="true">Hide</button>`}</span>`
         : st === 'needs_review' || st === 'changed' ? '<span class="scene-actions"><span class="sub">changed since it was approved</span></span>' : '';
       const sceneWarn = ((A && A.sceneWarnings) || {})[ev.node] || [];
-      return `${fork}<div class="row band scene" data-scene="${ev.node}"><span>${ev.node === node.id ? '<span class="pill">Selected scene</span>' : ''}${esc(ev.title)}</span>${state}${sceneWarn.map((w) => `<div class="warn" data-scene-warn="${ev.node}">⚠ ${esc(w)}</div>`).join('')}${folded ? '' : sceneNoteHTML(n)}</div>`;
+      return `${fork}<div class="row band scene" data-scene="${ev.node}"><span>${ev.node === node.id ? '<span class="pill">Selected scene</span>' : ''}${esc(ev.title)}</span>${state}${sceneWarn.map((w) => `<div class="warn" data-scene-warn="${ev.node}">⚠ ${esc(w)}</div>`).join('')}${folded ? '' : sceneNoteHTML(n)}</div>${folded || !n ? '' : strayFindingsHTML(n)}`;
     }
     if (ev.type === 'note') return `<div class="row band note">${liveTag}<span class="pill">✦ note</span><span class="note-body">${fmtNote(ev.text)}</span></div>`;
     if (ev.type === 'goto') {
@@ -927,7 +991,7 @@
         </span>
       </div>
       <div class="cell agent">${stepCell(ev, quiet)}</div>
-      ${noteBanner}${resolvedBanner(ownerScene, ev)}
+      ${noteBanner}${resolvedBanner(ownerScene, ev)}${findingBanners(ownerScene, ev)}
     </div>`;
   }
 
@@ -952,8 +1016,9 @@
   const ancestorsOf = (n) => { const out = []; for (let p = n.parent; p; p = p.parent) out.push(p); return out; };
   const statusMatches = (n, want) => {
     if (want === 'all') return true;
+    if (want === 'drift') return findingsOf(n).length > 0;
     const st = reviewStatusOf(n);
-    if (want === 'attention') return ['needs_change', 'changed', 'updated', 'question', 'needs_review'].includes(st);
+    if (want === 'attention') return findingsOf(n).length > 0 || ['needs_change', 'changed', 'updated', 'question', 'needs_review'].includes(st);
     return st === want;
   };
   function sceneMatches(n, terms, want) {
@@ -1003,6 +1068,7 @@
     $('treeCount').textContent = filtering ? `${hits.size} scenes match` : '';
     const keep = new Set(hits);
     for (const n of hits) for (const ancestor of n.chain) keep.add(ancestor);
+    const drift = (count) => (count ? ` <span class="fbadge" title="An agent run left the script on this path: click to go there">${count > 1 ? `${count} ` : ''}drift</span>` : '');
     function row(n, depth = n.depth) {
       const i = n.id.slice(1);
       const dim = filter && !touches(n, filter);
@@ -1018,7 +1084,7 @@
       const badgeText = rs === 'approved' ? '✓' : rs === 'needs_change' ? 'fix' : rs === 'question' ? '?' : rs === 'answered' ? '?✓' : hasRedo(n, rs) ? '↻' : '';
       const badgeTitle = rs === 'approved' ? 'Approved' : rs === 'needs_change' ? 'Needs change' : rs === 'question' ? 'Question open' : rs === 'answered' ? 'Question answered — click to read & acknowledge' : rs === 'changed' ? 'Changed — re-review' : rs === 'updated' ? 'Updated — re-review' : rs === 'needs_review' ? `Requirement reworded since approval — needs review: ${staleOf(n).map((x) => `${x.req} (${x.label})`).join(', ')}` : '';
       const badge = badgeText ? `<span class="rbadge ${rs}" title="${badgeTitle}">${badgeText}</span>` : '';
-      return `<button type="button" id="node-${i}" class="node ${n.id === node.id ? 'on' : ''} ${leaf.chain.includes(n) ? 'path' : ''} ${dim ? 'dim' : ''} ${hits.has(n) ? '' : 'muted'}" data-node="${n.id}" style="padding-left:${8 + depth * 14}px"><span class="dot ${A.status[n.id]}"></span><span class="ntitle">${esc(n.title)}</span>${badge}</button>`;
+      return `<button type="button" id="node-${i}" class="node ${n.id === node.id ? 'on' : ''} ${leaf.chain.includes(n) ? 'path' : ''} ${dim ? 'dim' : ''} ${hits.has(n) ? '' : 'muted'}" data-node="${n.id}" style="padding-left:${8 + depth * 14}px"><span class="dot ${A.status[n.id]}"></span><span class="ntitle">${esc(n.title)}</span>${drift(findingsOf(n).length)}${badge}</button>`;
     }
     const sections = [];
     let previousWorld;
@@ -1045,7 +1111,7 @@
             ['needs_review', '↻', errors.filter((n, i) => hasRedo(n, errStatuses[i])).length],
           ].filter(([, , count]) => count > 0);
           const summaryBadges = counts.map(([cls, label, count]) => ` <span class="rbadge ${cls}">${count > 1 ? `${count} ` : ''}${label}</span>`).join('');
-          html += `<details class="error-paths" data-errors="${esc(group.key)}" ${open ? 'open' : ''}><summary>Error paths (${errors.length})${summaryBadges}</summary>${errors.map(n => row(n, 1)).join('')}</details>`;
+          html += `<details class="error-paths" data-errors="${esc(group.key)}" ${open ? 'open' : ''}><summary>Error paths (${errors.length})${drift(errors.reduce((k, n) => k + findingsOf(n).length, 0))}${summaryBadges}</summary>${errors.map(n => row(n, 1)).join('')}</details>`;
         }
       } else {
         html += group.scenes.filter(n => keep.has(n)).map(n => row(n)).join('');
@@ -1430,7 +1496,15 @@
       : st === 'changed' ? redoRef(n) : null;
     const row = st === 'needs_review' ? $('rows').querySelector('.expect .rbadge.needs_review')
       : ref && $('rows').querySelector(`[data-step="${ref.step}"] .row-flag-note:not([data-scene-note])`);
-    if (!row) return false;
+    return row ? showNote(row) : false;
+  }
+
+  function showFinding(n) {
+    const row = !isDemoMode() && findingsOf(n).map((f) => $('rows').querySelector(`[data-finding="${f.id}"]`)).find(Boolean);
+    return row ? showNote(row) : false;
+  }
+
+  function showNote(row) {
     const sc = $('scroller');
     const el = row.closest('[data-step]') || row.closest('.row');
     // The note sits at the foot of its row: bring the whole row in if it fits, else end on the note.
@@ -1887,7 +1961,9 @@
 
   $('tree').addEventListener('click', (e) => {
     const b = e.target.closest('[data-node]');
-    if (b) select(b.dataset.node, { toFeedback: !!e.target.closest('.rbadge') });
+    if (!b) return;
+    select(b.dataset.node, { toFeedback: !!e.target.closest('.rbadge') });
+    if (e.target.closest('.fbadge')) showFinding(node);
   });
   $('rows').addEventListener('click', (e) => {
     const inspector = e.target.closest('.inspect-part');
@@ -1939,6 +2015,11 @@
           setTimeout(() => el.classList.remove('hit'), 1800);
         }
       });
+      return;
+    }
+    const verdict = e.target.closest('[data-judge]');
+    if (verdict) {
+      judgeFinding(verdict.dataset.judge, verdict.dataset.verdict);
       return;
     }
     const fl = e.target.closest('[data-flag-step]');
@@ -2191,7 +2272,10 @@
   if (isLive) {
     $('liveBadge').hidden = false;
     fetch('/api/review').then((r) => r.json()).then((rev) => { reviewState = rev; if (timer || typeTimer) renderTree(); else render(false); }).catch(() => {});
+    const redraw = () => { if (timer || typeTimer) renderTree(); else render(false); };
+    fetch('/api/findings').then((r) => (r.ok ? r.json() : [])).then((list) => { findings = list; redraw(); }).catch(() => {});
     const es = new EventSource('/events');
+    es.addEventListener('findings', (ev) => { findings = JSON.parse(ev.data); redraw(); });
     es.addEventListener('reload', (ev) => {
       const payload = JSON.parse(ev.data);
       // A save already applied this version: replaying it would drop the new scene's selection.

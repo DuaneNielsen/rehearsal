@@ -189,6 +189,14 @@
   .row-flag-note.is-answered { background: var(--good-bg); color: var(--fg); border-top-color: var(--good); align-items: flex-start; }
   .row-flag-note .qa-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
   .row-flag-note .qa-answer { color: var(--good); }
+  .row-flag-note.is-finding { background: var(--panel); color: var(--fg); border-top: 1px solid var(--line); border-left: 4px solid var(--hook); align-items: flex-start; padding-block: 10px; }
+  .row-flag-note.is-finding .pill { color: var(--hook); }
+  .row-flag-note.is-finding.is-judged { border-left-color: var(--line); color: var(--muted); }
+  .finding-meta { color: var(--muted); font-size: 11.5px; }
+  .finding-reply { white-space: pre-wrap; margin-top: 4px; padding: 8px; background: var(--bg); border-radius: 4px; max-height: 240px; overflow: auto; }
+  .fbadge { flex: 0 0 auto; margin-left: auto; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding: 0 5px; border-radius: 3px; color: var(--hook); border: 1px dashed currentColor; white-space: nowrap; }
+  .node .fbadge:hover { border-style: solid; }
+  .fbadge + .rbadge { margin-left: 4px; }
   .row.band.scene [data-scene-note] { flex-basis: 100%; width: 100%; font-weight: 400; }
   .node .rbadge:not(.approved):not(.partial):hover { outline: 1px solid currentColor; }
   .flag-popover { position: fixed; z-index: 40; width: min(420px, calc(100vw - 24px)); background: var(--panel); border: 1px solid var(--bad); border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.25); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
@@ -489,6 +497,7 @@
           <option value="unreviewed">unreviewed</option>
           <option value="approved">approved</option>
           <option value="attention">needs attention</option>
+          <option value="drift">agent left the script</option>
         </select>
         <div id="treeCount" class="sub" aria-live="polite"></div>
       </div>

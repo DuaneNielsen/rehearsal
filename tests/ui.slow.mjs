@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadSim } from '../build.mjs';
-import { startServer } from '../serve.mjs';
+import { reviewFilePath, startServer } from '../serve.mjs';
+import { addFinding, readFindings } from '../findings.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const SIM = join(ROOT, 'examples/mail/mail.sim.js');
@@ -985,5 +986,62 @@ test('Scenario Stories list each scene on its own row with the play button in on
     assert.deepEqual(errors, [], 'console errors: ' + errors.join('\n'));
   } finally {
     await close();
+  }
+});
+
+test('an agent finding shows on the step it left the script at, apart from the owner note, and can be judged, cleared and brought back', { skip, timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-finding-'));
+  const simPath = join(dir, 'finding.sim.js');
+  writeFileSync(simPath, [
+    'const { start, stop, say, user, call } = AgentSim.steps; const scene = AgentSim.scene;',
+    "AgentSim.define({ name: 'finding', server: 'x', requirements: { A: 'a' }, worlds: { W: () => ({}) }, tools: { ping: { doc: 'p', implements: ['A'], run: () => ({ ok: true }) } },",
+    "  scenes: { W: [scene('Root', [start('s'), user('one'), call('ping', {}), say('hi'), stop()], [scene('Child', [user('two'), call('ping', {}), say('more'), stop()])])] } });",
+  ].join('\n'), 'utf8');
+  const loaded = loadSim(simPath);
+  const hashes = loaded.S.analyze(loaded.def).hashes;
+  const root = loaded.S.nodes(loaded.def).find((n) => n.title === 'Root');
+  const step = loaded.S.run(loaded.def, root.id).events.find((e) => e.type === 'tool').step;
+  const base = { path: 'W::Root > Child', scene: 'W::Root', step, type: 'tool', traceHash: hashes[root.id], author: 'tester', model: 'm1', run: '2026-01-02T03:04:05.000Z', kind: 'missed', title: 'A scripted call was never made', message: 1, expected: 'Calls ping({})', actual: 'Ended its turn without it.', reply: 'All <b>done</b>', distance: { scripted: 2, made: 1, moved: 0, missed: 1, extra: 0, repeats: 0, unscripted: 0 } };
+  addFinding(simPath, { ...base, id: 'f1' });
+  addFinding(simPath, { ...base, id: 'f2', author: 'other', step: 999 }); // its step is gone
+  // The scene is approved, so it would be folded away, with the finding inside it.
+  const review = { version: 1, paths: { 'W::Root': { status: 'approved', note: 'fine', traceHash: hashes[root.id], stepRef: null } } };
+  writeFileSync(reviewFilePath(simPath), JSON.stringify(review));
+  const before = readFileSync(reviewFilePath(simPath), 'utf8');
+  const srv = await startServer({ simPath, port: 0 });
+  const { send, evaluate, errors, close } = await openChrome();
+  const click = (sel) => evaluate(`document.querySelector(${JSON.stringify(sel)}).click()`);
+  const has = (sel) => evaluate(`!!document.querySelector(${JSON.stringify(sel)})`);
+  try {
+    await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
+    await send('Page.navigate', { url: `${srv.url}/#replay` });
+    await waitFor(() => has('#tree .fbadge'), 'the drift badge on the path that was run');
+    assert.equal(await evaluate("document.querySelector('#tree .fbadge').textContent"), '2 drift');
+    await click('#tree .fbadge');
+    assert.equal(await evaluate(`Number(document.querySelector('[data-finding=f1]').closest('[data-step]').dataset.step)`), step);
+    assert.equal(await evaluate("(() => { const r = document.querySelector('[data-finding=f1]').getBoundingClientRect(); const s = document.getElementById('scroller').getBoundingClientRect(); return r.top >= s.top && r.bottom <= s.bottom; })()"), true, 'the finding is in view');
+    const text = await evaluate("document.querySelector('[data-finding=f1]').textContent");
+    for (const part of ['m1', '2026-01-02 03:04', 'by tester', 'Calls ping({})', 'Ended its turn without it.', '1 of 2 scripted calls made', 'All <b>done</b>']) assert.ok(text.includes(part), `${part} in ${text}`);
+    assert.equal(await evaluate("document.querySelector('[data-finding=f2]').closest('[data-step]') === null"), true, 'one without a step is under the scene title');
+    // Judged, taken back, cleared, brought back.
+    await click('[data-finding=f1] [data-verdict=script]');
+    await waitFor(() => has('[data-finding=f1].is-judged'), 'the verdict');
+    assert.deepEqual(readFindings(simPath).filter((f) => f.verdict).map((f) => [f.id, f.verdict, f.verdictBy]), [['f1', 'script', 'owner']]);
+    await waitFor(() => evaluate("document.querySelector('#tree .fbadge').textContent === 'drift'"), 'one open finding left');
+    await click('[data-finding=f1] [data-verdict=""]');
+    await waitFor(() => has('[data-finding=f1]:not(.is-judged)'), 'the verdict taken back');
+    await click('[data-finding=f1] [data-verdict=cleared]');
+    await waitFor(() => evaluate("document.querySelector('[data-finding=f1]').textContent.includes('cleared')"), 'cleared, with undo');
+    await click('[data-finding=f1] [data-verdict=""]');
+    await waitFor(() => has('[data-finding=f1] [data-verdict=script]'), 'the finding is back');
+    // A finding written while the page is open appears without a reload.
+    addFinding(simPath, { ...base, id: 'f3', author: 'third' });
+    await waitFor(() => has('[data-finding=f3]'), 'a new finding');
+    assert.equal(readFileSync(reviewFilePath(simPath), 'utf8'), before, 'the owner review is untouched');
+    assert.deepEqual(errors, [], 'console errors: ' + errors.join('\n'));
+  } finally {
+    await close();
+    await srv.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });
