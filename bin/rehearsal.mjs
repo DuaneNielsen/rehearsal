@@ -24,11 +24,12 @@ const COMMANDS = {
   play: ['agent.mjs', ['--play'], "MCP stdio server with the sim's own tools, for a real agent  --scene S --journal FILE"],
   turn: ['agent.mjs', ['--turn'], 'start the next user turn of a played path and print its prompt  --scene S --journal FILE'],
   path: ['agent.mjs', ['--path'], 'did the agent stay on the scripted path; exit 1 when it left it  --scene S --journal FILE [--format json] [--allow-extra N] [--findings [--model M] [--author A] [--replies FILE]: put the first divergence on the review page]'],
+  test: ['runner.mjs', [], 'run a real agent through the scenes, each run in a fresh small VM (needs smolvm)  --scene S | --all [--runs 3] [--model M] [--parallel 2] [--allow-extra 3] [--budget USD] [--timeout MINUTES] [--rebuild-image] [--format json]; without --scene or --all, list the tests and run nothing'],
   findings: ['findings.mjs', [], 'where agent runs first left the script, and what was wrong there  [--format json] [--id ID --verdict script|instructions|none | --id ID --clear]'],
   record: ['record.mjs', [], 'record a demo MP4 (needs Chrome and ffmpeg)  [--scene id] [--out file] [--fps n]'],
 };
 
-const VALUE_FLAGS = new Set(['--slow-ms', '--out', '--format', '--port', '--host', '--http', '--scene', '--journal', '--fps', '--allow-extra', '--model', '--author', '--replies', '--id', '--verdict']);
+const VALUE_FLAGS = new Set(['--slow-ms', '--out', '--format', '--port', '--host', '--http', '--scene', '--journal', '--fps', '--allow-extra', '--model', '--author', '--replies', '--id', '--verdict', '--runs', '--parallel', '--budget', '--timeout']);
 
 // An example is any directory under examples/. Dropping one in is all it takes to add one.
 function listExamples() {

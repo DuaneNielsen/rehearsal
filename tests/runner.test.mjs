@@ -1,0 +1,147 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadSim } from '../build.mjs';
+import { findScene, scriptOf } from '../agent.mjs';
+import { readRuns, resultOf, worst } from '../runner.mjs';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const SIM = join(ROOT, 'examples/mini-mail/mini-mail.sim.js');
+const FINISH = 'Read note, reply, and finish cleanly';
+const EXPORT = 'Export notes via async MCP Task';
+const FIRST = 'Check my work and finish up.';
+const SECOND = 'Export my inbox to a file.';
+const loaded = loadSim(SIM);
+const scripted = scriptOf(loaded, findScene(loaded, FINISH)).turns[0].items.filter((x) => x.kind === 'call').map((c) => [c.tool, c.args]);
+
+// A sim in its own folder with settings beside it, and a machine tool that is folders and local processes.
+async function bench(settings, fn) {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-runner-'));
+  try {
+    const sim = join(dir, 'mini-mail.sim.js');
+    copyFileSync(SIM, sim);
+    mkdirSync(join(dir, 'fake/vms'), { recursive: true });
+    if (settings) writeFileSync(join(dir, 'mini-mail.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default ${settings};\n`);
+    const env = { ...process.env, REHEARSAL_SMOLVM: join(ROOT, 'tests/helpers/fake-smolvm.mjs'), FAKE_SMOLVM_DIR: join(dir, 'fake'), REHEARSAL_CACHE: join(dir, 'cache') };
+    delete env.CLAUDE_CODE_OAUTH_TOKEN;
+    delete env.ANTHROPIC_API_KEY;
+    const run = (args, more = {}) => new Promise((done) => {
+      const child = spawn(process.execPath, [join(ROOT, 'bin/rehearsal.mjs'), 'test', sim, ...args], { env: { ...env, ...more } });
+      let out = '';
+      let err = '';
+      child.stdout.on('data', (d) => { out += d; });
+      child.stderr.on('data', (d) => { err += d; });
+      child.on('close', (code) => done({ code, out, err, json: () => JSON.parse(out) }));
+    });
+    const calls = () => (existsSync(join(dir, 'fake/calls.jsonl')) ? readFileSync(join(dir, 'fake/calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+    const verb = (v) => calls().filter((c) => c.slice(0, 2).join(' ') === v);
+    await fn({ dir, sim, run, calls, verb, left: () => readdirSync(join(dir, 'fake/vms')) });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+const agent = (plan, more = '{}') => `{ agent: standIn(${JSON.stringify(plan)}, ${more}) }`;
+
+test('an agent that makes the scripted calls is on script; each run has its own machine, gone afterwards', () => bench(agent({ [FIRST]: scripted }), async ({ run, verb, left, sim }) => {
+  const r = await run(['--scene', FINISH, '--runs', '3', '--format', 'json']);
+  assert.equal(r.code, 0, r.err + r.out);
+  assert.deepEqual(r.json().map((x) => [x.result, x.report.distance.made, x.report.distance.missed]), Array(3).fill(['on script', 2, 0]));
+  assert.equal(new Set(verb('machine create').map((c) => c[c.indexOf('--name') + 1])).size, 3);
+  assert.deepEqual(left(), []);
+  assert.equal(verb('pack create').length, 1);
+  await run(['--scene', FINISH, '--runs', '1']);
+  assert.equal(verb('pack create').length, 1, 'the image is kept');
+  assert.equal(Object.values(readRuns(sim, loaded.sha256))[0].length, 4);
+}));
+
+test('only the bridge and the MCP settings go into the machine', () => bench(agent({ [FIRST]: scripted }), async ({ run, verb }) => {
+  await run(['--scene', FINISH, '--runs', '1']);
+  assert.deepEqual(verb('machine cp').map((c) => c.at(-1).split(':')[1]), ['/opt/rehearsal/bridge.cjs', '/opt/rehearsal/mcp.json']);
+  const made = verb('machine create')[0];
+  assert.equal(made.includes('--volume'), false);
+  assert.deepEqual(made.filter((_, i) => made[i - 1] === '--deny-cidr'), ['0.0.0.0/0', '::/0'], 'an agent with no hosts is offline');
+}));
+
+test('a missed call is diverged, and too many extra ones is wandered', () => bench(agent({ [FIRST]: [scripted[0]] }), async ({ dir, run }) => {
+  const missed = await run(['--scene', FINISH, '--runs', '1']);
+  assert.equal(missed.code, 1);
+  assert.match(missed.out, /diverged; 1 of 2 scripted calls made, 1 missed, 0 extra; .*left the script in message 1/);
+  const extra = [...Array(4).fill(['read_notes', {}]), ...scripted];
+  writeFileSync(join(dir, 'mini-mail.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default ${agent({ [FIRST]: extra })};\n`);
+  assert.match((await run(['--scene', FINISH, '--runs', '1'])).out, /wandered; 2 of 2 scripted calls made, 0 missed, 4 extra/);
+  assert.match((await run(['--scene', FINISH, '--runs', '1', '--allow-extra', '4'])).out, /on script; 2 of 2/);
+  assert.match((await run([])).out, /^diverged +.*Read note.*\(3 runs\)$/m);
+}));
+
+test('every message of a scene goes to the same machine, in order', () => bench(agent({ [FIRST]: [], [SECOND]: [['export_notes', {}]] }), async ({ run, verb }) => {
+  const [r] = (await run(['--scene', EXPORT, '--runs', '1', '--format', 'json'])).json();
+  assert.equal(r.result, 'on script');
+  assert.deepEqual(r.messages.map((m) => m.prompt), [FIRST, SECOND]);
+  assert.match(r.messages[1].reply, /exp-viewer/);
+  assert.equal(verb('machine create').length, 1);
+}));
+
+test('an agent that fails or hangs is an error, not a divergence, and its machine is still removed', () => bench(agent({}, "{ command: () => ['sh', '-c', 'echo no key >&2; exit 7'] }"), async ({ dir, run, left }) => {
+  const r = await run(['--scene', FINISH, '--runs', '1']);
+  assert.equal(r.code, 2);
+  assert.match(r.out, /error; .*message 1: exit 7: no key/);
+  writeFileSync(join(dir, 'mini-mail.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default ${agent({}, "{ command: () => ['sleep', '30'] }")};\n`);
+  assert.match((await run(['--scene', FINISH, '--runs', '1', '--timeout', '0.1'])).out, /error; .*message 1: timed out/);
+  assert.deepEqual(left(), []);
+}));
+
+test('without --scene or --all nothing runs', () => bench(agent({}), async ({ run, calls }) => {
+  const r = await run([]);
+  assert.equal(r.code, 0);
+  assert.equal(r.out.match(/^not run /gm).length, 3);
+  assert.match(r.out, /Nothing was run/);
+  assert.deepEqual(calls(), []);
+}));
+
+test('Claude needs a login before anything is built', () => bench(null, async ({ run, verb }) => {
+  const none = await run(['--scene', FINISH, '--runs', '1']);
+  assert.equal(none.code, 2);
+  assert.match(none.err, /CLAUDE_CODE_OAUTH_TOKEN/);
+  assert.deepEqual(verb('machine run'), []);
+}));
+
+test('a login is handed over by name and host only', () => bench("{ agent: { base: 'x', setup: [], version: null, command: () => ['true'], read: null } }", async ({ run, calls, verb }) => {
+  await run(['--scene', FINISH, '--runs', '1'], { CLAUDE_CODE_OAUTH_TOKEN: 'value-to-look-for' });
+  const made = verb('machine create')[0];
+  assert.equal(made[made.indexOf('--credential') + 1], 'claude=CLAUDE_CODE_OAUTH_TOKEN@api.anthropic.com');
+  assert.equal(made[made.indexOf('--allow-host') + 1], 'api.anthropic.com');
+  assert.equal(JSON.stringify(calls()).includes('value-to-look-for'), false);
+}));
+
+test('a failed image build says which command failed and leaves nothing behind', () => bench("{ agent: { base: 'x', setup: ['echo broken >&2; exit 4'], credentials: null } }", async ({ dir, run, left }) => {
+  const r = await run(['--scene', FINISH, '--runs', '1']);
+  assert.equal(r.code, 2);
+  assert.match(r.err, /failed at: echo broken >&2; exit 4\nbroken/);
+  assert.deepEqual([left(), readdirSync(join(dir, 'cache'))], [[], []]);
+}));
+
+test('without smolvm the message says where to get it; bad numbers are refused', () => bench(agent({}), async ({ run }) => {
+  assert.match((await run(['--scene', FINISH], { REHEARSAL_SMOLVM: '/nowhere/smolvm' })).err, /needs smolvm, which is not installed: https/);
+  for (const [flag, v] of [['--runs', '0'], ['--runs', '1.5'], ['--allow-extra', '-1'], ['--budget', 'x']]) assert.match((await run(['--scene', FINISH, flag, v])).err, new RegExp(`${flag} takes a`));
+}));
+
+test('a run of an older sim is kept but does not count', () => bench(agent({ [FIRST]: scripted }), async ({ run, sim }) => {
+  await run(['--scene', FINISH, '--runs', '1']);
+  assert.equal(Object.values(readRuns(sim, 'other'))[0][0].stale, true);
+  writeFileSync(sim, `${readFileSync(sim, 'utf8')}\n// changed\n`);
+  assert.equal((await run([])).out.match(/^not run /gm).length, 3);
+}));
+
+test('the worst run is the result of a test', () => {
+  const runs = (...rs) => rs.map((result) => ({ result }));
+  assert.equal(worst(runs('on script', 'wandered')), 'wandered');
+  assert.equal(worst(runs('diverged', 'on script')), 'diverged');
+  const report = (d, more = {}) => ({ distance: { missed: 0, extra: 0, ...d }, turns: [{ ran: true, calls: [] }], checks: [], ...more });
+  assert.equal(resultOf(report({})), 'on script');
+  assert.equal(resultOf(report({ extra: 4 })), 'wandered');
+  assert.equal(resultOf(report({ missed: 1, extra: 9 })), 'diverged');
+  assert.equal(resultOf(report({}, { checks: [{ status: 'fail' }] })), 'diverged');
+  assert.equal(resultOf(report({}, { checks: [{ status: 'fail' }], unplayed: ['load-skill'] })), 'on script');
+});

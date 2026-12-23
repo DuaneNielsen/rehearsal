@@ -13,6 +13,8 @@
     "bin",
     "agent.mjs",
     "findings.mjs",
+    "runner.mjs",
+    "vm.mjs",
     "api-spec.mjs",
     "spec.mjs",
     "build.mjs",
@@ -35,7 +37,8 @@
     "record": "node bin/rehearsal.mjs record examples/mail/mail.sim.js",
     "test": "node --test tests/*.test.mjs",
     "test:pack": "node --test tests/pack.slow.mjs",
-    "test:ui": "node --test tests/ui.slow.mjs"
+    "test:ui": "node --test tests/ui.slow.mjs",
+    "test:vm": "node --test tests/vm.slow.mjs"
   },
   "license": "MIT",
   "repository": {
