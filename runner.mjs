@@ -144,11 +144,13 @@ async function runOnce(loaded, simPath, node, { agent, fixtures = {}, image, mod
   const supplied = [];
   let agentVersion = null;
   let error = null;
+  let listed = false; // did the agent ask for the tools during this message
   let server;
   let machine;
   try {
     const sock = join(tmp, 's');
-    server = await serveTools(createPlayer(loaded, node, journal), sock);
+    const play = createPlayer(loaded, node, journal);
+    server = await serveTools((msg) => { if (msg.method === 'tools/list') listed = true; return play(msg); }, sock);
     machine = await startMachine({ name: `rehearsal-${id.toLowerCase()}`, image, hosts: agent.hosts, credentials: agent.credentials ? agent.credentials() : [], sockets: [{ host: sock, guest: SOCKET }] });
     const ready = await machine.exec(['sh', '-c', `mkdir -p ${GUEST} ${WORK} && chown ${USER} ${WORK}`]);
     if (ready.code !== 0) throw new Error(`preparing the machine failed: ${ready.stderr.trim()}`);
@@ -167,12 +169,15 @@ async function runOnce(loaded, simPath, node, { agent, fixtures = {}, image, mod
       const next = startTurn(loaded, node, journal);
       if (next.done) break;
       const t0 = Date.now();
+      listed = false;
       const r = await machine.exec(agent.command({ prompt: next.prompt, model, turn: next.turn, mcpConfig: `${GUEST}/mcp.json`, budget }), { ...as, timeoutMs });
       let said = {};
       try { said = agent.read ? agent.read(r.stdout) : { reply: r.stdout.trim() }; } catch { /* no readable answer: the exit code says why */ }
       messages.push({ prompt: next.prompt, reply: said.reply ?? r.stdout.trim(), ms: Date.now() - t0, ...(said.costUsd == null ? {} : { costUsd: said.costUsd }) });
       const why = said.error || (r.timedOut || r.code === 124 ? 'timed out' : r.code !== 0 ? `exit ${r.code}: ${(r.stderr.trim() || r.stdout.trim()).split('\n').slice(-4).join('\n')}` : null);
       if (why) throw new Error(`message ${next.turn}: ${why}`);
+      // Without the tools it could not have followed the script, so that is not a divergence.
+      if (!listed) throw new Error(`message ${next.turn}: the agent never asked for the simulated tools, so it did not have them`);
     }
   } catch (err) { error = String(err.message || err); } finally {
     if (machine) await machine.stop();

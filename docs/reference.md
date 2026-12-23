@@ -100,7 +100,7 @@ new machine, deleted afterwards. The first run builds the agent's image, which t
 | `on script` | every scripted call was made, none was refused, and the checks hold |
 | `wandered` | the same, with more extra calls than allowed (3; `--allow-extra N`) |
 | `diverged` | a scripted call was missed or refused, or a check failed |
-| `error` | the agent could not start or finish, so the run says nothing about the script |
+| `error` | the agent could not start or finish, or never got the simulated tools, so the run says nothing about the script |
 
 The result of a test is its worst run. Runs are kept in `x.runs/` beside the sim: the calls, the replies, the cost and the
 comparison with the script. Runs of an older version of the sim are kept but not counted.

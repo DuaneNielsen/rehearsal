@@ -92,6 +92,11 @@ test('an agent that fails or hangs is an error, not a divergence, and its machin
   assert.deepEqual(left(), []);
 }));
 
+test('an agent that never asks for the tools is an error: it could not have followed the script', () => bench(agent({}, "{ command: () => ['echo', 'hello'], read: (out) => ({ reply: out }) }"), async ({ run }) => {
+  const [r] = (await run(['--scene', FINISH, '--runs', '1', '--format', 'json'])).json();
+  assert.deepEqual([r.result, r.error], ['error', 'message 1: the agent never asked for the simulated tools, so it did not have them']);
+}));
+
 test('a machine that does not go away at once is deleted again, and named when it stays', () => bench(agent({ [FIRST]: scripted }), async ({ run, left }) => {
   const once = await run(['--scene', FINISH, '--runs', '1'], { FAKE_SMOLVM_STUCK: '1' });
   assert.deepEqual([once.code, once.err, left()], [0, '', []]);
