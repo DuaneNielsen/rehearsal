@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSim } from '../build.mjs';
 import { findScene, scriptOf } from '../agent.mjs';
-import { readRuns, resultOf, worst } from '../runner.mjs';
+import { currentRuns, readRuns, resultOf, worst } from '../runner.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SIM = join(ROOT, 'examples/mini-mail/mini-mail.sim.js');
@@ -72,7 +72,7 @@ test('a missed call is diverged, and too many extra ones is wandered', () => ben
   writeFileSync(join(dir, 'mini-mail.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default ${agent({ [FIRST]: extra })};\n`);
   assert.match((await run(['--scene', FINISH, '--runs', '1'])).out, /wandered; 2 of 2 scripted calls made, 0 missed, 4 extra/);
   assert.match((await run(['--scene', FINISH, '--runs', '1', '--allow-extra', '4'])).out, /on script; 2 of 2/);
-  assert.match((await run([])).out, /^diverged +.*Read note.*\(3 runs\)$/m);
+  assert.match((await run([])).out, /^on script +.*Read note.*\(1 run\)$/m, 'only the last start counts');
 }));
 
 test('every message of a scene goes to the same machine, in order', () => bench(agent({ [FIRST]: [], [SECOND]: [['export_notes', {}]] }), async ({ run, verb }) => {
@@ -90,6 +90,11 @@ test('an agent that fails or hangs is an error, not a divergence, and its machin
   writeFileSync(join(dir, 'mini-mail.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default ${agent({}, "{ command: () => ['sleep', '30'] }")};\n`);
   assert.match((await run(['--scene', FINISH, '--runs', '1', '--timeout', '0.1'])).out, /error; .*message 1: timed out/);
   assert.deepEqual(left(), []);
+}));
+
+test('an agent that never asks for the tools is an error: it could not have followed the script', () => bench(agent({}, "{ command: () => ['echo', 'hello'], read: (out) => ({ reply: out }) }"), async ({ run }) => {
+  const [r] = (await run(['--scene', FINISH, '--runs', '1', '--format', 'json'])).json();
+  assert.deepEqual([r.result, r.error], ['error', 'message 1: the agent never asked for the simulated tools, so it did not have them']);
 }));
 
 test('a machine that does not go away at once is deleted again, and named when it stays', () => bench(agent({ [FIRST]: scripted }), async ({ run, left }) => {
@@ -179,6 +184,18 @@ export default { agent: standIn({}), fixtures: { 'team-file': ({ exec }) => exec
   assert.match(bad.error, /fixture "team-file": echo no disk >&2; exit 1\nno disk/);
   assert.deepEqual([bad.fixtures, bad.messages], [[], []]);
 }));
+
+test('runs are in the order they started, also within one second', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-order-'));
+  try {
+    for (const [id, started, batch] of [['20260101T000000-ff', '2026-01-01T00:00:00.100Z', 'a'], ['20260101T000000-00', '2026-01-01T00:00:00.900Z', 'b']]) {
+      mkdirSync(join(dir, 'x.runs/s', id), { recursive: true });
+      writeFileSync(join(dir, 'x.runs/s', id, 'run.json'), JSON.stringify({ id, started, batch, scene: 'S', sim_sha256: 'h' }));
+    }
+    assert.deepEqual(currentRuns(readRuns(join(dir, 'x.sim.js'), 'h').S).map((r) => r.batch), ['b']);
+    assert.deepEqual(readRuns(join(dir, 'x.sim.js'), 'h').S.map((r) => r.batch), ['a', 'b']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 test('the worst run is the result of a test', () => {
   const runs = (...rs) => rs.map((result) => ({ result }));

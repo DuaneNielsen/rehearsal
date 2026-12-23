@@ -86,7 +86,7 @@ export function renderPage({ simSource, title = 'Rehearsal simulation', live = f
   return read(join(here, 'page.html'))
     .replace('/*ENGINE*/', () => `${liveScript}\n${engineSource()}`)
     .replace('/*SIM*/', () => simSource)
-    .replace('/*UI*/', () => read(join(here, 'ui.js')))
+    .replace('/*UI*/', () => read(join(here, 'ui.js')) + (live ? `\n${read(join(here, 'tests-tab.js'))}` : ''))
     .replace('<!--TITLE-->', () => title);
 }
 

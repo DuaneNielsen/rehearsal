@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { loadSim, renderPage, reviewFilePath, readReview } from './build.mjs';
 import { saveBranch, SaveError } from './save.mjs';
 import { findingsFilePath, judgeFinding, readFindings } from './findings.mjs';
+import { settingsPath } from './runner.mjs';
+import { createTests } from './tests-api.mjs';
 
 // The review file helpers live in build.mjs (the check reads stamps from it); re-exported here.
 export { reviewFilePath, readReview };
@@ -120,10 +122,17 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1' }) 
       try { broadcast('findings', readFindings(absSim)); } catch {} // half-written or damaged: the page keeps what it shows
       return;
     }
+    if (filename === settingsName) { testsChanged(); return; }
     if (filename && filename !== basename(absSim)) return;
     clearTimeout(debounce);
     debounce = setTimeout(() => broadcast('reload', snapshot()), 80);
   });
+
+  // Fired often while tests run; the page reads the list again each time.
+  let testsTimer = null;
+  const testsChanged = () => { clearTimeout(testsTimer); testsTimer = setTimeout(() => broadcast('tests', {}), 60); };
+  const tests = createTests({ simPath: absSim, onChange: testsChanged });
+  const settingsName = basename(settingsPath(absSim));
 
   const server = createServer((req, res) => {
     const url = new URL(req.url || '/', `http://${host}`);
@@ -252,6 +261,31 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1' }) 
       return;
     }
 
+    if (url.pathname === '/api/tests' || url.pathname.startsWith('/api/tests/')) {
+      const answer = (status, body) => {
+        res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+        res.end(JSON.stringify(body));
+      };
+      const reply = (work) => work.then((body) => answer(200, body ?? { ok: true }), (err) => answer(err.status || 500, { error: String(err.message || err) }));
+      const [, , , what, scene, id] = url.pathname.split('/');
+      if (req.method === 'GET' && !what) return void reply(tests.list());
+      if (req.method === 'GET' && what === 'runs') return void reply(tests.run(scene, id));
+      if (req.method !== 'POST' || !['start', 'stop'].includes(what)) return void answer(404, { error: 'not found' });
+      // Starts machines and spends on a model: only from this machine, and only from the page this server served.
+      if (!isLoopback(req.socket.remoteAddress)) return void answer(403, { error: 'tests can only be started from this machine' });
+      const origin = req.headers.origin;
+      if (origin && origin !== `http://${req.headers.host}`) return void answer(403, { error: `cross-origin request refused (${origin})` });
+      if (!/^application\/json\b/.test(req.headers['content-type'] || '')) return void answer(415, { error: 'content-type must be application/json' });
+      let raw = '';
+      req.on('data', (chunk) => { raw += chunk; if (raw.length > 1024 * 256) req.destroy(); });
+      req.on('end', () => {
+        let body;
+        try { body = JSON.parse(raw || '{}'); } catch (err) { return answer(400, { error: `body is not JSON: ${err.message}` }); }
+        reply(what === 'start' ? tests.start(body) : tests.stop());
+      });
+      return;
+    }
+
     if (req.method === 'POST' && url.pathname === '/api/save-branch') {
       const fail = (status, code, error) => {
         res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
@@ -372,8 +406,11 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1' }) 
     port: actualPort,
     host,
     simPath: absSim,
+    stopTests: tests.stop,
     close: () => new Promise((done) => {
+      if (tests.busy()) tests.stop();
       clearTimeout(debounce);
+      clearTimeout(testsTimer);
       watcher.close();
       for (const res of clients) { try { res.end(); } catch {} }
       clients.clear();
@@ -401,5 +438,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     process.exit(2);
   }
   const srv = await startServer(opts);
+  // Do not leave machines behind.
+  for (const s of ['SIGINT', 'SIGTERM']) process.on(s, async () => { await srv.stopTests(); process.exit(0); });
   console.log(`Rehearsal live server: ${srv.url} (watching ${srv.simPath})`);
 }

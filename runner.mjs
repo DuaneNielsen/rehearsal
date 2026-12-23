@@ -6,19 +6,21 @@
 // The sim, and so the script, stays on this side: the agent reaches the simulated tools through a socket. Runs are kept
 // in <name>.runs/ beside the sim. Settings, such as another agent, go in <name>.tests.mjs beside it.
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createPlayer, findScene, pathReport, promptCases, readJournal, scriptOf, startTurn } from './agent.mjs';
+import { createPlayer, findingOf, findScene, flowOf, pathReport, promptCases, readJournal, scriptOf, startTurn } from './agent.mjs';
 import { loadSim, readReview } from './build.mjs';
+import { addFinding, dropFindings } from './findings.mjs';
 import { ensureImage, HOME, removeAll, startMachine, USER, vmVersion } from './vm.mjs';
 
 const GUEST = '/opt/rehearsal';
 const SOCKET = '/run/rehearsal.sock';
 const WORK = `${HOME}/work`;
+const AUTHOR = 'rehearsal test';
 export const DEFAULT_MODEL = 'claude-sonnet-5';
 
 // The agent's MCP server: a pipe to the player outside the machine.
@@ -66,11 +68,12 @@ export const settingsPath = (simPath) => resolve(simPath).replace(/(\.sim)?\.m?j
 export const runsDir = (simPath) => resolve(simPath).replace(/(\.sim)?\.m?js$/, '.runs');
 export async function loadSettings(simPath) {
   const file = settingsPath(simPath);
-  const own = existsSync(file) ? (await import(pathToFileURL(file).href)).default || {} : {};
+  // The time in the address makes a server that stays up read the file again after an edit.
+  const own = existsSync(file) ? (await import(`${pathToFileURL(file).href}?${statSync(file).mtimeMs}`)).default || {} : {};
   return { ...own, agent: { ...claude, ...own.agent } };
 }
 
-const sceneKey = (scene) => createHash('sha256').update(scene).digest('hex').slice(0, 12);
+export const sceneKey = (scene) => createHash('sha256').update(scene).digest('hex').slice(0, 12);
 
 // on script: every scripted call made and none refused. wandered: that, with more extra calls than allowed.
 export function resultOf(report, allowExtra = 3) {
@@ -81,6 +84,12 @@ export function resultOf(report, allowExtra = 3) {
 }
 const RANK = ['on script', 'wandered', 'diverged', 'error'];
 export const worst = (runs) => runs.reduce((w, r) => (RANK.indexOf(r.result) > RANK.indexOf(w) ? r.result : w), 'on script');
+
+// The runs a test's result is taken from: the last time it was started, on the sim as it is now.
+export function currentRuns(runs = []) {
+  const fresh = runs.filter((r) => !r.stale);
+  return fresh.filter((r) => r.batch === fresh.at(-1).batch);
+}
 
 // Every kept run, by scene, oldest first. One made with another version of the sim is marked stale.
 export function readRuns(simPath, sha256) {
@@ -95,6 +104,8 @@ export function readRuns(simPath, sha256) {
       (out[run.scene] ||= []).push({ ...run, stale: run.sim_sha256 !== sha256 });
     }
   }
+  // Two starts can share a second, which is all an id tells.
+  for (const runs of Object.values(out)) runs.sort((a, b) => (a.started < b.started ? -1 : a.started > b.started ? 1 : 0));
   return out;
 }
 
@@ -133,7 +144,7 @@ function fixtureTools(machine, tmp) {
   return { work: WORK, exec, copy, write };
 }
 
-async function runOnce(loaded, simPath, node, { agent, fixtures = {}, image, model, allowExtra, budget, timeoutMs }) {
+async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures = {}, image, model, allowExtra, budget, timeoutMs }) {
   const started = new Date();
   const id = `${started.toISOString().replace(/[-:]/g, '').replace(/\..*/, '')}-${randomBytes(3).toString('hex')}`;
   const dir = join(runsDir(simPath), sceneKey(node.pathKey), id);
@@ -144,12 +155,16 @@ async function runOnce(loaded, simPath, node, { agent, fixtures = {}, image, mod
   const supplied = [];
   let agentVersion = null;
   let error = null;
+  let listed = false; // did the agent ask for the tools during this message
   let server;
   let machine;
   try {
     const sock = join(tmp, 's');
-    server = await serveTools(createPlayer(loaded, node, journal), sock);
+    const play = createPlayer(loaded, node, journal);
+    server = await serveTools((msg) => { if (msg.method === 'tools/list') listed = true; return play(msg); }, sock);
     machine = await startMachine({ name: `rehearsal-${id.toLowerCase()}`, image, hosts: agent.hosts, credentials: agent.credentials ? agent.credentials() : [], sockets: [{ host: sock, guest: SOCKET }] });
+    const stopped = () => { if (control.stopped) throw new Error('stopped'); }; // while the machine was coming up, say
+    stopped();
     const ready = await machine.exec(['sh', '-c', `mkdir -p ${GUEST} ${WORK} && chown ${USER} ${WORK}`]);
     if (ready.code !== 0) throw new Error(`preparing the machine failed: ${ready.stderr.trim()}`);
     const mcp = { mcpServers: { [loaded.def.server]: { command: 'node', args: [`${GUEST}/bridge.cjs`, SOCKET] } } };
@@ -164,35 +179,47 @@ async function runOnce(loaded, simPath, node, { agent, fixtures = {}, image, mod
       supplied.push(name);
     }
     for (;;) {
+      stopped();
       const next = startTurn(loaded, node, journal);
       if (next.done) break;
       const t0 = Date.now();
+      listed = false;
       const r = await machine.exec(agent.command({ prompt: next.prompt, model, turn: next.turn, mcpConfig: `${GUEST}/mcp.json`, budget }), { ...as, timeoutMs });
       let said = {};
       try { said = agent.read ? agent.read(r.stdout) : { reply: r.stdout.trim() }; } catch { /* no readable answer: the exit code says why */ }
       messages.push({ prompt: next.prompt, reply: said.reply ?? r.stdout.trim(), ms: Date.now() - t0, ...(said.costUsd == null ? {} : { costUsd: said.costUsd }) });
       const why = said.error || (r.timedOut || r.code === 124 ? 'timed out' : r.code !== 0 ? `exit ${r.code}: ${(r.stderr.trim() || r.stdout.trim()).split('\n').slice(-4).join('\n')}` : null);
       if (why) throw new Error(`message ${next.turn}: ${why}`);
+      // Without the tools it could not have followed the script, so that is not a divergence.
+      if (!listed) throw new Error(`message ${next.turn}: the agent never asked for the simulated tools, so it did not have them`);
     }
   } catch (err) { error = String(err.message || err); } finally {
     if (machine) await machine.stop();
     if (server) server.close();
     rmSync(tmp, { recursive: true, force: true });
   }
+  if (control.stopped) { rmSync(dir, { recursive: true, force: true }); return null; } // cut off by hand: says nothing
   const entries = readJournal(journal);
   const report = entries.length ? pathReport(loaded, node, scriptOf(loaded, node), entries, { allowExtra }) : null;
   const run = {
-    id, scene: node.pathKey, title: node.title, sim_sha256: loaded.sha256, agent: agent.name || 'agent', agentVersion, model,
+    id, batch, scene: node.pathKey, title: node.title, sim_sha256: loaded.sha256, agent: agent.name || 'agent', agentVersion, model,
     fixtures: supplied, started: started.toISOString(), ms: Date.now() - started, allowExtra,
     // An agent that could not start or finish is not one that left the script.
-    result: error ? 'error' : resultOf(report, allowExtra), ...(error ? { error } : {}), messages, ...(report ? { report } : {}),
+    result: error ? 'error' : resultOf(report, allowExtra), ...(error ? { error } : {}), messages, ...(report ? { report, flow: flowOf(loaded, node, entries, { allowExtra }) } : {}),
   };
+  // Where it left the script goes on the review page too, linked to this run.
+  if (['diverged', 'wandered'].includes(run.result)) {
+    const turn = report.firstDivergence && report.firstDivergence.turn;
+    const found = findingOf(loaded, report, entries, { model, author: AUTHOR, reply: turn && (messages[turn - 1] || {}).reply });
+    if (found) run.finding = addFinding(simPath, { ...found, test: { scene: sceneKey(node.pathKey), run: id, batch } }).id;
+  }
   writeFileSync(join(dir, 'run.json'), `${JSON.stringify(run, null, 2)}\n`);
   return run;
 }
 
+// control.stopped = true starts no further run and keeps nothing of those cut off; removeAll() ends their machines.
 // onEvent gets { type: 'image' | 'start' | 'end', ... } as things happen.
-export async function runTests(simPath, { scenes, runs = 3, model, parallel = 2, allowExtra = 3, budget = null, timeoutMs = 600_000, rebuild = false, onEvent = () => {} }) {
+export async function runTests(simPath, { scenes, runs = 3, model, parallel = 2, allowExtra = 3, budget = null, timeoutMs = 600_000, rebuild = false, control = {}, onEvent = () => {} }) {
   const loaded = loadSim(simPath);
   const settings = await loadSettings(simPath);
   const { agent } = settings;
@@ -204,13 +231,16 @@ export async function runTests(simPath, { scenes, runs = 3, model, parallel = 2,
   await vmVersion();
   if (agent.credentials) agent.credentials(); // refuse before building anything
   const image = await ensureImage({ base: agent.base, setup: agent.setup }, { rebuild, onBuild: (base) => onEvent({ type: 'image', base }) });
-  const opts = { agent, fixtures: settings.fixtures, image, model: model || settings.model || DEFAULT_MODEL, allowExtra, budget, timeoutMs };
+  const batch = randomBytes(6).toString('hex');
+  const opts = { batch, control, agent, fixtures: settings.fixtures, image, model: model || settings.model || DEFAULT_MODEL, allowExtra, budget, timeoutMs };
   const queue = nodes.flatMap((node) => Array.from({ length: runs }, (_, i) => ({ node, n: i + 1 })));
   const done = [];
   const worker = async () => {
-    for (let job = queue.shift(); job; job = queue.shift()) {
+    for (let job = queue.shift(); job && !control.stopped; job = queue.shift()) {
       onEvent({ type: 'start', scene: job.node.pathKey, title: job.node.title, n: job.n, runs });
       const run = await runOnce(loaded, simPath, job.node, opts);
+      if (!run) return;
+      dropFindings(simPath, (f) => f.author === AUTHOR && f.path === run.scene && f.test && f.test.batch !== batch);
       done.push(run);
       onEvent({ type: 'end', scene: job.node.pathKey, title: job.node.title, n: job.n, runs, run });
     }
@@ -244,7 +274,7 @@ async function main(argv) {
   if (!argv.includes('--scene') && !argv.includes('--all')) {
     const kept = readRuns(simPath, loaded.sha256);
     const rows = cases.map((c) => {
-      const mine = (kept[c.scene] || []).filter((r) => !r.stale);
+      const mine = currentRuns(kept[c.scene]);
       return { scene: c.scene, result: c.state !== 'ready' ? c.state : mine.length ? worst(mine) : 'not run', runs: c.state === 'ready' ? mine.length : 0, needs: c.needs };
     });
     if (json) console.log(JSON.stringify(rows, null, 2));

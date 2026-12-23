@@ -100,10 +100,21 @@ new machine, deleted afterwards. The first run builds the agent's image, which t
 | `on script` | every scripted call was made, none was refused, and the checks hold |
 | `wandered` | the same, with more extra calls than allowed (3; `--allow-extra N`) |
 | `diverged` | a scripted call was missed or refused, or a check failed |
-| `error` | the agent could not start or finish, so the run says nothing about the script |
+| `error` | the agent could not start or finish, or never got the simulated tools, so the run says nothing about the script |
 
-The result of a test is its worst run. Runs are kept in `x.runs/` beside the sim: the calls, the replies, the cost and the
+The result of a test is the worst run of its last start; earlier starts are kept but not counted. Runs are kept in `x.runs/` beside the sim: the calls, the replies, the cost and the
 comparison with the script. Runs of an older version of the sim are kept but not counted.
+
+### On the page
+
+`rehearsal serve x.sim.js` has a **Test** tab with the same tests in a table: result, how many runs stayed on script, scripted
+calls made and missed, extra calls, and where the run left the script. Nothing runs until you press **Run** or **Run all**,
+which says how many agent runs it is about to start. **Stop** ends the machines and drops the runs it cut off. Only the
+machine the server is on can start or stop tests.
+
+Open a test to see a run beside the script, at the place it left it. **Show in scenario** goes to that step in Replay, where
+the same finding is marked, and **Back to test** returns. A run's findings replace those of the test's earlier starts, except
+the ones you have judged. A test that requires fixtures shows what they are and which are built.
 
 ### Fixtures
 
