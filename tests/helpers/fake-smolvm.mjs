@@ -37,7 +37,7 @@ else if (verb === 'pack create') { home(flag('--from-vm')); writeFileSync(flag('
   writeFileSync(inside(name, to.slice(name.length + 1)), inside(name, readFileSync(from, 'utf8')));
 } else if (verb === 'machine exec') {
   const name = flag('--name');
-  if (command.join(' ').startsWith('sh -c id ')) process.exit(0); // no user is made on this machine
+  if (command[0] === 'chown' || command.join(' ').startsWith('sh -c id ')) process.exit(0); // no user is made on this machine
   const [bin, ...args] = command.map((x) => inside(name, x));
   const r = spawnSync(bin, args, { encoding: 'utf8', timeout: parseFloat(flag('--timeout')) * 1000, ...(flag('--workdir') ? { cwd: inside(name, flag('--workdir')) } : {}) });
   process.stdout.write(r.stdout || '');

@@ -39,8 +39,8 @@ The `examples` and `init` commands and the packaging test discover it automatica
 
 The npm scripts for `check`, `build`, `export`, `api-spec`, `serve`, `mcp` and `record`
 use [Agent Mail](../examples/mail/mail.sim.js). Run `npm test` for unit tests,
-`npm run test:pack` to install and exercise the tarball and `npm run test:vm` for real machines (needs smolvm; no model is used), `npm run test:ui` for the
-headless Chrome tests.
+`npm run test:pack` to install and exercise the tarball and `npm run test:ui` for the headless Chrome tests. `npm run test:vm` runs a stand-in agent, not a model, in real machines;
+it needs smolvm.
 
 ## Replay and review
 
@@ -104,6 +104,40 @@ new machine, deleted afterwards. The first run builds the agent's image, which t
 
 The result of a test is its worst run. Runs are kept in `x.runs/` beside the sim: the calls, the replies, the cost and the
 comparison with the script. Runs of an older version of the sim are kept but not counted.
+
+### Fixtures
+
+A scene may count on things around the agent: a results file, a repository it can commit to. Say what it needs, in plain
+words, in the sim:
+
+```js
+scene('Record a scored run', [/* steps */], [/* children */], {
+  needs: { 'results-file': 'The results file of a finished run, at the path the user names.' },
+})
+```
+
+Children inherit it. `act(title, scenes, { needs })` covers a group and `needs` on the sim covers every scene. A scene that
+needs nothing says so with `needs: 'none'`, at any of those levels. `needs` changes neither the replay nor an approval.
+
+The code that sets each one up goes in `x.tests.mjs`, under the same name:
+
+```js
+export default {
+  fixtures: {
+    'results-file': ({ write }) => write('results/run-1.json', '{"score": 0.4}'),
+    'benchmark-repo': ({ exec }) => exec('git init -q bench && cd bench && echo "# Bench" > README.md'),
+  },
+};
+```
+
+It gets `write(path, text)`, `copy(from, to)`, `exec(command, { root, cwd })`, `work` (the agent's folder, where relative paths
+start) and `scene`. It runs before the agent in every run's own machine, parents' fixtures first.
+
+A test that cannot run says why: `needs a spec` when nobody has written what the scene needs, `requires fixtures` when some of
+it has no set-up code. `--all` leaves those out. Having set-up code does not prove it sets up the right thing; each run
+records which fixtures it supplied.
+
+### Another agent
 
 To use another agent, put its settings in `x.tests.mjs` beside the sim. Anything left out is as for Claude Code:
 
