@@ -92,6 +92,15 @@ test('an agent that fails or hangs is an error, not a divergence, and its machin
   assert.deepEqual(left(), []);
 }));
 
+test('a machine that does not go away at once is deleted again, and named when it stays', () => bench(agent({ [FIRST]: scripted }), async ({ run, left }) => {
+  const once = await run(['--scene', FINISH, '--runs', '1'], { FAKE_SMOLVM_STUCK: '1' });
+  assert.deepEqual([once.code, once.err, left()], [0, '', []]);
+  const never = await run(['--scene', FINISH, '--runs', '1'], { FAKE_SMOLVM_STUCK: '99' });
+  assert.equal(never.code, 0);
+  assert.equal(left().length, 1);
+  assert.match(never.err, new RegExp(`could not delete the machine ${left()[0]} \\(Error: database is locked\\)`));
+}));
+
 test('without --scene or --all nothing runs', () => bench(agent({}), async ({ run, calls }) => {
   const r = await run([]);
   assert.equal(r.code, 0);
@@ -132,6 +141,43 @@ test('a run of an older sim is kept but does not count', () => bench(agent({ [FI
   assert.equal(Object.values(readRuns(sim, 'other'))[0][0].stale, true);
   writeFileSync(sim, `${readFileSync(sim, 'utf8')}\n// changed\n`);
   assert.equal((await run([])).out.match(/^not run /gm).length, 3);
+}));
+
+// The mini-mail sim, saying something else about what it needs; nothing at all when onSim is left out.
+const withNeeds = (sim, onSim) => writeFileSync(sim, readFileSync(sim, 'utf8').replace("  needs: 'none',", onSim ? `  needs: ${JSON.stringify(onSim)},` : ''));
+
+test('a scene nobody wrote needs for, or with fixtures still to build, cannot run', () => bench(agent({ [FIRST]: scripted }), async ({ sim, run, calls }) => {
+  withNeeds(sim);
+  assert.match((await run([])).out, /^needs a spec +.*Read note/m);
+  const none = await run(['--scene', FINISH]);
+  assert.equal(none.code, 2);
+  assert.match(none.err, /"Read note, reply, and finish cleanly" needs a spec, so it cannot run/);
+  assert.match((await run(['--all'])).err, /no test can run yet/);
+  copyFileSync(SIM, sim);
+  withNeeds(sim, { 'team-file': 'A file with the team names.' });
+  assert.match((await run([])).out, /^requires fixtures +.*Read note.*\(to build: team-file\)$/m);
+  assert.match((await run(['--scene', FINISH])).err, /requires fixtures: team-file, so it cannot run/);
+  assert.deepEqual(calls(), [], 'no machine was started');
+}));
+
+test('built fixtures are set up in the machine before the agent starts, afresh for each run', () => bench(null, async ({ dir, sim, run }) => {
+  withNeeds(sim, { 'team-file': 'A file with the team names.', repo: 'A folder.' });
+  const look = "['sh', '-c', 'cat team.txt data/x; echo changed >> team.txt']";
+  writeFileSync(join(dir, 'mini-mail.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};
+export default {
+  agent: standIn({}, { command: () => ${look}, read: (out) => ({ reply: out }) }),
+  fixtures: { 'team-file': ({ write }) => write('team.txt', 'ops\\n'), repo: async ({ exec, write }) => { await exec('mkdir data'); await write('data/x', 'one\\n'); } },
+};
+`);
+  const runs = (await run(['--scene', FINISH, '--runs', '2', '--parallel', '1', '--format', 'json'])).json();
+  assert.deepEqual(runs.map((r) => [r.messages[0].reply, r.fixtures]), Array(2).fill(['ops\none\n', ['team-file', 'repo']]));
+  writeFileSync(join(dir, 'mini-mail.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};
+export default { agent: standIn({}), fixtures: { 'team-file': ({ exec }) => exec('echo no disk >&2; exit 1'), repo: () => {} } };
+`);
+  const [bad] = (await run(['--scene', FINISH, '--runs', '1', '--format', 'json'])).json();
+  assert.equal(bad.result, 'error');
+  assert.match(bad.error, /fixture "team-file": echo no disk >&2; exit 1\nno disk/);
+  assert.deepEqual([bad.fixtures, bad.messages], [[], []]);
 }));
 
 test('the worst run is the result of a test', () => {

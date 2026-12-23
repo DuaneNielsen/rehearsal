@@ -2505,12 +2505,29 @@
   };
   // opts.expectViolation: a requirement id (or an array of them) whose invariant this scene is meant
   // to break. The scene's own steps then pass only when that invariant goes red in them.
-  const scene = (title, own, children = [], opts = {}) => ({ title, steps: own, children, ...(opts.expectViolation === undefined ? {} : { expectViolation: [].concat(opts.expectViolation) }) });
+  // opts.needs: what must be in place around a real agent before it can be given this scene (files, a repository...),
+  // { 'short-name': 'what it is, in plain words' }, or 'none'. Children inherit it. The replay does not read it.
+  const needsShape = (needs, where) => {
+    if (needs === undefined || needs === 'none') return needs;
+    const ok = needs && typeof needs === 'object' && !Array.isArray(needs) && Object.keys(needs).length && Object.values(needs).every((x) => typeof x === 'string' && x.trim());
+    if (!ok) throw new Error(`${where}: needs is { 'short-name': 'what it is' }, or 'none'`);
+    return needs;
+  };
+  const scene = (title, own, children = [], opts = {}) => ({
+    title, steps: own, children,
+    ...(opts.expectViolation === undefined ? {} : { expectViolation: [].concat(opts.expectViolation) }),
+    ...(opts.needs === undefined ? {} : { needs: needsShape(opts.needs, `scene "${title}"`) }),
+  });
 
   // act(title, scenes): a heading for a run of root scenes inside a world (a persona, a kind of scenario).
   // The world is the setting and can repeat across acts; an act only groups, it changes no state:
   //   scenes: { 'Night': [...act('Worker', [scene(...), scene(...)]), ...act('Ops', [scene(...)])] }
-  const act = (title, scenes) => { for (const sc of scenes) sc.act = String(title); return scenes; };
+  // act(title, scenes, { needs }) says what all of them need; so does `needs` on the sim, for every scene in it.
+  const act = (title, scenes, opts = {}) => {
+    const needs = needsShape(opts.needs, `act "${title}"`);
+    for (const sc of scenes) { sc.act = String(title); if (needs !== undefined) sc.actNeeds = needs; }
+    return scenes;
+  };
 
   // Flattens the scene tree. A node's scenario is its chain of ancestors plus itself.
   function nodes(def) {
@@ -2526,6 +2543,26 @@
       roots.flat().forEach((r) => walk(r, null));
     }
     return out;
+  }
+
+  // What a scene needs before an agent can be given it, outermost first. specified is false when nobody has said:
+  // that is not the same as needing nothing, which is written as 'none'.
+  function needsOf(def, node) {
+    const levels = [
+      { from: null, needs: needsShape(def.needs, 'the sim') },
+      { from: node.act, needs: node.chain[0].src.actNeeds },
+      ...node.chain.map((n) => ({ from: n.title, own: n === node, needs: n.src.needs })),
+    ].filter((l) => l.needs !== undefined);
+    const list = [];
+    for (const { from, own, needs } of levels) {
+      if (needs === 'none') continue;
+      for (const [name, text] of Object.entries(needs)) {
+        const same = list.find((x) => x.name === name);
+        if (same && same.text !== text) throw new Error(`"${name}" means two things in ${node.pathKey}: "${same.text}" and "${text}"`);
+        if (!same) list.push({ name, text, from, own: Boolean(own) });
+      }
+    }
+    return { specified: levels.length > 0, list };
   }
 
   function emit(R, ev) {
@@ -6393,6 +6430,7 @@
     decodeHeaderValue,
     sha256,
     nodes,
+    needsOf,
     run,
     traceHash,
     branchPlacement,

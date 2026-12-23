@@ -54,6 +54,14 @@ const claude = {
   },
 };
 
+// Can this scene be given to an agent? What it needs, which of that has set-up code, and the state that leaves it in.
+export function readiness(loaded, node, settings) {
+  const { specified, list } = loaded.S.needsOf(loaded.def, node);
+  const needs = list.map((n) => ({ ...n, built: typeof (settings.fixtures || {})[n.name] === 'function' }));
+  const missing = needs.filter((n) => !n.built).map((n) => n.name);
+  return { needs, missing, state: !specified ? 'needs a spec' : missing.length ? 'requires fixtures' : 'ready' };
+}
+
 export const settingsPath = (simPath) => resolve(simPath).replace(/(\.sim)?\.m?js$/, '.tests.mjs');
 export const runsDir = (simPath) => resolve(simPath).replace(/(\.sim)?\.m?js$/, '.runs');
 export async function loadSettings(simPath) {
@@ -104,7 +112,28 @@ function serveTools(handle, path) {
   return new Promise((done, fail) => { server.once('error', fail); server.listen(path, () => done(server)); });
 }
 
-async function runOnce(loaded, simPath, node, { agent, image, model, allowExtra, budget, timeoutMs }) {
+// What a fixture's set-up code can do in the machine, as the agent's own user and in its folder unless told otherwise.
+function fixtureTools(machine, tmp) {
+  const at = (path) => (path.startsWith('/') ? path : `${WORK}/${path}`);
+  const exec = async (command, { root = false, cwd = WORK } = {}) => {
+    const r = await machine.exec(Array.isArray(command) ? command : ['sh', '-c', command], { user: root ? 'root' : USER, cwd });
+    if (r.code !== 0) throw new Error(`${Array.isArray(command) ? command.join(' ') : command}\n${(r.stderr.trim() || r.stdout.trim()).split('\n').slice(-6).join('\n')}`);
+    return r.stdout;
+  };
+  const copy = async (from, to) => {
+    await exec(['mkdir', '-p', at(to).replace(/\/[^/]*$/, '') || '/']);
+    await machine.copyIn(from, at(to));
+    await exec(['chown', USER, at(to)], { root: true });
+  };
+  const write = async (path, text) => {
+    const draft = join(tmp, 'fixture');
+    writeFileSync(draft, text);
+    await copy(draft, path);
+  };
+  return { work: WORK, exec, copy, write };
+}
+
+async function runOnce(loaded, simPath, node, { agent, fixtures = {}, image, model, allowExtra, budget, timeoutMs }) {
   const started = new Date();
   const id = `${started.toISOString().replace(/[-:]/g, '').replace(/\..*/, '')}-${randomBytes(3).toString('hex')}`;
   const dir = join(runsDir(simPath), sceneKey(node.pathKey), id);
@@ -112,6 +141,7 @@ async function runOnce(loaded, simPath, node, { agent, image, model, allowExtra,
   mkdirSync(dir, { recursive: true });
   const tmp = mkdtempSync(join(tmpdir(), 'rehearsal-'));
   const messages = [];
+  const supplied = [];
   let agentVersion = null;
   let error = null;
   let server;
@@ -129,6 +159,10 @@ async function runOnce(loaded, simPath, node, { agent, image, model, allowExtra,
     }
     const as = { user: USER, cwd: WORK };
     if (agent.version) agentVersion = (await machine.exec(agent.version, as)).stdout.trim() || null;
+    for (const { name } of loaded.S.needsOf(loaded.def, node).list) {
+      try { await fixtures[name]({ ...fixtureTools(machine, tmp), scene: node.pathKey }); } catch (err) { throw new Error(`fixture "${name}": ${err.message || err}`); }
+      supplied.push(name);
+    }
     for (;;) {
       const next = startTurn(loaded, node, journal);
       if (next.done) break;
@@ -149,7 +183,7 @@ async function runOnce(loaded, simPath, node, { agent, image, model, allowExtra,
   const report = entries.length ? pathReport(loaded, node, scriptOf(loaded, node), entries, { allowExtra }) : null;
   const run = {
     id, scene: node.pathKey, title: node.title, sim_sha256: loaded.sha256, agent: agent.name || 'agent', agentVersion, model,
-    started: started.toISOString(), ms: Date.now() - started, allowExtra,
+    fixtures: supplied, started: started.toISOString(), ms: Date.now() - started, allowExtra,
     // An agent that could not start or finish is not one that left the script.
     result: error ? 'error' : resultOf(report, allowExtra), ...(error ? { error } : {}), messages, ...(report ? { report } : {}),
   };
@@ -163,10 +197,14 @@ export async function runTests(simPath, { scenes, runs = 3, model, parallel = 2,
   const settings = await loadSettings(simPath);
   const { agent } = settings;
   const nodes = scenes.map((s) => findScene(loaded, s));
+  for (const node of nodes) {
+    const { state, missing } = readiness(loaded, node, settings);
+    if (state !== 'ready') throw new Error(`"${node.title}" ${state}${missing.length ? `: ${missing.join(', ')}` : ''}, so it cannot run`);
+  }
   await vmVersion();
   if (agent.credentials) agent.credentials(); // refuse before building anything
   const image = await ensureImage({ base: agent.base, setup: agent.setup }, { rebuild, onBuild: (base) => onEvent({ type: 'image', base }) });
-  const opts = { agent, image, model: model || settings.model || DEFAULT_MODEL, allowExtra, budget, timeoutMs };
+  const opts = { agent, fixtures: settings.fixtures, image, model: model || settings.model || DEFAULT_MODEL, allowExtra, budget, timeoutMs };
   const queue = nodes.flatMap((node) => Array.from({ length: runs }, (_, i) => ({ node, n: i + 1 })));
   const done = [];
   const worker = async () => {
@@ -201,21 +239,26 @@ async function main(argv) {
   const loaded = loadSim(simPath);
   loaded.review = readReview(resolve(simPath));
   const json = argv.includes('--format') && value('--format') === 'json';
-  const cases = promptCases(loaded, { scene: value('--scene') });
+  const settings = await loadSettings(simPath);
+  const cases = promptCases(loaded, { scene: value('--scene') }).map((c) => ({ ...c, ...readiness(loaded, findScene(loaded, c.scene), settings) }));
   if (!argv.includes('--scene') && !argv.includes('--all')) {
     const kept = readRuns(simPath, loaded.sha256);
     const rows = cases.map((c) => {
       const mine = (kept[c.scene] || []).filter((r) => !r.stale);
-      return { scene: c.scene, result: mine.length ? worst(mine) : 'not run', runs: mine.length };
+      return { scene: c.scene, result: c.state !== 'ready' ? c.state : mine.length ? worst(mine) : 'not run', runs: c.state === 'ready' ? mine.length : 0, needs: c.needs };
     });
     if (json) console.log(JSON.stringify(rows, null, 2));
-    else console.log([...rows.map((r) => `${r.result.padEnd(9)}  ${r.scene}${r.runs ? `  (${r.runs} run${r.runs > 1 ? 's' : ''})` : ''}`), '', 'Nothing was run. Give --scene S for one test, or --all.'].join('\n'));
+    else console.log([...rows.map((r) => `${r.result.padEnd(17)}  ${r.scene}${r.runs ? `  (${r.runs} run${r.runs > 1 ? 's' : ''})` : ''}${r.needs.some((n) => !n.built) ? `  (to build: ${r.needs.filter((n) => !n.built).map((n) => n.name).join(', ')})` : ''}`), '', 'Nothing was run. Give --scene S for one test, or --all.'].join('\n'));
     return;
   }
   if (!cases.length) throw new Error('that scene has no user message, so there is nothing to give an agent');
   const say = json ? () => {} : (text) => console.log(text);
+  // --all runs what can run. A scene asked for by name is refused in runTests when it cannot.
+  const can = argv.includes('--scene') ? cases : cases.filter((c) => c.state === 'ready');
+  if (can.length < cases.length) say(`${cases.length - can.length} of ${cases.length} tests cannot run yet: they need a spec or require fixtures.`);
+  if (!can.length) throw new Error('no test can run yet; without --all, the list says why');
   const done = await runTests(simPath, {
-    scenes: cases.map((c) => c.scene), model: value('--model'), runs: number('--runs', 3), parallel: number('--parallel', 2),
+    scenes: can.map((c) => c.scene), model: value('--model'), runs: number('--runs', 3), parallel: number('--parallel', 2),
     allowExtra: number('--allow-extra', 3, { min: 0 }), budget: number('--budget', null, { min: 0.01, whole: false }),
     timeoutMs: number('--timeout', 10, { min: 0.1, whole: false }) * 60_000, rebuild: argv.includes('--rebuild-image'),
     onEvent: (e) => {

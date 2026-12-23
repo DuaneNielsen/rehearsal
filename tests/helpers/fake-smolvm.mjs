@@ -30,14 +30,19 @@ else if (verb === 'machine create') {
   if (!existsSync(flag('--from'))) die('Error: no such image');
   create(flag('--name'), { socket: (flag('--mount-socket') || '').split(':')[0] });
 } else if (verb === 'machine start' || verb === 'machine stop') home(flag('--name'));
-else if (verb === 'machine delete') rmSync(home(flag('--name')), { recursive: true });
+else if (verb === 'machine delete') {
+  // FAKE_SMOLVM_STUCK: how many times deleting a machine fails first.
+  const tried = readFileSync(join(root, 'calls.jsonl'), 'utf8').split('\n').filter((l) => l === JSON.stringify(argv)).length;
+  if (tried <= Number(process.env.FAKE_SMOLVM_STUCK || 0) && existsSync(join(root, 'vms', flag('--name')))) die('Error: database is locked');
+  rmSync(home(flag('--name')), { recursive: true });
+}
 else if (verb === 'pack create') { home(flag('--from-vm')); writeFileSync(flag('--output'), ''); writeFileSync(flag('--output') + '.smolmachine', ''); } else if (verb === 'machine cp') {
   const [from, to] = argv.slice(-2);
   const name = to.slice(0, to.indexOf(':'));
   writeFileSync(inside(name, to.slice(name.length + 1)), inside(name, readFileSync(from, 'utf8')));
 } else if (verb === 'machine exec') {
   const name = flag('--name');
-  if (command.join(' ').startsWith('sh -c id ')) process.exit(0); // no user is made on this machine
+  if (command[0] === 'chown' || command.join(' ').startsWith('sh -c id ')) process.exit(0); // no user is made on this machine
   const [bin, ...args] = command.map((x) => inside(name, x));
   const r = spawnSync(bin, args, { encoding: 'utf8', timeout: parseFloat(flag('--timeout')) * 1000, ...(flag('--workdir') ? { cwd: inside(name, flag('--workdir')) } : {}) });
   process.stdout.write(r.stdout || '');
