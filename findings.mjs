@@ -1,0 +1,83 @@
+#!/usr/bin/env node
+// Findings of agent runs: where a real agent first left a path's script. They live beside the sim in
+// <name>.findings.json, apart from the owner's review file, which nothing here reads or writes.
+//   node findings.mjs <file.sim.js> [--format json]                               list them
+//   node findings.mjs <file.sim.js> --id ID --verdict script|instructions|none    say what was wrong
+//   node findings.mjs <file.sim.js> --id ID --clear                               take one off the page
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// script: the script asks for the wrong thing. instructions: the agent was not told well enough. cleared: off the page.
+export const VERDICTS = ['script', 'instructions', 'cleared'];
+
+export function findingsFilePath(simPath) {
+  return `${resolve(simPath).replace(/\.sim\.js$/, '')}.findings.json`;
+}
+
+// Throws on a file it cannot read, so a damaged one is never overwritten.
+export function readFindings(simPath) {
+  const p = findingsFilePath(simPath);
+  if (!existsSync(p)) return [];
+  let data;
+  try { data = JSON.parse(readFileSync(p, 'utf8')); } catch (err) { throw new Error(`${p} is not JSON: ${err.message}`); }
+  return Array.isArray(data.findings) ? data.findings : [];
+}
+
+function writeFindings(simPath, findings) {
+  const p = findingsFilePath(simPath);
+  const tmp = `${p}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify({ version: 1, findings }, null, 2)}\n`, 'utf8');
+  renameSync(tmp, p);
+  return findings;
+}
+
+// The same run again keeps its verdict. A newer run of the path by the same author and model replaces the finding
+// nobody has judged yet; judged ones stay.
+export function addFinding(simPath, finding) {
+  const all = readFindings(simPath);
+  const same = all.find((f) => f.id === finding.id);
+  const rest = all.filter((f) => f.id !== finding.id
+    && !(f.path === finding.path && f.author === finding.author && f.model === finding.model && (!f.verdict || f.verdict === 'cleared')));
+  const saved = { ...finding, ...(same && same.verdict ? { verdict: same.verdict, verdictBy: same.verdictBy, verdictAt: same.verdictAt } : {}) };
+  writeFindings(simPath, [...rest, saved]);
+  return saved;
+}
+
+export function judgeFinding(simPath, id, verdict, by) {
+  if (verdict !== null && !VERDICTS.includes(verdict)) throw new Error(`verdict must be one of ${VERDICTS.join(', ')}, or null to take it back`);
+  const all = readFindings(simPath);
+  if (!all.some((f) => f.id === id)) throw new Error(`no finding ${JSON.stringify(id)}`);
+  return writeFindings(simPath, all.map((f) => {
+    if (f.id !== id) return f;
+    const { verdict: _v, verdictBy: _b, verdictAt: _a, ...bare } = f;
+    return verdict === null ? bare : { ...bare, verdict, verdictBy: by, verdictAt: new Date().toISOString() };
+  }));
+}
+
+export const findingText = (f) => [
+  `${f.id}  ${f.title}${f.verdict ? `  [${f.verdict} wrong, ${f.verdictBy}]` : ''}`,
+  `  path:   ${f.path}`,
+  ...(f.scene === f.path ? [] : [`  scene:  ${f.scene}`]),
+  `  run:    ${f.model || 'model not given'}, ${f.run}, by ${f.author}`,
+  `  script: ${f.expected}`,
+  `  agent:  ${f.actual}`,
+].join('\n');
+
+function main(argv) {
+  const value = (flag) => { const i = argv.indexOf(flag); return i < 0 ? undefined : argv[i + 1]; };
+  const sim = argv[0];
+  if (!sim || !existsSync(sim)) throw new Error(`no sim file ${sim || ''}`);
+  const id = value('--id');
+  const verdict = argv.includes('--clear') ? 'cleared' : value('--verdict');
+  if (verdict !== undefined) {
+    if (!id) throw new Error('--id says which finding');
+    judgeFinding(sim, id, verdict === 'none' ? null : verdict, value('--author') || 'agent');
+  }
+  const shown = readFindings(sim).filter((f) => f.verdict !== 'cleared');
+  console.log(value('--format') === 'json' ? JSON.stringify(shown, null, 2) : shown.length ? shown.map(findingText).join('\n\n') : 'No findings.');
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try { main(process.argv.slice(2)); } catch (err) { console.error(`rehearsal: ${err.message}`); process.exit(2); }
+}

@@ -8,6 +8,7 @@ import { dirname, basename, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSim, renderPage, reviewFilePath, readReview } from './build.mjs';
 import { saveBranch, SaveError } from './save.mjs';
+import { findingsFilePath, judgeFinding, readFindings } from './findings.mjs';
 
 // The review file helpers live in build.mjs (the check reads stamps from it); re-exported here.
 export { reviewFilePath, readReview };
@@ -109,9 +110,14 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1' }) 
 
   let debounce = null;
   const revName = basename(reviewFilePath(absSim));
+  const findingsName = basename(findingsFilePath(absSim));
   const watcher = watch(dirname(absSim), (_evt, filename) => {
     if (filename === revName) {
       broadcast('review', readReview(absSim));
+      return;
+    }
+    if (filename === findingsName) {
+      try { broadcast('findings', readFindings(absSim)); } catch {} // half-written or damaged: the page keeps what it shows
       return;
     }
     if (filename && filename !== basename(absSim)) return;
@@ -148,6 +154,29 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1' }) 
     if (req.method === 'GET' && url.pathname === '/api/review') {
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
       res.end(JSON.stringify(readReview(absSim)));
+      return;
+    }
+
+    // What agent runs left: listed, and judged one at a time. Never the owner's review.
+    if (url.pathname === '/api/findings' && (req.method === 'GET' || req.method === 'POST')) {
+      const answer = (status, body) => {
+        res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+        res.end(JSON.stringify(body));
+      };
+      if (req.method === 'GET') {
+        try { answer(200, readFindings(absSim)); } catch (err) { answer(500, { error: err.message }); }
+        return;
+      }
+      let raw = '';
+      req.on('data', (chunk) => { raw += chunk; if (raw.length > 16384) req.destroy(); });
+      req.on('end', () => {
+        try {
+          const body = JSON.parse(raw || '{}');
+          const saved = judgeFinding(absSim, body.id, body.verdict ?? null, 'owner');
+          broadcast('findings', saved);
+          answer(200, saved);
+        } catch (err) { answer(400, { error: err.message }); }
+      });
       return;
     }
 

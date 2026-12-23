@@ -4,14 +4,17 @@
 //   node agent.mjs <file.sim.js> --prompts [--approved] [--scene S]     test cases as JSON
 //   node agent.mjs <file.sim.js> --play --scene S --journal FILE        stdio MCP server
 //   node agent.mjs <file.sim.js> --turn --scene S --journal FILE        start the next user turn, print its prompt
-//   node agent.mjs <file.sim.js> --path --scene S --journal FILE [--format json]
+//   node agent.mjs <file.sim.js> --path --scene S --journal FILE [--format json] [--allow-extra N]
+//        [--findings [--model M] [--author A] [--replies FILE]]        also put the first divergence on the review page
 // The journal is JSON lines: the turns started and the calls made. Every answer is the engine replaying that
 // journal, so the agent gets what the sim returns, and a server restarted between turns carries on where it was.
+import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSim, readReview } from './build.mjs';
+import { addFinding, findingsFilePath, findingText } from './findings.mjs';
 import { summarizeReview } from './serve.mjs';
 
 // What happens around the agent (others acting, sign-in, launch); replayed for it. The rest of what a scene may
@@ -46,7 +49,7 @@ export function scriptOf(loaded, node) {
     for (const step of n.own) {
       const index = at++;
       if (step.kind === 'user') {
-        turn = { prompt: step.text, user: step, before, items: [], after: [] };
+        turn = { prompt: step.text, user: step, at: index, scene: n.pathKey, before, items: [], after: [] };
         turns.push(turn);
         before = [];
         stopped = false;
@@ -63,6 +66,7 @@ export function scriptOf(loaded, node) {
       } else if (step.kind === 'expect') item = { kind: 'check', step, req: step.req, label: step.label };
       else if (isWorld(step) || PACE.has(step.kind)) item = { kind: 'world', step };
       else { unplayed.push(step.kind); continue; }
+      Object.assign(item, { at: index, scene: n.pathKey });
       // Calls before any message belong to no turn: they are part of the starting state.
       if (!turn && item.kind === 'call') item = { kind: 'world', step };
       if (!turn || (stopped && item.kind !== 'call')) before.push(item);
@@ -70,7 +74,9 @@ export function scriptOf(loaded, node) {
     }
   }
   if (turn) turn.after = before; // after the last message is done
-  return { turns, unplayed: [...new Set(unplayed)] };
+  // What a hook tells the agent never reaches a played one: its harness does not run the sim's hooks.
+  const hooks = events.filter((e) => e.type === 'hook' && (e.parts || []).length).map((e) => e.event);
+  return { turns, unplayed: [...new Set(unplayed)], hooks: [...new Set(hooks)] };
 }
 
 export function promptCases(loaded, { scene, approved } = {}) {
@@ -100,7 +106,7 @@ function record(loaded, node, file, entry) {
     throw new Error(`${file} was recorded for ${open.scene === node.pathKey ? 'another version of the sim' : `the scene "${open.scene}"`}; use a new journal`);
   }
   if (!open) appendFileSync(file, `${JSON.stringify({ type: 'open', scene: node.pathKey, sim_sha256: loaded.sha256 })}\n`);
-  appendFileSync(file, `${JSON.stringify(entry)}\n`);
+  appendFileSync(file, `${JSON.stringify({ ...entry, at: new Date().toISOString() })}\n`);
 }
 const startedTurns = (entries) => entries.filter((e) => e.type === 'turn').length;
 
@@ -139,6 +145,26 @@ function pair(scripted, made) {
   return of;
 }
 
+const callsOf = (turn) => turn.items.filter((x) => x.kind === 'call');
+
+// Scripted calls the agent made, but not where the script has them: in another message, or in another order. Each is
+// matched with a call nothing else accounts for; one in the same message first, then the closest arguments.
+function movedCalls(ran, pairs) {
+  const moved = new Map(); // the call made -> the scripted one
+  const spare = ran.flatMap(({ calls }, t) => calls.map((call, j) => ({ call, t, j })).filter(({ j }) => pairs[t][j] < 0));
+  ran.forEach(({ turn }, t) => {
+    if (!turn) return;
+    callsOf(turn).forEach((s, i) => {
+      if (pairs[t].includes(i)) return;
+      const cost = (x) => [Math.abs(x.t - t), differs(s.args, x.call.args).length];
+      const [hit] = spare.filter((x) => x.call.tool === s.tool && !moved.has(x.call))
+        .sort((a, b) => cost(a)[0] - cost(b)[0] || cost(a)[1] - cost(b)[1]);
+      if (hit) moved.set(hit.call, { item: s, turn: t });
+    });
+  });
+  return moved;
+}
+
 // The engine steps for what has happened so far. World steps in the middle of a turn follow the scripted call they
 // came after, once the agent has made it; the ones it never got to run when the turn is over.
 function replaySteps(loaded, script, entries, { checks = false } = {}) {
@@ -151,37 +177,48 @@ function replaySteps(loaded, script, entries, { checks = false } = {}) {
     marks.push(item.kind === 'check' ? { check: item } : { retry: item.kind === 'retry' });
   };
   const notReached = [];
+  // Live, only the next scripted call counts as reached, so an answer never depends on a later call.
+  const pairs = ran.map(({ turn, calls }) => {
+    if (!turn) return calls.map(() => -1);
+    const scripted = callsOf(turn);
+    let next = 0;
+    return checks ? pair(scripted, calls) : calls.map((c) => (scripted[next] && scripted[next].tool === c.tool ? next++ : -1));
+  });
+  const moved = checks ? movedCalls(ran, pairs) : new Map();
+  const elsewhere = new Set([...moved.values()].map((x) => x.item));
+  // The items after a scripted call (null: before the first), up to the next call.
+  const after = (turn, item) => {
+    const from = item ? turn.items.indexOf(item) + 1 : 0;
+    const to = turn.items.findIndex((x, k) => k >= from && x.kind === 'call');
+    return turn.items.slice(from, to < 0 ? undefined : to);
+  };
   ran.forEach(({ turn, calls }, t) => {
     const last = t === ran.length - 1;
     if (!turn) return;
     turn.before.forEach(put);
     steps.push(turn.user);
     marks.push({});
-    const scripted = turn.items.filter((x) => x.kind === 'call');
-    // Live, only the next scripted call counts as reached, so an answer never depends on a later call.
-    let next = 0;
-    const of = checks ? pair(scripted, calls) : calls.map((c) => (scripted[next] && scripted[next].tool === c.tool ? next++ : -1));
-    const following = (i) => { // the items after scripted call i (-1: before the first), up to the next call
-      const from = i < 0 ? 0 : turn.items.indexOf(scripted[i]) + 1;
-      const to = turn.items.findIndex((x, k) => k >= from && x.kind === 'call');
-      return turn.items.slice(from, to < 0 ? undefined : to);
-    };
-    following(-1).forEach(put);
+    const scripted = callsOf(turn);
+    const of = pairs[t];
+    after(turn, null).forEach(put);
     calls.forEach((c, j) => {
       steps.push(loaded.S.steps.call(c.tool, c.args));
-      marks.push({ call: c, turn: t, scripted: of[j] < 0 ? null : scripted[of[j]] });
-      if (of[j] >= 0) following(of[j]).forEach(put);
+      const from = moved.get(c);
+      marks.push({ call: c, turn: t, scripted: of[j] < 0 ? null : scripted[of[j]], moved: from || null });
+      if (of[j] >= 0) after(turn, scripted[of[j]]).forEach(put);
+      // What the script checks after a call holds wherever the agent made it.
+      else if (from) after(ran[from.turn].turn, from.item).filter((x) => x.kind === 'check').forEach(put);
     });
     scripted.forEach((s, i) => {
       if (of.includes(i)) return;
-      for (const item of following(i)) {
-        if (item.kind === 'check') notReached.push(item);
+      for (const item of after(turn, s)) {
+        if (item.kind === 'check') { if (!elsewhere.has(s)) notReached.push(item); }
         else if (!last || checks) put(item);
       }
     });
     if (last && checks && ran.length === script.turns.length) turn.after.forEach(put);
   });
-  return { steps, marks, ran, notReached };
+  return { steps, marks, ran, notReached, elsewhere };
 }
 
 // Runs one tool call for the agent: the MCP result the sim returns for it, given everything before.
@@ -206,11 +243,80 @@ export function callTool(loaded, node, script, entries, tool, args) {
 
 const differs = (a, b) => [...new Set([...Object.keys(a || {}), ...Object.keys(b || {})])].filter((k) => JSON.stringify((a || {})[k]) !== JSON.stringify((b || {})[k]));
 
-// What the agent did against what the path scripts. On the path: every scripted call was made, in order, failed only
-// where the script has it fail, and every check on the way holds. Other calls are listed, not held against it.
-export function pathReport(loaded, node, script, entries) {
+const clip = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+const shown = (tool, args) => `${tool}(${clip(JSON.stringify(args || {}), 300)})`;
+const named = (calls) => {
+  const out = [];
+  for (const c of calls) { // the same tool several times running is said once, with the count
+    const last = out[out.length - 1];
+    if (last && last.tool === c.call.tool) last.n += 1;
+    else out.push({ tool: c.call.tool, n: 1 });
+  }
+  const text = out.slice(0, 12).map((x) => (x.n > 1 ? `${x.tool} ×${x.n}` : x.tool)).join(', ');
+  return out.length > 12 ? `${text} and ${out.length - 12} more` : text;
+};
+
+const DIVERGED = {
+  missed: 'A scripted call was never made',
+  moved: 'A scripted call was made somewhere else',
+  extra: 'More calls than the script needs',
+  failed: 'A scripted call was refused',
+  check: 'A check of the script failed',
+};
+
+// The first point where the run leaves the script, or null: a scripted call missed, made elsewhere or refused, or the
+// extra calls passing the allowance, whichever is first. Without any of those, the first check that failed.
+function firstDivergence({ ran, made, elsewhere, failedChecks, allowExtra }) {
+  let extras = 0;
+  for (let t = 0; t < ran.length; t++) {
+    const { turn } = ran[t];
+    if (!turn) continue;
+    const scripted = callsOf(turn);
+    const mine = made.filter((m) => m.turn === t);
+    const say = (kind, at, expected, actual) => ({ kind, title: DIVERGED[kind], turn: t + 1, scene: at.scene, step: at.at, type: at === turn ? 'user' : 'tool', expected, actual });
+    let done = -1; // the last scripted call paired so far
+    let gap = [];
+    for (const m of [...mine, null]) {
+      if (m && !m.scripted) { gap.push(m); continue; }
+      const i = m ? scripted.indexOf(m.scripted) : scripted.length;
+      const skipped = scripted.slice(done + 1, i);
+      const here = scripted[i] || scripted[done] || turn;
+      const then = m ? `went on to ${m.call.tool}` : 'ended its turn';
+      const did = gap.length ? `Called ${named(gap)}, then ${then}` : `${then[0].toUpperCase()}${then.slice(1)}`;
+      const missed = skipped.find((s) => !elsewhere.has(s));
+      if (missed) return say('missed', missed, `Calls ${shown(missed.tool, missed.args)}`, `${did} without it.`);
+      if (skipped.length) {
+        const s = skipped[0];
+        const at = made.find((x) => x.moved && x.moved.item === s);
+        return say('moved', s, `Calls ${shown(s.tool, s.args)} here`, at.turn === t ? 'Called it in this message, in another order.' : `Called it in message ${at.turn + 1}.`);
+      }
+      const early = gap.find((x) => x.moved && x.moved.turn !== t);
+      if (early) return say('moved', here, `Calls ${early.call.tool} in message ${early.moved.turn + 1}`, `Called it already in message ${t + 1}: ${shown(early.call.tool, early.call.args)}`);
+      extras += gap.filter((x) => !x.moved).length;
+      if (extras > allowExtra) return say('extra', here, scripted[i] ? `Calls ${shown(scripted[i].tool, scripted[i].args)}` : 'Makes no more calls in this message', `${did}. That is ${extras} calls the script does not have (${allowExtra} allowed).`);
+      if (m && m.error && !m.scripted.error) return say('failed', m.scripted, `Calls ${shown(m.scripted.tool, m.scripted.args)}`, `${shown(m.call.tool, m.call.args)} was refused: ${clip(m.error.split('\n')[0], 300)}`);
+      done = i;
+      gap = [];
+    }
+  }
+  const c = failedChecks[0];
+  if (!c) return null;
+  const turn = ran.map((x) => x.turn).find((x) => x && x.items.includes(c)) || ran.findLast((x) => x.turn).turn;
+  const at = turn.items.slice(0, Math.max(0, turn.items.indexOf(c))).findLast((x) => x.kind === 'call') || turn;
+  return { kind: 'check', title: DIVERGED.check, turn: ran.findIndex((x) => x.turn === turn) + 1, scene: at.scene, step: at.at, type: at === turn ? 'user' : 'tool', expected: `${c.req}: ${c.label}`, actual: 'Made the scripted calls, but this does not hold.' };
+}
+
+export const distanceText = (d) => {
+  const extra = [d.repeats && `${d.repeats} to tools the script uses`, d.unscripted && `${d.unscripted} to tools it never uses`].filter(Boolean).join(', ');
+  return `${d.made} of ${d.scripted} scripted calls made${d.moved ? ` (${d.moved} in another place)` : ''}, ${d.missed} missed, ${d.extra} extra${extra ? ` (${extra})` : ''}`;
+};
+
+// What the agent did against what the path scripts. On the path: every scripted call was made, failed only where the
+// script has it fail, and every check on the way holds. A call made in another message or order is reported, and so
+// are calls the script does not have; neither takes the agent off the path.
+export function pathReport(loaded, node, script, entries, { allowExtra = 3 } = {}) {
   const { S, def } = loaded;
-  const { steps, marks, ran, notReached } = replaySteps(loaded, script, entries, { checks: true });
+  const { steps, marks, ran, notReached, elsewhere } = replaySteps(loaded, script, entries, { checks: true });
   const run = S.run(def, node.id, 0, steps);
   const errorAt = (i) => (run.events.findLast((e) => e.step === i && e.type === 'tool') || {}).error || null;
   const checks = marks.map((m, i) => ({ m, i })).filter(({ m }) => m.check).map(({ m, i }) => {
@@ -218,40 +324,78 @@ export function pathReport(loaded, node, script, entries) {
     return { req: m.check.req, label: m.check.label, status: c && c.pass ? 'pass' : 'fail' };
   });
   const broken = run.checks.filter((c) => c.kind === 'invariant' && !c.pass).map((c) => ({ req: c.req, label: c.label, status: 'fail' }));
-  const made = marks.map((m, i) => ({ ...m, i })).filter((m) => m.call);
+  const made = marks.map((m, i) => ({ ...m, i })).filter((m) => m.call).map((m) => ({ ...m, error: errorAt(m.i) }));
   const turns = script.turns.map((turn, t) => {
     const mine = made.filter((m) => m.turn === t);
     return {
       prompt: turn.prompt,
       ran: t < ran.length,
       calls: mine.map((m) => {
-        const error = errorAt(m.i);
+        const { error } = m;
+        const s = m.scripted || (m.moved && m.moved.item);
         return {
           tool: m.call.tool, args: m.call.args, scripted: Boolean(m.scripted),
-          ...(m.scripted && differs(m.scripted.args, m.call.args).length ? { argsDiffer: differs(m.scripted.args, m.call.args) } : {}),
-          ...(error ? { error, ...(m.scripted && m.scripted.error ? { errorScripted: true } : {}) } : {}),
+          ...(m.moved ? { scriptedInTurn: m.moved.turn + 1 } : {}),
+          ...(s && differs(s.args, m.call.args).length ? { argsDiffer: differs(s.args, m.call.args) } : {}),
+          ...(error ? { error, ...(s && s.error ? { errorScripted: true } : {}) } : {}),
         };
       }),
-      missing: turn.items.filter((x) => x.kind === 'call' && !mine.some((m) => m.scripted === x)).map((x) => x.tool),
+      missing: turn.items.filter((x) => x.kind === 'call' && !elsewhere.has(x) && !mine.some((m) => m.scripted === x)).map((x) => x.tool),
     };
   });
   const later = script.turns.slice(ran.length).flatMap((t) => [...t.before, ...t.items]).filter((x) => x.kind === 'check');
   const all = [...checks, ...broken, ...[...notReached, ...later].map((c) => ({ req: c.req, label: c.label, status: 'not reached' }))];
-  const off = turns.findIndex((t) => !t.ran || t.missing.length || t.calls.some((c) => c.scripted && c.error && !c.errorScripted));
+  const off = turns.findIndex((t) => !t.ran || t.missing.length || t.calls.some((c) => (c.scripted || c.scriptedInTurn) && c.error && !c.errorScripted));
   const onPath = off < 0 && all.every((c) => c.status === 'pass');
-  return { scene: node.pathKey, onPath, ...(off < 0 ? {} : { leftInTurn: off + 1 }), turns, checks: all, ...(script.unplayed.length ? { unplayed: script.unplayed } : {}) };
+  const known = new Set(script.turns.flatMap(callsOf).map((x) => x.tool));
+  const extra = made.filter((m) => !m.scripted && !m.moved);
+  const missed = turns.reduce((n, t) => n + (t.ran ? t.missing.length : 0), 0);
+  const scripted = ran.reduce((n, r) => n + (r.turn ? callsOf(r.turn).length : 0), 0);
+  const repeats = extra.filter((m) => known.has(m.call.tool)).length;
+  const distance = { scripted, made: scripted - missed, moved: elsewhere.size, missed, extra: extra.length, repeats, unscripted: extra.length - repeats };
+  // With steps nobody could play, a failed check says nothing about the agent.
+  const failedChecks = script.unplayed.length ? [] : marks.filter((m, i) => m.check && !run.checks.some((x) => x.step === i && x.label === m.check.label && x.pass)).map((m) => m.check);
+  const diverged = firstDivergence({ ran, made, elsewhere, failedChecks, allowExtra });
+  return {
+    scene: node.pathKey, onPath, ...(off < 0 ? {} : { leftInTurn: off + 1 }), distance, ...(diverged ? { firstDivergence: diverged } : {}), turns, checks: all,
+    ...(script.unplayed.length ? { unplayed: script.unplayed } : {}), ...(script.hooks.length ? { hooksNotRun: script.hooks } : {}),
+  };
+}
+
+// The finding a run leaves on the review page: where it first left the script, on the scene and step that own it.
+export function findingOf(loaded, report, entries, { model = null, author = 'agent', reply = null } = {}) {
+  const d = report.firstDivergence;
+  if (!d) return null;
+  const { S, def } = loaded;
+  const owner = S.nodes(def).find((n) => n.pathKey === d.scene);
+  const first = entries.find((e) => e.at);
+  // Values the agent chose for itself up to that point are often why it went another way.
+  const differed = report.turns.slice(0, d.turn).flatMap((t) => t.calls).filter((c) => c.argsDiffer).map((c) => `${c.tool}: ${c.argsDiffer.join(', ')}`);
+  return {
+    id: createHash('sha256').update(JSON.stringify([report.scene, author, model, entries])).digest('hex').slice(0, 12),
+    path: report.scene, scene: d.scene, step: d.step, type: d.type, traceHash: S.analyze(def).hashes[owner.id],
+    author, model, run: first ? first.at : new Date().toISOString(),
+    kind: d.kind, title: d.title, message: d.turn, expected: d.expected, actual: d.actual,
+    ...(differed.length ? { argsDiffer: [...new Set(differed)].slice(0, 12) } : {}),
+    ...(reply ? { reply: clip(String(reply), 4000) } : {}),
+    distance: report.distance, ...(report.hooksNotRun ? { hooksNotRun: report.hooksNotRun } : {}),
+  };
 }
 
 export function reportText(r) {
   const out = [r.onPath ? 'On the path.' : r.leftInTurn ? `Left the path in turn ${r.leftInTurn}.` : 'Every scripted call was made, but a check failed.', ''];
   r.turns.forEach((t, i) => {
     out.push(`Turn ${i + 1}${t.ran ? '' : ' (not run)'}: ${t.prompt}`);
-    for (const c of t.calls) out.push(`  ${c.error && !c.errorScripted ? '✗' : c.scripted ? '✓' : '+'} ${c.tool}${c.argsDiffer ? `  (other ${c.argsDiffer.join(', ')})` : ''}${c.error ? `  ${c.error.split('\n')[0].slice(0, 160)}` : ''}`);
+    for (const c of t.calls) out.push(`  ${c.error && !c.errorScripted ? '✗' : c.scripted ? '✓' : c.scriptedInTurn ? '~' : '+'} ${c.tool}${c.scriptedInTurn ? `  (${c.scriptedInTurn === i + 1 ? 'in another order' : `scripted in message ${c.scriptedInTurn}`})` : ''}${c.argsDiffer ? `  (other ${c.argsDiffer.join(', ')})` : ''}${c.error ? `  ${c.error.split('\n')[0].slice(0, 160)}` : ''}`);
     for (const m of t.missing) out.push(`  - ${m}  (scripted, not called)`);
   });
   const n = (s) => r.checks.filter((c) => c.status === s).length;
   out.push('', `Checks: ${n('pass')} passed, ${n('fail')} failed, ${n('not reached')} not reached`);
   for (const c of r.checks) if (c.status !== 'pass') out.push(`  ${c.status}: ${c.req}: ${c.label}`);
+  out.push('', `Distance: ${distanceText(r.distance)}`);
+  const d = r.firstDivergence;
+  if (d) out.push('', `First leaves the script in message ${d.turn}, in "${d.scene}": ${d.title.toLowerCase()}.`, `  Script: ${d.expected}`, `  Agent:  ${d.actual}`);
+  if (r.hooksNotRun) out.push('', `Hooks that add to the context in the script and that this agent did not get: ${r.hooksNotRun.join(', ')}`);
   if (r.unplayed) out.push('', `Not played (the harness's own part of the script): ${r.unplayed.join(', ')}`);
   return out.join('\n');
 }
@@ -313,8 +457,26 @@ function main(argv) {
   const journal = resolve(value('--journal'));
   if (argv.includes('--turn')) console.log(JSON.stringify(startTurn(loaded, node, journal)));
   else if (argv.includes('--path')) {
-    const r = pathReport(loaded, node, scriptOf(loaded, node), readJournal(journal));
-    console.log(value('--format') === 'json' ? JSON.stringify(r, null, 2) : reportText(r));
+    const entries = readJournal(journal);
+    const allowExtra = Number(value('--allow-extra') ?? 3);
+    if (!Number.isInteger(allowExtra) || allowExtra < 0) throw new Error('--allow-extra takes a whole number');
+    const r = pathReport(loaded, node, scriptOf(loaded, node), entries, { allowExtra });
+    let note = '';
+    if (argv.includes('--findings')) {
+      const open = entries.find((e) => e.type === 'open');
+      if (!open) throw new Error(`${journal} has no run in it`);
+      if (open.scene !== node.pathKey) throw new Error(`${journal} is a run of "${open.scene}"`);
+      if (open.sim_sha256 !== loaded.sha256) throw new Error('the sim changed since this run, so its finding could land on the wrong step; run the agent again');
+      let replies = [];
+      if (value('--replies')) {
+        replies = JSON.parse(readFileSync(resolve(value('--replies')), 'utf8'));
+        if (!Array.isArray(replies)) throw new Error('--replies takes a JSON array: the agent\'s reply to each message, in order');
+      }
+      const found = findingOf(loaded, r, entries, { model: value('--model') || null, author: value('--author') || 'agent', reply: r.firstDivergence && replies[r.firstDivergence.turn - 1] });
+      if (found) r.finding = addFinding(resolve(simPath), found);
+      note = found ? `\n\nFinding written to ${findingsFilePath(simPath)}\n${findingText(r.finding)}` : '\n\nNo finding: the run did not leave the script. Findings of earlier runs are kept.';
+    }
+    console.log(value('--format') === 'json' ? JSON.stringify(r, null, 2) : reportText(r) + note);
     if (!r.onPath) process.exitCode = 1;
   } else if (argv.includes('--play')) {
     const handle = createPlayer(loaded, node, journal);

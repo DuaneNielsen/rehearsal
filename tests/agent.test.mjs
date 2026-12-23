@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSim } from '../build.mjs';
-import { createPlayer, findScene, pathReport, promptCases, readJournal, scriptOf, startTurn } from '../agent.mjs';
+import { createPlayer, findScene, findingOf, pathReport, promptCases, readJournal, scriptOf, startTurn } from '../agent.mjs';
+import { addFinding, judgeFinding, readFindings } from '../findings.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const eq = (a, b, m) => assert.deepEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)), m);
@@ -113,6 +114,120 @@ test('the client signs in and repeats the call: the agent calls once and gets th
   startTurn(loaded, node, journal);
   assert.ok(callOn(createPlayer(loaded, node, journal), 'find', { q: 'b' }).result);
   assert.equal(pathReport(loaded, node, script, readJournal(journal)).onPath, true);
+}));
+
+// Two messages: the parent scene has the first, its child the second.
+const twoMessages = (dir) => {
+  const file = join(dir, 'build.sim.js');
+  writeFileSync(file, `(() => { const { scene, steps: s } = AgentSim; const tool = (name) => ({ doc: name, implements: ['R'], example: { q: 'a' }, run: (st, a) => { if (a.q === 'bad') throw new Error('no such q'); st.did.push(name); return { name, ...a }; } });
+    AgentSim.define({ name: 'agent-b', server: 'b', requirements: { R: 'work is recorded' }, worlds: { W: () => ({ did: [] }) },
+      hooks: { SessionStart: () => ({ context: 'read the plan first' }) },
+      tools: Object.fromEntries(['plan', 'step', 'save', 'look', 'other'].map((n) => [n, tool(n)])),
+      scenes: { W: [scene('Plan it', [s.start('s'), s.user('plan it'), s.call('plan', { q: 'a' }), s.call('step', { q: 'a' }), s.say('ok'), s.stop()],
+        [scene('Save it', [s.user('save it'), s.call('look', { q: 'a' }), s.call('save', { q: 'a' }), s.expect('R', 'it is saved', (st) => st.did.includes('save')), s.say('ok'), s.stop()])])] } }); })();`);
+  const loaded = loadSim(file);
+  return { file, loaded, node: findScene(loaded, 'Save it') };
+};
+let runs = 0;
+const ran = (dir, { loaded, node }, messages, opts) => {
+  const journal = join(dir, `run${runs += 1}.jsonl`);
+  const player = createPlayer(loaded, node, journal);
+  for (const calls of messages) {
+    startTurn(loaded, node, journal);
+    for (const c of calls) { const [tool, q = 'a'] = c.split(':'); callOn(player, tool, { q }); }
+  }
+  const entries = readJournal(journal);
+  return { journal, entries, report: pathReport(loaded, node, scriptOf(loaded, node), entries, opts) };
+};
+
+test('the first divergence is found on the scene and step that own it', () => withDir((dir) => {
+  const at = twoMessages(dir);
+  const where = (messages, opts) => {
+    const { report } = ran(dir, at, messages, opts);
+    const d = report.firstDivergence;
+    return { onPath: report.onPath, ...(d ? { kind: d.kind, turn: d.turn, scene: d.scene, on: d.type === 'tool' ? at.loaded.S.run(at.loaded.def, at.node.id).events.find((e) => e.type === 'tool' && e.step === d.step).tool : d.type } : {}) };
+  };
+  const parent = 'W::Plan it';
+  const child = 'W::Plan it > Save it';
+  eq(where([['plan', 'step'], ['look', 'save']]), { onPath: true });
+  // Two or three extra calls are fine.
+  eq(where([['plan', 'other', 'other', 'step'], ['look', 'save', 'look']]), { onPath: true });
+  // Missed, on the parent scene's step, with other calls instead: the missed call is what is flagged, not the extras.
+  eq(where([['plan', 'other', 'other', 'other', 'other', 'other'], ['look', 'save']]), { onPath: false, kind: 'missed', turn: 1, scene: parent, on: 'step' });
+  eq(where([['plan', 'step'], ['look']]), { onPath: false, kind: 'missed', turn: 2, scene: child, on: 'save' });
+  eq(where([['plan', 'step'], []]), { onPath: false, kind: 'missed', turn: 2, scene: child, on: 'look' });
+  // The script has it in message 2 and the agent did it in message 1: reported there, and still on the path.
+  eq(where([['plan', 'step', 'save'], ['look']]), { onPath: true, kind: 'moved', turn: 1, scene: parent, on: 'step' });
+  // The same work in another order inside one message.
+  eq(where([['step', 'plan'], ['look', 'save']]), { onPath: true, kind: 'moved', turn: 1, scene: parent, on: 'plan' });
+  // On the path, but only after far more calls than the script needs.
+  eq(where([['plan', 'step'], ['other', 'look', 'look', 'other', 'other', 'save']]), { onPath: true, kind: 'extra', turn: 2, scene: child, on: 'save' });
+  eq(where([['plan', 'step'], ['other', 'look', 'look', 'other', 'other', 'save']], { allowExtra: 4 }), { onPath: true });
+  eq(where([['plan', 'step:bad'], ['look', 'save']]), { onPath: false, kind: 'failed', turn: 1, scene: parent, on: 'step' });
+}));
+
+test('a failed check is the divergence when the calls match, unless part of the script could not be played', () => withDir((dir) => {
+  const { loaded, node } = written(dir, `, s.call('find', { q: 'b' }), s.expect('FIND', 'b is found', (st, last) => last.q === 'b'), s.say('ok')`);
+  const journal = join(dir, 'j.jsonl');
+  startTurn(loaded, node, journal);
+  callOn(createPlayer(loaded, node, journal), 'find', { q: 'c' });
+  const script = scriptOf(loaded, node);
+  const d = pathReport(loaded, node, script, readJournal(journal)).firstDivergence;
+  eq([d.kind, d.expected], ['check', 'FIND: b is found']);
+  assert.equal(pathReport(loaded, node, { ...script, unplayed: ['rest'] }, readJournal(journal)).firstDivergence, undefined);
+}));
+
+test('the distance counts scripted calls made and missed, and splits the extra ones', () => withDir((dir) => {
+  const at = twoMessages(dir);
+  const { report } = ran(dir, at, [['plan', 'plan', 'other', 'save'], ['other']]);
+  eq(report.distance, { scripted: 4, made: 2, moved: 1, missed: 2, extra: 3, repeats: 1, unscripted: 2 });
+  eq(report.hooksNotRun, ['SessionStart']);
+}));
+
+test('a finding names the run, keeps its verdict when the command runs again, and gives way to a newer run', () => withDir((dir) => {
+  const at = twoMessages(dir);
+  const by = { model: 'm1', author: 'tester', reply: 'Saved it.' };
+  const finding = (messages) => { const r = ran(dir, at, messages); return findingOf(at.loaded, r.report, r.entries, by); };
+  const first = addFinding(at.file, finding([['plan:z'], ['look', 'save']]));
+  eq([first.path, first.scene, first.model, first.author, first.reply, first.message], ['W::Plan it > Save it', 'W::Plan it', 'm1', 'tester', 'Saved it.', 1]);
+  eq(first.argsDiffer, ['plan: q']);
+  assert.match(first.run, /^\d{4}-/);
+  judgeFinding(at.file, first.id, 'instructions', 'owner');
+  assert.equal(addFinding(at.file, first).verdict, 'instructions');
+  const second = addFinding(at.file, finding([['plan', 'step'], ['look']]));
+  const third = addFinding(at.file, finding([['plan', 'step'], ['save']]));
+  eq(readFindings(at.file).map((f) => f.id), [first.id, third.id]); // the judged one stays, the unjudged one is replaced
+  assert.notEqual(second.id, third.id);
+  assert.throws(() => judgeFinding(at.file, 'nope', 'script', 'owner'), /no finding/);
+  assert.throws(() => judgeFinding(at.file, first.id, 'maybe', 'owner'), /verdict must be/);
+  assert.equal(finding([['plan', 'step'], ['look', 'save']]), null);
+  // A damaged file is reported, not written over.
+  writeFileSync(join(dir, 'build.findings.json'), '{');
+  assert.throws(() => addFinding(at.file, first), /is not JSON/);
+}));
+
+test('path --findings writes the finding, leaves the review file alone, and refuses a run of an older sim', () => withDir((dir) => {
+  const at = twoMessages(dir);
+  const review = join(dir, 'build.review.json');
+  const mine = JSON.stringify({ version: 1, paths: { 'W::Plan it': { status: 'needs_change', note: 'mine' } } });
+  writeFileSync(review, mine);
+  const { journal } = ran(dir, at, [['plan'], ['look', 'save']]);
+  writeFileSync(join(dir, 'replies.json'), JSON.stringify(['Planned.', 'Saved.']));
+  const run = (...args) => spawnSync(process.execPath, [join(ROOT, 'bin/rehearsal.mjs'), ...args], { encoding: 'utf8' });
+  const path = ['path', '--journal', journal, '--scene', at.node.pathKey, '--findings', '--model', 'm1', '--replies', join(dir, 'replies.json'), at.file];
+  const out = run(...path);
+  assert.equal(out.status, 1, out.stderr);
+  assert.match(out.stdout, /Distance: 3 of 4 scripted calls made, 1 missed, 0 extra/);
+  assert.match(out.stdout, /First leaves the script in message 1, in "W::Plan it"/);
+  const [f] = JSON.parse(run('findings', at.file, '--format', 'json').stdout);
+  eq([f.kind, f.reply], ['missed', 'Planned.']);
+  assert.equal(readFileSync(review, 'utf8'), mine);
+  assert.match(run('findings', at.file, '--id', f.id, '--verdict', 'script').stdout, /\[script wrong, agent\]/);
+  assert.match(run('findings', at.file, '--id', f.id, '--clear').stdout, /No findings/);
+  writeFileSync(at.file, `${readFileSync(at.file, 'utf8')}\n`);
+  const stale = run(...path);
+  assert.equal(stale.status, 2);
+  assert.match(stale.stderr, /the sim changed since this run/);
 }));
 
 test('a journal belongs to one scene', () => withDir((dir) => {
