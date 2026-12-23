@@ -92,6 +92,15 @@ test('an agent that fails or hangs is an error, not a divergence, and its machin
   assert.deepEqual(left(), []);
 }));
 
+test('a machine that does not go away at once is deleted again, and named when it stays', () => bench(agent({ [FIRST]: scripted }), async ({ run, left }) => {
+  const once = await run(['--scene', FINISH, '--runs', '1'], { FAKE_SMOLVM_STUCK: '1' });
+  assert.deepEqual([once.code, once.err, left()], [0, '', []]);
+  const never = await run(['--scene', FINISH, '--runs', '1'], { FAKE_SMOLVM_STUCK: '99' });
+  assert.equal(never.code, 0);
+  assert.equal(left().length, 1);
+  assert.match(never.err, new RegExp(`could not delete the machine ${left()[0]} \\(Error: database is locked\\)`));
+}));
+
 test('without --scene or --all nothing runs', () => bench(agent({}), async ({ run, calls }) => {
   const r = await run([]);
   assert.equal(r.code, 0);

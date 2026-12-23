@@ -38,7 +38,17 @@ export async function vmVersion() {
   return r.stdout.trim();
 }
 
-const remove = (name) => run(['machine', 'delete', '--name', name, '--force'], { timeoutMs: 60_000 }).catch(() => {});
+// Deleting can fail while another machine is being made or removed, so it is tried again. A machine that stays is named.
+async function remove(name) {
+  let said = '';
+  for (let wait = 0; wait <= 4000; wait = wait * 2 || 500) {
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    const r = await run(['machine', 'delete', '--name', name, '--force'], { timeoutMs: 60_000 }).catch((err) => ({ code: 1, stdout: '', stderr: String(err.message) }));
+    if (r.code === 0 || /not found/.test(r.stderr + r.stdout)) return;
+    said = (r.stderr.trim() || r.stdout.trim()).split('\n').at(-1);
+  }
+  console.error(`rehearsal: could not delete the machine ${name} (${said}); remove it with: smolvm machine delete --name ${name} --force`);
+}
 const exec = (name, argv, { user, cwd, timeoutMs = 600_000 } = {}) => run(
   ['machine', 'exec', '--name', name, ...(user ? ['--user', user] : []), ...(cwd ? ['--workdir', cwd] : []), '--timeout', `${Math.ceil(timeoutMs / 1000)}s`, '--', ...argv],
   { timeoutMs: timeoutMs + 15_000 }, // the machine ends the command itself; this is for a machine that hangs

@@ -30,7 +30,12 @@ else if (verb === 'machine create') {
   if (!existsSync(flag('--from'))) die('Error: no such image');
   create(flag('--name'), { socket: (flag('--mount-socket') || '').split(':')[0] });
 } else if (verb === 'machine start' || verb === 'machine stop') home(flag('--name'));
-else if (verb === 'machine delete') rmSync(home(flag('--name')), { recursive: true });
+else if (verb === 'machine delete') {
+  // FAKE_SMOLVM_STUCK: how many times deleting a machine fails first.
+  const tried = readFileSync(join(root, 'calls.jsonl'), 'utf8').split('\n').filter((l) => l === JSON.stringify(argv)).length;
+  if (tried <= Number(process.env.FAKE_SMOLVM_STUCK || 0) && existsSync(join(root, 'vms', flag('--name')))) die('Error: database is locked');
+  rmSync(home(flag('--name')), { recursive: true });
+}
 else if (verb === 'pack create') { home(flag('--from-vm')); writeFileSync(flag('--output'), ''); writeFileSync(flag('--output') + '.smolmachine', ''); } else if (verb === 'machine cp') {
   const [from, to] = argv.slice(-2);
   const name = to.slice(0, to.indexOf(':'));
