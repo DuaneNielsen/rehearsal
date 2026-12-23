@@ -23,6 +23,9 @@ const isWorld = (st) => ['start', 'authorize', 'meanwhile', 'push'].includes(st.
 // The script's own lines, turn ends and checks are replayed too: hooks and the clock run on them.
 const PACE = new Set(['say', 'note', 'stop']);
 
+// The hooks a test runs for the agent.
+export const HOOKS = ['SessionStart', 'Stop'];
+
 export function findScene(loaded, key) {
   const ns = loaded.S.nodes(loaded.def);
   const hits = ns.filter((n) => n.id === key || n.pathKey === key);
@@ -74,7 +77,7 @@ export function scriptOf(loaded, node) {
     }
   }
   if (turn) turn.after = before; // after the last message is done
-  // What a hook tells the agent never reaches a played one: its harness does not run the sim's hooks.
+  // What these tell the agent reaches a played one only when its harness runs them (hookAnswer).
   const hooks = events.filter((e) => e.type === 'hook' && (e.parts || []).length).map((e) => e.event);
   return { turns, unplayed: [...new Set(unplayed)], hooks: [...new Set(hooks)] };
 }
@@ -224,6 +227,44 @@ function replaySteps(loaded, node, script, entries, { checks = false } = {}) {
   return { steps, marks, ran, notReached, elsewhere };
 }
 
+// What the script's hook tells the agent when its harness runs the hook, or null. The words are the script's own, and
+// each is said once: SessionStart's before the message it comes ahead of, and Stop's when the script sends the agent
+// back to work. That one is left out while calls the script has before it are still to be made, and when the agent has
+// already gone on to the calls after it. Every time a hook runs is put in the journal.
+export function hookAnswer(loaded, node, file, event) {
+  const entries = readJournal(file);
+  const { turns } = scriptOf(loaded, node);
+  const t = startedTurns(entries) - 1;
+  const turn = turns[t];
+  let step = null;
+  let text = null;
+  if (turn && HOOKS.includes(event)) {
+    const mine = entries.slice(entries.findLastIndex((e) => e.type === 'turn') + 1);
+    const told = mine.filter((e) => e.type === 'hook' && e.event === event && e.text).map((e) => e.step);
+    const events = loaded.S.run(loaded.def, node.id).events;
+    const said = events.filter((e) => e.type === 'hook' && e.event === event && !e.async && !e.actor && e.raw && (e.parts || []).length && !told.includes(e.step));
+    if (event === 'SessionStart') {
+      const from = t ? turns[t - 1].at : -1;
+      const now = said.filter((e) => e.step > from && e.step < turn.at);
+      if (now.length) { step = now[now.length - 1].step; text = now.map((e) => e.raw).join('\n'); }
+      if (told.length) text = null; // a session can start again within a message, after a compaction say
+    } else {
+      const to = turns[t + 1] ? turns[t + 1].at : Infinity;
+      const scripted = callsOf(turn);
+      const calls = mine.filter((e) => e.type === 'call').map((e) => e.tool);
+      const count = (list, tool) => list.filter((x) => x === tool).length;
+      let next = 0;
+      for (const tool of calls) if (scripted[next] && scripted[next].tool === tool) next += 1;
+      const reached = Math.max(-1, next ? scripted[next - 1].at : -1, ...told);
+      const hit = said.find((e) => e.step > turn.at && e.step < to && e.step > reached && events.some((x) => x.type === 'turn-end' && x.step === e.step && x.continues));
+      const due = hit ? scripted.filter((c) => c.at < hit.step).map((c) => c.tool) : [];
+      if (hit && due.every((tool) => count(calls, tool) >= count(due, tool))) { step = hit.step; text = hit.raw; }
+    }
+  }
+  record(loaded, node, file, { type: 'hook', event, text, ...(text ? { step } : {}) });
+  return text;
+}
+
 // Runs one tool call for the agent: the MCP result the sim returns for it, given everything before.
 export function callTool(loaded, node, script, entries, tool, args) {
   const { S, def } = loaded;
@@ -322,6 +363,7 @@ export function pathReport(loaded, node, script, entries, { allowExtra = 3, resu
   const { S, def } = loaded;
   const { steps, marks, ran, notReached, elsewhere } = replaySteps(loaded, node, script, entries, { checks: true });
   const run = S.run(def, node.id, 0, steps);
+  const notRun = script.hooks.filter((h) => !entries.some((e) => e.type === 'hook' && e.event === h));
   const errorAt = (i) => (run.events.findLast((e) => e.step === i && e.type === 'tool') || {}).error || null;
   const checks = marks.map((m, i) => ({ m, i })).filter(({ m }) => m.check).map(({ m, i }) => {
     const c = run.checks.find((x) => x.step === i && x.label === m.check.label);
@@ -363,7 +405,7 @@ export function pathReport(loaded, node, script, entries, { allowExtra = 3, resu
   const diverged = firstDivergence({ ran, made, elsewhere, failedChecks, allowExtra });
   return {
     scene: node.pathKey, onPath, ...(off < 0 ? {} : { leftInTurn: off + 1 }), distance, ...(diverged ? { firstDivergence: diverged } : {}), turns, checks: all,
-    ...(script.unplayed.length ? { unplayed: script.unplayed } : {}), ...(script.hooks.length ? { hooksNotRun: script.hooks } : {}),
+    ...(script.unplayed.length ? { unplayed: script.unplayed } : {}), ...(notRun.length ? { hooksNotRun: notRun } : {}),
   };
 }
 
@@ -403,6 +445,13 @@ export function flowOf(loaded, node, entries, { allowExtra = 3 } = {}) {
   const said = (x) => ({ tool: x.tool, args: x.args, result: answerText(events.filter((e) => e.step === x.at)), ...(x.error ? { error: true } : {}) });
   const d = r.firstDivergence;
   let extras = 0;
+  // What a hook told the agent sits where it was told, among the calls.
+  const told = [];
+  for (const e of entries) {
+    if (e.type === 'turn' || (e.type === 'call' && !told.length)) told.push([]);
+    if (e.type === 'call') told.at(-1).push(null);
+    else if (e.type === 'hook' && e.text && told.length) told.at(-1).push({ kind: 'hook', event: e.event, text: e.text });
+  }
   const elsewhere = new Set(r.turns.flatMap((t) => t.calls).filter((c) => c.scriptedInTurn).map((c) => c.step));
   const turns = script.turns.map((turn, t) => {
     const { ran, calls } = r.turns[t];
@@ -412,7 +461,11 @@ export function flowOf(loaded, node, entries, { allowExtra = 3 } = {}) {
     const upTo = (end) => {
       for (; next < end; next++) rows.push({ kind: !ran ? 'not reached' : elsewhere.has(scripted[next].at) ? 'moved' : 'missed', step: scripted[next].at, script: said(scripted[next]) });
     };
+    const mine = told[t] || [];
+    const hooks = () => { while (mine.length && mine[0]) rows.push(mine.shift()); };
     for (const c of calls) {
+      hooks();
+      mine.shift(); // this call
       const agent = { tool: c.tool, args: c.args, result: c.result, ...(c.error ? { error: true } : {}) };
       if (c.scripted) {
         const i = scripted.findIndex((x) => x.at === c.step);
@@ -425,6 +478,7 @@ export function flowOf(loaded, node, entries, { allowExtra = 3 } = {}) {
         rows.push({ kind: c.scriptedInTurn ? 'moved' : 'extra', agent, ...(here ? { diverged: true } : {}) });
       }
     }
+    hooks();
     upTo(scripted.length);
     return { prompt: turn.prompt, ran, rows };
   });

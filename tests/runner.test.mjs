@@ -56,9 +56,9 @@ test('an agent that makes the scripted calls is on script; each run has its own 
   assert.equal(Object.values(readRuns(sim, loaded.sha256))[0].length, 4);
 }));
 
-test('only the bridge and the MCP settings go into the machine', () => bench(agent({ [FIRST]: scripted }), async ({ run, verb }) => {
+test('only the bridge, the hook and their settings go into the machine, with none of the script', () => bench(agent({ [FIRST]: scripted }), async ({ run, verb }) => {
   await run(['--scene', FINISH, '--runs', '1']);
-  assert.deepEqual(verb('machine cp').map((c) => c.at(-1).split(':')[1]), ['/opt/rehearsal/bridge.cjs', '/opt/rehearsal/mcp.json']);
+  assert.deepEqual(verb('machine cp').map((c) => c.at(-1).split(':')[1]), ['/opt/rehearsal/bridge.cjs', '/opt/rehearsal/mcp.json', '/opt/rehearsal/hook.cjs', '/opt/rehearsal/settings.json']);
   const made = verb('machine create')[0];
   assert.equal(made.includes('--volume'), false);
   assert.deepEqual(made.filter((_, i) => made[i - 1] === '--deny-cidr'), ['0.0.0.0/0', '::/0'], 'an agent with no hosts is offline');
@@ -207,4 +207,26 @@ test('the worst run is the result of a test', () => {
   assert.equal(resultOf(report({ missed: 1, extra: 9 })), 'diverged');
   assert.equal(resultOf(report({}, { checks: [{ status: 'fail' }] })), 'diverged');
   assert.equal(resultOf(report({}, { checks: [{ status: 'fail' }], unplayed: ['load-skill'] })), 'on script');
+});
+
+test('the agent hears what the script\'s hooks say, and Stop sends it back to work', () => bench(agent({ 'VIEWER: 1 new, 0 unread, 1 total': scripted }, '{ hooks: true }'), async ({ dir, run }) => {
+  const [r] = JSON.parse((await run(['--scene', FINISH, '--runs', '1', '--format', 'json'])).out);
+  assert.equal(r.result, 'on script');
+  assert.match(r.messages[0].reply, /^told: Notes VIEWER: 0 new, 0 unread, 0 total\.\nsent back: VIEWER: 1 new/);
+  assert.deepEqual(r.flow[0].rows.map((x) => [x.kind, x.event]), [['hook', 'SessionStart'], ['hook', 'Stop'], ['made', undefined], ['made', undefined]]);
+  assert.equal(r.report.hooksNotRun, undefined);
+  const journal = readFileSync(join(dir, 'mini-mail.runs', readdirSync(join(dir, 'mini-mail.runs'))[0], r.id, 'journal.jsonl'), 'utf8');
+  assert.equal(journal.split('\n').filter((l) => l.includes('"event":"Stop"')).length, 2, 'the second Stop ran too, and said nothing');
+}));
+
+test('Stop says nothing to an agent that already did the work, and a hook nobody ran is reported', async () => {
+  await bench(agent({ [FIRST]: scripted }, '{ hooks: true }'), async ({ run }) => {
+    const [r] = JSON.parse((await run(['--scene', FINISH, '--runs', '1', '--format', 'json'])).out);
+    assert.equal(r.result, 'on script');
+    assert.ok(!r.messages[0].reply.includes('sent back'), r.messages[0].reply);
+  });
+  await bench(agent({ [FIRST]: scripted }), async ({ run }) => {
+    const [r] = JSON.parse((await run(['--scene', FINISH, '--runs', '1', '--format', 'json'])).out);
+    assert.deepEqual(r.report.hooksNotRun, ['SessionStart', 'Stop']);
+  });
 });

@@ -1052,13 +1052,13 @@ test('the Test tab: what can run, a run beside the script at the place it left i
   writeFileSync(simPath, [
     'const { start, stop, say, user, call } = AgentSim.steps; const scene = AgentSim.scene;',
     "AgentSim.define({ name: 't', server: 'x', requirements: { A: 'a' }, worlds: { W: () => ({}) }, tools: { ping: { doc: 'p', implements: ['A'], run: () => ({ ok: true }) }, pong: { doc: 'p', implements: ['A'], run: () => ({ ok: true }) } },",
-    "  scenes: { W: [scene('Root', [start('s')], [",
-    "    scene('Ready', [user('one'), call('ping', {}), call('pong', {}), say('hi'), stop()], [], { needs: { box: 'A <b>box</b>' } }),",
+    "  hooks: { Stop: { implements: ['A'], run: (s) => { if (s.told) return null; s.told = true; return { block: 'Go <b>on</b>' }; } } }, scenes: { W: [scene('Root', [start('s')], [",
+    "    scene('Ready', [user('one'), stop(), call('ping', {}), call('pong', {}), say('hi'), stop()], [], { needs: { box: 'A <b>box</b>' } }),",
     "    scene('Waiting', [user('two'), call('ping', {}), stop()], [], { needs: { box: 'A box', lid: 'Its lid' } }),",
     "    scene('Unwritten', [user('three'), call('ping', {}), stop()]),",
     '  ])] } });',
   ].join('\n'), 'utf8');
-  writeFileSync(join(dir, 't.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default { agent: standIn({ one: [['ping', {}]] }), fixtures: { box: async () => {} } };\n`);
+  writeFileSync(join(dir, 't.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default { agent: standIn({ 'Go <b>on</b>': [['ping', {}]] }, { hooks: true }), fixtures: { box: async () => {} } };\n`);
   mkdirSync(join(dir, 'fake/vms'), { recursive: true });
   const env = { REHEARSAL_SMOLVM: join(ROOT, 'tests/helpers/fake-smolvm.mjs'), FAKE_SMOLVM_DIR: join(dir, 'fake'), REHEARSAL_CACHE: join(dir, 'cache') };
   Object.assign(process.env, env);
@@ -1100,6 +1100,7 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     assert.equal(await inView('#testLedger .row.div', 'testScroll'), true);
     assert.match(await text('#testLedger .row.div'), /missed.*pong.*never called.*Diverged here/s);
     assert.equal(await evaluate("document.querySelector('#testNeeds b b')"), null, 'markup in a spec stays text');
+    assert.equal(await text('#testLedger .k-hook'), 'Stop hookGo <b>on</b>');
     // The same place on the scenario, and back.
     await click('#testToScene');
     await waitFor(() => has('#rows [data-finding]'), 'the finding on the scenario');

@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createPlayer, findingOf, findScene, flowOf, pathReport, promptCases, readJournal, scriptOf, startTurn } from './agent.mjs';
+import { createPlayer, findingOf, findScene, flowOf, hookAnswer, HOOKS, pathReport, promptCases, readJournal, scriptOf, startTurn } from './agent.mjs';
 import { loadSim, readReview } from './build.mjs';
 import { addFinding, dropFindings } from './findings.mjs';
 import { ensureImage, HOME, removeAll, startMachine, USER, vmVersion } from './vm.mjs';
@@ -20,6 +20,7 @@ import { ensureImage, HOME, removeAll, startMachine, USER, vmVersion } from './v
 const GUEST = '/opt/rehearsal';
 const SOCKET = '/run/rehearsal.sock';
 const WORK = `${HOME}/work`;
+const HOOK_METHOD = 'rehearsal/hook';
 const AUTHOR = 'rehearsal test';
 export const DEFAULT_MODEL = 'claude-sonnet-5';
 
@@ -31,8 +32,23 @@ s.on('error', (e) => { console.error(e.message); process.exit(1); });
 s.on('close', () => process.exit(0));
 `;
 
+// A hook of the agent's harness: asks the player what the script's hook says, and answers the way Claude Code reads it.
+const HOOK = `const [sock, event] = process.argv.slice(2);
+const s = require('node:net').connect(sock, () => s.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: '${HOOK_METHOD}', params: { event } }) + '\\n'));
+let got = '';
+s.on('data', (d) => {
+  got += d;
+  if (!got.includes('\\n')) return;
+  const { text } = JSON.parse(got).result;
+  if (text) console.log(JSON.stringify(event === 'Stop' ? { decision: 'block', reason: text } : { hookSpecificOutput: { hookEventName: event, additionalContext: text } }));
+  process.exit(0);
+});
+s.on('error', (e) => { console.error(e.message); process.exit(1); });
+`;
+const hookSettings = () => ({ hooks: Object.fromEntries(HOOKS.map((event) => [event, [{ hooks: [{ type: 'command', command: `node ${GUEST}/hook.cjs ${SOCKET} ${event}` }] }]])) });
+
 // How an agent is installed, started and read. A sim's settings may replace any of it.
-const claude = {
+export const claude = {
   name: 'claude',
   base: 'node:24-slim',
   setup: [
@@ -47,8 +63,8 @@ const claude = {
   },
   version: ['claude', '--version'],
   // One user message. The same machine and folder carry the conversation on.
-  command: ({ prompt, model, turn, mcpConfig, budget }) => ['claude', '-p', '--model', model, '--output-format', 'json',
-    '--mcp-config', mcpConfig, '--strict-mcp-config', '--setting-sources', '', '--dangerously-skip-permissions',
+  command: ({ prompt, model, turn, mcpConfig, settings, budget }) => ['claude', '-p', '--model', model, '--output-format', 'json',
+    '--mcp-config', mcpConfig, '--strict-mcp-config', '--setting-sources', '', '--settings', settings, '--dangerously-skip-permissions',
     ...(budget ? ['--max-budget-usd', String(budget)] : []), ...(turn > 1 ? ['--continue'] : []), '--', prompt],
   read: (stdout) => {
     const r = JSON.parse(stdout);
@@ -161,14 +177,14 @@ async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures 
   try {
     const sock = join(tmp, 's');
     const play = createPlayer(loaded, node, journal);
-    server = await serveTools((msg) => { if (msg.method === 'tools/list') listed = true; return play(msg); }, sock);
+    server = await serveTools((msg) => { if (msg.method === 'tools/list') listed = true; return msg.method === HOOK_METHOD ? { jsonrpc: '2.0', id: msg.id, result: { text: hookAnswer(loaded, node, journal, msg.params.event) } } : play(msg); }, sock);
     machine = await startMachine({ name: `rehearsal-${id.toLowerCase()}`, image, hosts: agent.hosts, credentials: agent.credentials ? agent.credentials() : [], sockets: [{ host: sock, guest: SOCKET }] });
     const stopped = () => { if (control.stopped) throw new Error('stopped'); }; // while the machine was coming up, say
     stopped();
     const ready = await machine.exec(['sh', '-c', `mkdir -p ${GUEST} ${WORK} && chown ${USER} ${WORK}`]);
     if (ready.code !== 0) throw new Error(`preparing the machine failed: ${ready.stderr.trim()}`);
     const mcp = { mcpServers: { [loaded.def.server]: { command: 'node', args: [`${GUEST}/bridge.cjs`, SOCKET] } } };
-    for (const [name, text] of [['bridge.cjs', BRIDGE], ['mcp.json', JSON.stringify(mcp)]]) {
+    for (const [name, text] of [['bridge.cjs', BRIDGE], ['mcp.json', JSON.stringify(mcp)], ['hook.cjs', HOOK], ['settings.json', JSON.stringify(hookSettings())]]) {
       writeFileSync(join(tmp, name), text);
       await machine.copyIn(join(tmp, name), `${GUEST}/${name}`);
     }
@@ -184,7 +200,7 @@ async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures 
       if (next.done) break;
       const t0 = Date.now();
       listed = false;
-      const r = await machine.exec(agent.command({ prompt: next.prompt, model, turn: next.turn, mcpConfig: `${GUEST}/mcp.json`, budget }), { ...as, timeoutMs });
+      const r = await machine.exec(agent.command({ prompt: next.prompt, model, turn: next.turn, mcpConfig: `${GUEST}/mcp.json`, settings: `${GUEST}/settings.json`, budget }), { ...as, timeoutMs });
       let said = {};
       try { said = agent.read ? agent.read(r.stdout) : { reply: r.stdout.trim() }; } catch { /* no readable answer: the exit code says why */ }
       messages.push({ prompt: next.prompt, reply: said.reply ?? r.stdout.trim(), ms: Date.now() - t0, ...(said.costUsd == null ? {} : { costUsd: said.costUsd }) });

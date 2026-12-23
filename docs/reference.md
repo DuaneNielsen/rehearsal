@@ -148,6 +148,14 @@ A test that cannot run says why: `needs a spec` when nobody has written what the
 it has no set-up code. `--all` leaves those out. Having set-up code does not prove it sets up the right thing; each run
 records which fixtures it supplied.
 
+### Hooks
+
+When the script has a `SessionStart` or `Stop` hook that tells the agent something, the agent is told it too, through Claude
+Code's own hooks. The words are the script's, at the point the script has them: what `SessionStart` says before a message, and
+the `Stop` that sends the agent back to work. `Stop` says nothing to an agent that has already gone on to the calls after it, or
+that has not made the calls before it. The run shows what each hook said, among the calls. Other hooks are not run; a run
+lists those that add to the context in the script.
+
 ### Another agent
 
 To use another agent, put its settings in `x.tests.mjs` beside the sim. Anything left out is as for Claude Code:
@@ -162,7 +170,8 @@ export default {
     hosts: ['api.example.com'],                 // all it can reach during a run
     credentials: () => [{ name: 'key', env: 'MY_API_KEY', host: 'api.example.com' }],
     version: ['my-agent', '--version'],
-    command: ({ prompt, model, turn, mcpConfig }) => ['my-agent', '--mcp', mcpConfig, '--model', model, prompt],
+    // settings is a Claude Code settings file with the script's hooks, for an agent that can run them
+    command: ({ prompt, model, turn, mcpConfig, settings }) => ['my-agent', '--mcp', mcpConfig, '--model', model, prompt],
     read: (stdout) => ({ reply: stdout }),
   },
 };

@@ -79,7 +79,7 @@
     const button = (verdict, label) => `<button type="button" class="scene-btn" data-judge-run="${verdict}">${label}</button>`;
     return `<div class="divnote"><div class="b"><span class="pill">Diverged here</span> <b>${esc(d.title)}</b><div><b>Script:</b> ${esc(d.expected)}</div><div><b>Agent:</b> ${esc(d.actual)}</div></div>${f ? `<div class="acts">${judged ? `<span>${judged}</span>${button('', 'Undo')}` : button('script', 'Script wrong') + button('instructions', 'Instructions wrong') + button('cleared', 'Clear')}</div>` : ''}</div>`;
   }
-  const row = (r) => `<div class="row k-${r.kind.replace(' ', '-')} ${r.diverged ? 'div' : ''}"><div class="kind">${KIND[r.kind]}</div><div class="cell">${r.script ? call(r.script) : '<span class="none-here">not here in the script</span>'}</div><div class="cell">${r.agent ? call(r.agent) + (r.argsDiffer ? `<div class="none-here">different ${esc(r.argsDiffer.join(', '))}</div>` : '') : `<span class="none-here">${absent[r.kind]}</span>`}</div>${r.diverged ? mark() : ''}</div>`;
+  const row = (r) => (r.kind === 'hook' ? `<div class="row msg k-hook"><div class="kind">${esc(r.event)} hook</div><div class="cell">${esc(r.text)}</div></div>` : `<div class="row k-${r.kind.replace(' ', '-')} ${r.diverged ? 'div' : ''}"><div class="kind">${KIND[r.kind]}</div><div class="cell">${r.script ? call(r.script) : '<span class="none-here">not here in the script</span>'}</div><div class="cell">${r.agent ? call(r.agent) + (r.argsDiffer ? `<div class="none-here">different ${esc(r.argsDiffer.join(', '))}</div>` : '') : `<span class="none-here">${absent[r.kind]}</span>`}</div>${r.diverged ? mark() : ''}</div>`);
 
   function drawLedger() {
     const said = (i) => (shown.messages[i] || {}).reply;
