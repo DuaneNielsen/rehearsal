@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSim } from '../build.mjs';
 import { findScene, scriptOf } from '../agent.mjs';
-import { readRuns, resultOf, worst } from '../runner.mjs';
+import { currentRuns, readRuns, resultOf, worst } from '../runner.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SIM = join(ROOT, 'examples/mini-mail/mini-mail.sim.js');
@@ -184,6 +184,18 @@ export default { agent: standIn({}), fixtures: { 'team-file': ({ exec }) => exec
   assert.match(bad.error, /fixture "team-file": echo no disk >&2; exit 1\nno disk/);
   assert.deepEqual([bad.fixtures, bad.messages], [[], []]);
 }));
+
+test('runs are in the order they started, also within one second', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-order-'));
+  try {
+    for (const [id, started, batch] of [['20260101T000000-ff', '2026-01-01T00:00:00.100Z', 'a'], ['20260101T000000-00', '2026-01-01T00:00:00.900Z', 'b']]) {
+      mkdirSync(join(dir, 'x.runs/s', id), { recursive: true });
+      writeFileSync(join(dir, 'x.runs/s', id, 'run.json'), JSON.stringify({ id, started, batch, scene: 'S', sim_sha256: 'h' }));
+    }
+    assert.deepEqual(currentRuns(readRuns(join(dir, 'x.sim.js'), 'h').S).map((r) => r.batch), ['b']);
+    assert.deepEqual(readRuns(join(dir, 'x.sim.js'), 'h').S.map((r) => r.batch), ['a', 'b']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 test('the worst run is the result of a test', () => {
   const runs = (...rs) => rs.map((result) => ({ result }));

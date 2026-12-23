@@ -104,6 +104,8 @@ export function readRuns(simPath, sha256) {
       (out[run.scene] ||= []).push({ ...run, stale: run.sim_sha256 !== sha256 });
     }
   }
+  // Two starts can share a second, which is all an id tells.
+  for (const runs of Object.values(out)) runs.sort((a, b) => (a.started < b.started ? -1 : a.started > b.started ? 1 : 0));
   return out;
 }
 
