@@ -47,8 +47,8 @@ The arrow keys step backward and forward. These shortcuts stay inactive while yo
 a note, answer or search field.
 
 Each scene on the path ends with its own **Approve** button. Approving a scene folds it to its
-title and brings up the next one that needs a look. An approved scene stays folded on every
-path that shares it; **Show** opens it.
+title and a torn strip that says how many steps it holds and what happened in them, and brings up the next one that needs a look. An approved scene stays folded on every
+path that shares it; click the strip to open it.
 
 **Undo** on an approved scene takes that approval back, and
 reopens the feedback it accepted, also after a reload. **↶ Undo** beside the playback buttons
