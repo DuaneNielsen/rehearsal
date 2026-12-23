@@ -79,6 +79,7 @@ Run `npx rehearsal <command> <file.sim.js>` to check a design or share it with t
 | `api-spec` | An API specification and implementation tasks in JSON or Markdown. |
 | `spec` | A folder of Markdown specs and JSON unit cases, one per tool and world. |
 | `export` | A deterministic JSON description of the simulation. |
+| `prompts`, `play`, `path` | A [test with a real agent](docs/reference.md#testing-with-a-real-agent): your sim answers its tool calls, and a report shows whether it stayed on the path. |
 | `record` | An MP4 of the demo. Requires Chrome and FFmpeg. |
 
 ## Explore further

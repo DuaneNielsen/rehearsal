@@ -25,6 +25,9 @@ Use `npx rehearsal examples` to list examples and `npx rehearsal init <dir> [exa
 | `export` | deterministic JSON spec export on stdout |
 | `serve` | live HTTP + SSE dev server, per-path review sync (`<sim>.review.json`), Save to sim |
 | `mcp` | zero-dependency MCP server (stdio, or Streamable HTTP with `--http PORT`) + embedded live UI |
+| `prompts` | the user turns of every path as test prompts for a real agent, as JSON, with the tools the script calls; `--approved` keeps fully approved paths, `--scene S` one path |
+| `play` | MCP server (stdio) with the sim's own tools, answered by the sim: `--scene S --journal FILE` |
+| `turn`, `path` | start the next user turn of a played path; report whether the agent stayed on it (exit 1 when not) |
 | `record` | demo MP4 (needs Chrome and ffmpeg) |
 | `examples`, `init <dir> [example]` | list bundled examples, copy one |
 
@@ -73,6 +76,25 @@ outside these groups stay accessible under their original scenario trees.
 `spec` marks each scene and case `approved` only when the review file approves it as it plays now. A unit case holds the
 world's fixture, `setup` changes to reach the state before the call, `args`, `result` or `error`, and the state `changes`.
 Changes are JSON Patch operations with the old value added as `was`. Its README lists the gaps, such as tools no scene calls.
+
+## Testing with a real agent
+
+A sim can stand in for the server it describes, so you can see what a real agent does before the server exists.
+
+1. `rehearsal prompts x.sim.js` lists the paths and the user messages in each.
+2. `rehearsal turn x.sim.js --scene S --journal run.jsonl` starts a turn and prints its message.
+3. Send that message to an agent whose only MCP server is `rehearsal play x.sim.js --scene S --journal run.jsonl`.
+   With Claude Code: `claude -p "<message>" --mcp-config mcp.json --strict-mcp-config --setting-sources ""`, and
+   `--resume <session>` for the turns after the first.
+4. `rehearsal path x.sim.js --scene S --journal run.jsonl` compares the calls with the script.
+
+The agent gets the sim's tool names, descriptions and schemas, and the results the sim gives for the arguments it sends.
+What others do in the scene (`meanwhile`, `push`) and the sign-in happen for it at the same point as in the script.
+The agent is on the path when it makes every scripted call in order and the scene's checks hold. The report marks other
+calls with `+`, missed ones with `-`, and names the arguments that differ. It does not judge what the agent says.
+
+`prompts` lists under `unplayed` the steps a tools-only server cannot stand in for, such as skills and elicitation.
+The agent has no files unless you give it some: a scene that has it read a repository needs one in its working directory.
 
 ## A sim file
 
