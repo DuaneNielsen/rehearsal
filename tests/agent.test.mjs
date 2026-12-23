@@ -122,7 +122,7 @@ const twoMessages = (dir) => {
   writeFileSync(file, `(() => { const { scene, steps: s } = AgentSim; const tool = (name) => ({ doc: name, implements: ['R'], example: { q: 'a' }, run: (st, a) => { if (a.q === 'bad') throw new Error('no such q'); st.did.push(name); return { name, ...a }; } });
     AgentSim.define({ name: 'agent-b', server: 'b', requirements: { R: 'work is recorded' }, worlds: { W: () => ({ did: [] }) },
       hooks: { SessionStart: () => ({ context: 'read the plan first' }) },
-      tools: Object.fromEntries(['plan', 'step', 'save', 'look', 'other'].map((n) => [n, tool(n)])),
+      tools: { ...Object.fromEntries(['plan', 'step', 'save', 'other'].map((n) => [n, tool(n)])), look: { doc: 'look', implements: ['R'], example: { q: 'a' }, run: (st, a) => a } },
       scenes: { W: [scene('Plan it', [s.start('s'), s.user('plan it'), s.call('plan', { q: 'a' }), s.call('step', { q: 'a' }), s.say('ok'), s.stop()],
         [scene('Save it', [s.user('save it'), s.call('look', { q: 'a' }), s.call('save', { q: 'a' }), s.expect('R', 'it is saved', (st) => st.did.includes('save')), s.say('ok'), s.stop()])])] } }); })();`);
   const loaded = loadSim(file);
@@ -158,6 +158,8 @@ test('the first divergence is found on the scene and step that own it', () => wi
   eq(where([['plan', 'step'], []]), { onPath: false, kind: 'missed', turn: 2, scene: child, on: 'look' });
   // The script has it in message 2 and the agent did it in message 1: reported there, and still on the path.
   eq(where([['plan', 'step', 'save'], ['look']]), { onPath: true, kind: 'moved', turn: 1, scene: parent, on: 'step' });
+  // A read is different: looking in message 1 is no substitute for looking in message 2.
+  eq(where([['plan', 'step', 'look'], ['save']]), { onPath: false, kind: 'missed', turn: 2, scene: child, on: 'look' });
   // The same work in another order inside one message.
   eq(where([['step', 'plan'], ['look', 'save']]), { onPath: true, kind: 'moved', turn: 1, scene: parent, on: 'plan' });
   // On the path, but only after far more calls than the script needs.
@@ -184,7 +186,7 @@ test('the distance counts scripted calls made and missed, and splits the extra o
   eq(report.hooksNotRun, ['SessionStart']);
 }));
 
-test('a finding names the run, keeps its verdict when the command runs again, and gives way to a newer run', () => withDir((dir) => {
+test('a finding names the run, keeps its verdict when the command runs again, and stays beside those of other runs', () => withDir((dir) => {
   const at = twoMessages(dir);
   const by = { model: 'm1', author: 'tester', reply: 'Saved it.' };
   const finding = (messages) => { const r = ran(dir, at, messages); return findingOf(at.loaded, r.report, r.entries, by); };
@@ -196,7 +198,7 @@ test('a finding names the run, keeps its verdict when the command runs again, an
   assert.equal(addFinding(at.file, first).verdict, 'instructions');
   const second = addFinding(at.file, finding([['plan', 'step'], ['look']]));
   const third = addFinding(at.file, finding([['plan', 'step'], ['save']]));
-  eq(readFindings(at.file).map((f) => f.id), [first.id, third.id]); // the judged one stays, the unjudged one is replaced
+  eq(readFindings(at.file).map((f) => f.id), [first.id, second.id, third.id]);
   assert.notEqual(second.id, third.id);
   assert.throws(() => judgeFinding(at.file, 'nope', 'script', 'owner'), /no finding/);
   assert.throws(() => judgeFinding(at.file, first.id, 'maybe', 'owner'), /verdict must be/);

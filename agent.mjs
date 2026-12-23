@@ -148,8 +148,10 @@ function pair(scripted, made) {
 const callsOf = (turn) => turn.items.filter((x) => x.kind === 'call');
 
 // Scripted calls the agent made, but not where the script has them: in another message, or in another order. Each is
-// matched with a call nothing else accounts for; one in the same message first, then the closest arguments.
-function movedCalls(ran, pairs) {
+// matched with a call nothing else accounts for; one in the same message first, then the closest arguments. A call that
+// changes nothing counts in its own message only: reading something earlier does not stand in for reading it later.
+function movedCalls({ S, def }, node, ran, pairs) {
+  const changes = (s) => JSON.stringify(S.run(def, node.id, s.at).state) !== JSON.stringify(S.run(def, node.id, s.at + 1).state);
   const moved = new Map(); // the call made -> the scripted one
   const spare = ran.flatMap(({ calls }, t) => calls.map((call, j) => ({ call, t, j })).filter(({ j }) => pairs[t][j] < 0));
   ran.forEach(({ turn }, t) => {
@@ -157,7 +159,8 @@ function movedCalls(ran, pairs) {
     callsOf(turn).forEach((s, i) => {
       if (pairs[t].includes(i)) return;
       const cost = (x) => [Math.abs(x.t - t), differs(s.args, x.call.args).length];
-      const [hit] = spare.filter((x) => x.call.tool === s.tool && !moved.has(x.call))
+      const same = spare.filter((x) => x.call.tool === s.tool && !moved.has(x.call));
+      const [hit] = same.filter((x) => x.t === t || changes(s))
         .sort((a, b) => cost(a)[0] - cost(b)[0] || cost(a)[1] - cost(b)[1]);
       if (hit) moved.set(hit.call, { item: s, turn: t });
     });
@@ -167,7 +170,7 @@ function movedCalls(ran, pairs) {
 
 // The engine steps for what has happened so far. World steps in the middle of a turn follow the scripted call they
 // came after, once the agent has made it; the ones it never got to run when the turn is over.
-function replaySteps(loaded, script, entries, { checks = false } = {}) {
+function replaySteps(loaded, node, script, entries, { checks = false } = {}) {
   const steps = [];
   const marks = []; // what each step is: { call } or { check }
   const ran = turnsRun(script, entries);
@@ -184,7 +187,7 @@ function replaySteps(loaded, script, entries, { checks = false } = {}) {
     let next = 0;
     return checks ? pair(scripted, calls) : calls.map((c) => (scripted[next] && scripted[next].tool === c.tool ? next++ : -1));
   });
-  const moved = checks ? movedCalls(ran, pairs) : new Map();
+  const moved = checks ? movedCalls(loaded, node, ran, pairs) : new Map();
   const elsewhere = new Set([...moved.values()].map((x) => x.item));
   // The items after a scripted call (null: before the first), up to the next call.
   const after = (turn, item) => {
@@ -224,7 +227,7 @@ function replaySteps(loaded, script, entries, { checks = false } = {}) {
 // Runs one tool call for the agent: the MCP result the sim returns for it, given everything before.
 export function callTool(loaded, node, script, entries, tool, args) {
   const { S, def } = loaded;
-  const { steps, marks } = replaySteps(loaded, script, [...entries, { type: 'call', tool, args }]);
+  const { steps, marks } = replaySteps(loaded, node, script, [...entries, { type: 'call', tool, args }]);
   const called = marks.findLastIndex((m) => m.call);
   const index = Math.max(called, marks.findLastIndex((m) => m.retry));
   const run = S.run(def, node.id, 0, steps.slice(0, index + 1));
@@ -316,7 +319,7 @@ export const distanceText = (d) => {
 // are calls the script does not have; neither takes the agent off the path.
 export function pathReport(loaded, node, script, entries, { allowExtra = 3 } = {}) {
   const { S, def } = loaded;
-  const { steps, marks, ran, notReached, elsewhere } = replaySteps(loaded, script, entries, { checks: true });
+  const { steps, marks, ran, notReached, elsewhere } = replaySteps(loaded, node, script, entries, { checks: true });
   const run = S.run(def, node.id, 0, steps);
   const errorAt = (i) => (run.events.findLast((e) => e.step === i && e.type === 'tool') || {}).error || null;
   const checks = marks.map((m, i) => ({ m, i })).filter(({ m }) => m.check).map(({ m, i }) => {
@@ -374,7 +377,7 @@ export function findingOf(loaded, report, entries, { model = null, author = 'age
   return {
     id: createHash('sha256').update(JSON.stringify([report.scene, author, model, entries])).digest('hex').slice(0, 12),
     path: report.scene, scene: d.scene, step: d.step, type: d.type, traceHash: S.analyze(def).hashes[owner.id],
-    author, model, run: first ? first.at : new Date().toISOString(),
+    author, model, run: first ? first.at : null, // journals written before calls were timed
     kind: d.kind, title: d.title, message: d.turn, expected: d.expected, actual: d.actual,
     ...(differed.length ? { argsDiffer: [...new Set(differed)].slice(0, 12) } : {}),
     ...(reply ? { reply: clip(String(reply), 4000) } : {}),

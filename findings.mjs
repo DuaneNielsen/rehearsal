@@ -32,13 +32,11 @@ function writeFindings(simPath, findings) {
   return findings;
 }
 
-// The same run again keeps its verdict. A newer run of the path by the same author and model replaces the finding
-// nobody has judged yet; judged ones stay.
+// One finding per run: runs of one path differ, and the spread is worth seeing. The same run again keeps its verdict.
 export function addFinding(simPath, finding) {
   const all = readFindings(simPath);
   const same = all.find((f) => f.id === finding.id);
-  const rest = all.filter((f) => f.id !== finding.id
-    && !(f.path === finding.path && f.author === finding.author && f.model === finding.model && (!f.verdict || f.verdict === 'cleared')));
+  const rest = all.filter((f) => f.id !== finding.id);
   const saved = { ...finding, ...(same && same.verdict ? { verdict: same.verdict, verdictBy: same.verdictBy, verdictAt: same.verdictAt } : {}) };
   writeFindings(simPath, [...rest, saved]);
   return saved;
@@ -59,7 +57,7 @@ export const findingText = (f) => [
   `${f.id}  ${f.title}${f.verdict ? `  [${f.verdict} wrong, ${f.verdictBy}]` : ''}`,
   `  path:   ${f.path}`,
   ...(f.scene === f.path ? [] : [`  scene:  ${f.scene}`]),
-  `  run:    ${f.model || 'model not given'}, ${f.run}, by ${f.author}`,
+  `  run:    ${f.model || 'model not given'}, ${f.run || 'time not recorded'}, by ${f.author}`,
   `  script: ${f.expected}`,
   `  agent:  ${f.actual}`,
 ].join('\n');

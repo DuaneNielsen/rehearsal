@@ -104,8 +104,8 @@ and still have one.
 
 `rehearsal path x.sim.js --scene S --journal run.jsonl --findings --model M --author A --replies replies.json` also puts that
 point on the review page, on the step and scene that own it. `replies.json` is an array of what the agent said to each
-message. Run it before you edit the sim: a run of an older version is refused. A newer run of the same path, author and
-model replaces the finding nobody has judged yet.
+message. Run it before you edit the sim: a run of an older version is refused. Each run
+leaves its own finding, so you can see how much runs of one path differ.
 
 Findings are drawn apart from your own notes and never change a note or an approval. The menu marks the path with `drift`;
 click it to go to the step. There, say whether the script or the instructions are wrong, or clear it.
