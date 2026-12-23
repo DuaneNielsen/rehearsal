@@ -20,10 +20,14 @@ const COMMANDS = {
   export: ['build.mjs', ['--export-json'], 'deterministic JSON spec export on stdout'],
   serve: ['serve.mjs', [], 'live HTTP + SSE dev server  [--port 4173] [--host 127.0.0.1]'],
   mcp: ['mcp.mjs', [], 'MCP stdio server with embedded live UI  [--port n] [--no-ui] [--modern-only] [--http PORT]'],
+  prompts: ['agent.mjs', ['--prompts'], 'the user turns of every path as test prompts for a real agent, JSON  [--approved] [--scene S]'],
+  play: ['agent.mjs', ['--play'], "MCP stdio server with the sim's own tools, for a real agent  --scene S --journal FILE"],
+  turn: ['agent.mjs', ['--turn'], 'start the next user turn of a played path and print its prompt  --scene S --journal FILE'],
+  path: ['agent.mjs', ['--path'], 'did the agent stay on the scripted path; exit 1 when it left it  --scene S --journal FILE [--format json]'],
   record: ['record.mjs', [], 'record a demo MP4 (needs Chrome and ffmpeg)  [--scene id] [--out file] [--fps n]'],
 };
 
-const VALUE_FLAGS = new Set(['--slow-ms', '--out', '--format', '--port', '--host', '--http', '--scene', '--fps']);
+const VALUE_FLAGS = new Set(['--slow-ms', '--out', '--format', '--port', '--host', '--http', '--scene', '--journal', '--fps']);
 
 // An example is any directory under examples/. Dropping one in is all it takes to add one.
 function listExamples() {
