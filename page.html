@@ -467,6 +467,67 @@
 #resultViewer header {display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid #30404e}
 #resultViewer pre {box-sizing:border-box;max-height:calc(86dvh - 60px);margin:0;padding:16px;min-height:0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 .terminal-preview {display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+
+  /* The Test tab: a table of tests, and one run beside the script. */
+  .test-view { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .test-view[hidden], .test-view [hidden] { display: none !important; }
+  .t-page { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-bottom: 24px; }
+  .t-page > * { flex: 0 0 auto; }
+  .t-bar input { width: 170px; }
+  .t-note { border: 1px solid var(--line); border-left: 4px solid var(--hook); border-radius: 4px; background: var(--panel); padding: 8px 12px; font-size: 13px; overflow-wrap: anywhere; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .t-box { border: 1px solid var(--line); border-radius: 6px; flex: 0 0 auto; max-height: 34vh; overflow-y: auto; }
+  #testScroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
+  .test-view button:disabled { opacity: .45; cursor: not-allowed; }
+  .t-table .sub { white-space: nowrap; }
+  .t-st.running { color: var(--accent); }
+  .t-st.error { color: var(--bad); }
+  .t-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding-block:8px;border-bottom:1px solid var(--line)}
+  .t-gap{flex:1}
+  .tally{display:flex;gap:6px;flex-wrap:wrap}
+  .tally button{display:inline-flex;gap:6px;align-items:baseline;font-size:13px}
+  .tally button b{font-variant-numeric:tabular-nums}
+  .tally button.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--panel))}
+  .t-wrap{border:1px solid var(--line);border-radius:6px;background:var(--panel);overflow:hidden}
+  .t-table th,.t-table td{padding:7px 12px}
+  .t-table thead th{background:var(--bg);white-space:nowrap}
+  .t-table .n{text-align:right;font-variant-numeric:tabular-nums;font-family:var(--mono);font-size:12.5px;white-space:nowrap}
+  .t-table thead th.n{font-family:var(--sans);font-size:11px}
+  .t-table tr.grp td{background:var(--bg);font-size:12px;font-weight:600;color:var(--world)}
+  .t-table tr.test.has{cursor:pointer}.t-table tr.test.has:hover td{background:color-mix(in srgb,var(--accent) 7%,var(--panel))}
+  .t-table tr.test:not(.has) td{color:var(--muted)}
+  .t-table .name{background:none;border:0;padding:0;text-align:left;font-weight:500}
+  .run1:disabled{opacity:.45;cursor:not-allowed}.t-table .run1{font-size:11.5px;padding:1px 8px}
+  .t-table .where{font-size:12.5px}.t-table .where code{font-family:var(--mono);font-size:12px}
+  .t-st{font-size:12px;font-weight:600;padding:1px 8px;border-radius:3px;white-space:nowrap}
+  .t-st.ok{color:var(--good);background:var(--good-bg)}.t-st.diverged{color:var(--bad);background:var(--bad-bg)}
+  .t-st.wandered{color:var(--hook);background:var(--hook-bg)}.t-st.reqfix{color:var(--world);background:var(--world-bg)}.t-st.nospec{color:var(--muted);font-weight:400;padding-left:0}.t-st.none{color:var(--muted);font-weight:400;padding-left:0}
+  .t-table .is-bad{color:var(--bad)!important;font-weight:600}.fx{font-size:12px;white-space:nowrap}.fx.no{color:var(--world);background:var(--world-bg);padding:1px 8px;border-radius:3px;font-weight:600}.fx.yes{color:var(--muted)}
+  .fxspec{padding:10px 14px;border-top:1px solid var(--line);background:var(--panel);font-size:13px}.fxspec h4{margin:10px 0 0;font-size:12px;font-weight:600;color:var(--muted)}.rbadge.nb{color:var(--world);background:var(--world-bg)}
+  .fxspec ul{margin:6px 0 0;padding-left:18px}.fxspec li{margin:4px 0}.fxspec code{font-family:var(--mono);font-size:12px}
+  .t-table .is-warn{color:var(--hook);font-weight:600}
+  .seg{display:inline-flex}.seg button{border-radius:0;margin-left:-1px}.seg button:first-child{border-radius:4px 0 0 4px;margin-left:0}.seg button:last-child{border-radius:0 4px 4px 0}.seg button:only-child{border-radius:4px}
+  .seg button.on{background:var(--accent);border-color:var(--accent);color:var(--panel)}
+  .fcols{display:grid;grid-template-columns:136px minmax(0,1fr) minmax(0,1fr)}
+  .flow .row{grid-template-columns:136px minmax(0,1fr) minmax(0,1fr)}
+  .fcols>div{padding:0 12px 6px}
+  .flow .row>.cell+.cell{border-left:1px solid var(--line)}
+  .flow .msg{grid-template-columns:136px minmax(0,1fr)}
+  .call{width:100%;text-align:left;border:0;background:none;padding:0;font-family:var(--mono);font-size:12.5px;font-weight:600;overflow-wrap:anywhere}
+  .call small{font-weight:400;color:var(--muted);font-size:11.5px}
+  .call:hover{color:var(--accent)}
+  .det{margin-top:6px;display:flex;flex-direction:column;gap:6px}
+  .k-made .kind{color:var(--good)}.k-missed .kind,.k-failed .kind{color:var(--bad)}.k-extra .kind,.k-moved .kind{color:var(--hook)}
+  .none-here{color:var(--muted);font-style:italic;font-family:var(--sans);font-size:12.5px}
+  .k-missed .none-here{color:var(--bad);font-style:normal;font-weight:600}
+  .flow .row.div{outline:2px solid var(--bad);outline-offset:-2px}
+  .divnote{grid-column:1/-1;background:var(--bad-bg);border-top:1px solid var(--bad);padding:10px 14px;display:flex;gap:12px;align-items:flex-start;font-size:13px}
+  .divnote .b{flex:1;min-width:0;overflow-wrap:anywhere}.divnote .pill{color:var(--bad)}
+  .divnote .acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+  .scene-btn.on{border-color:var(--accent);color:var(--accent);font-weight:600}
+  .foldx{display:block;width:100%;border:0;border-top:1px solid var(--line);border-radius:0;background:var(--bg);color:var(--hook);padding:6px 12px 6px 148px;text-align:left;font-size:12.5px}
+  .reply{padding:9px 12px;font-size:13px}.reply summary{cursor:pointer;color:var(--muted)}.reply .finding-reply{font-size:13px;max-height:none}
+  .crumb{flex:1 1 100%;font-size:13px;font-weight:500}
+  .tests-rail .node{align-items:center}.tests-rail .rbadge{white-space:normal;max-width:72px;text-align:center}
 </style>
 
 <div class="wrap">
@@ -480,7 +541,7 @@
     <span class="sub" id="toolCost"></span>
     <span class="sub" id="reviewSum"></span>
     <span class="live-pill" id="liveBadge" hidden>live</span>
-    <nav class="tabs" aria-label="Views"><a class="tab" id="tabIntent" href="#intent">Intent</a><a class="tab" id="tabDemo" href="#demo">Demo</a><a class="tab on" id="tabReplay" href="#replay">Replay</a><a class="tab" id="tabTools" href="#tools">Tools &amp; skills</a><a class="tab" id="tabApi" href="#api" hidden>API</a><a class="tab" id="tabProtocol" href="#protocol">Protocol</a></nav>
+    <nav class="tabs" aria-label="Views"><a class="tab" id="tabIntent" href="#intent">Intent</a><a class="tab" id="tabDemo" href="#demo">Demo</a><a class="tab on" id="tabReplay" href="#replay">Replay</a><a class="tab" id="tabTest" href="#test" hidden>Test</a><a class="tab" id="tabTools" href="#tools">Tools &amp; skills</a><a class="tab" id="tabApi" href="#api" hidden>API</a><a class="tab" id="tabProtocol" href="#protocol">Protocol</a></nav>
   </div>
   <div id="reloadError" class="err-banner" role="alert" hidden></div>
 
@@ -519,6 +580,7 @@
         <button type="button" id="btnRecordMp4" hidden title="Capture this Demo path to a Google Drive-compatible MP4">⏺ Export MP4</button>
         <input type="range" id="slider" min="0" max="1" value="0" aria-label="Step">
         <span id="counter"></span>
+        <button type="button" id="backToTest" class="primary" hidden>← Back to test</button>
         <span id="verdict" class="verdict fail" hidden role="status"></span>
       </div>
 
@@ -599,6 +661,29 @@
     </div>
   </div>
 
+  <div id="viewTest" class="test-view" hidden>
+    <div id="testTable" class="t-page">
+      <div class="t-bar"><div class="tally" id="testTally"></div><span class="t-gap"></span>
+        <label class="sub">Model <input id="testModel" type="text" list="testModels" spellcheck="false" autocomplete="off"></label>
+        <datalist id="testModels"><option value="claude-sonnet-5"></option><option value="claude-opus-5-6"></option><option value="claude-haiku-5-5"></option></datalist>
+        <label class="sub">Runs each <select id="testRuns"><option>1</option><option selected>3</option><option>5</option></select></label>
+        <button type="button" id="testStop" hidden>Stop</button>
+        <button type="button" id="testAll" class="primary">Run all</button></div>
+      <div id="testNote" class="t-note" role="status" hidden></div>
+      <div class="sub">On script: nothing missed and at most 3 extra calls. Wandered: nothing missed, but more extra calls than that. Diverged: a scripted call was missed or refused, or a check failed. With several runs, the row shows the worst one. A test cannot run until its fixture spec is written and every fixture in it is built.</div>
+      <div class="t-wrap"><table class="t-table"><thead><tr><th>Scenario</th><th>Fixtures</th><th>Result</th><th class="n">Runs on script</th><th class="n">Made</th><th class="n">Missed</th><th class="n">Extra</th><th>Where it left the script</th><th></th></tr></thead><tbody id="testRows"></tbody></table></div>
+    </div>
+    <div id="testFlow" class="shell" hidden>
+      <nav class="rail tests-rail" aria-label="Tests"><h2>Tests</h2><div class="sub">Tests with results, then those that require fixtures.</div><div id="testRail"></div></nav>
+      <div class="main">
+        <div class="bar"><div class="crumb" id="testPath"></div><button type="button" id="testBack">← All tests</button><span class="seg" id="testRunPick"></span><span id="testState"></span><span class="sub" id="testDistance"></span><span class="t-gap"></span><button type="button" id="testRun1">Run</button><button type="button" id="testToDiv">Go to divergence</button><button type="button" id="testToScene" class="primary">Show in scenario →</button></div>
+        <div id="testNeeds" class="fxspec t-box"></div>
+        <div id="testError" class="err-banner" role="alert" hidden></div>
+        <div class="fcols" id="testCols"><div></div><div><h2>The script</h2></div><div><h2>What the agent did</h2></div></div>
+        <div id="testScroll" tabindex="0" aria-label="The run beside the script"><div class="ledger flow" id="testLedger"></div></div>
+      </div>
+    </div>
+  </div>
   <div id="viewIntent" class="intent-view" hidden></div>
   <div id="viewTools" class="tools-view" hidden></div>
   <div id="viewApi" class="tools-view" hidden></div>

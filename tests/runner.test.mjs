@@ -72,7 +72,7 @@ test('a missed call is diverged, and too many extra ones is wandered', () => ben
   writeFileSync(join(dir, 'mini-mail.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default ${agent({ [FIRST]: extra })};\n`);
   assert.match((await run(['--scene', FINISH, '--runs', '1'])).out, /wandered; 2 of 2 scripted calls made, 0 missed, 4 extra/);
   assert.match((await run(['--scene', FINISH, '--runs', '1', '--allow-extra', '4'])).out, /on script; 2 of 2/);
-  assert.match((await run([])).out, /^diverged +.*Read note.*\(3 runs\)$/m);
+  assert.match((await run([])).out, /^on script +.*Read note.*\(1 run\)$/m, 'only the last start counts');
 }));
 
 test('every message of a scene goes to the same machine, in order', () => bench(agent({ [FIRST]: [], [SECOND]: [['export_notes', {}]] }), async ({ run, verb }) => {

@@ -317,7 +317,8 @@ export const distanceText = (d) => {
 // What the agent did against what the path scripts. On the path: every scripted call was made, failed only where the
 // script has it fail, and every check on the way holds. A call made in another message or order is reported, and so
 // are calls the script does not have; neither takes the agent off the path.
-export function pathReport(loaded, node, script, entries, { allowExtra = 3 } = {}) {
+// results adds to each call what the sim answered and the scripted step it stands for.
+export function pathReport(loaded, node, script, entries, { allowExtra = 3, results = false } = {}) {
   const { S, def } = loaded;
   const { steps, marks, ran, notReached, elsewhere } = replaySteps(loaded, node, script, entries, { checks: true });
   const run = S.run(def, node.id, 0, steps);
@@ -338,6 +339,7 @@ export function pathReport(loaded, node, script, entries, { allowExtra = 3 } = {
         const s = m.scripted || (m.moved && m.moved.item);
         return {
           tool: m.call.tool, args: m.call.args, scripted: Boolean(m.scripted),
+          ...(results ? { step: s ? s.at : null, result: answerText(run.events.filter((e) => e.step === m.i)) } : {}),
           ...(m.moved ? { scriptedInTurn: m.moved.turn + 1 } : {}),
           ...(s && differs(s.args, m.call.args).length ? { argsDiffer: differs(s.args, m.call.args) } : {}),
           ...(error ? { error, ...(s && s.error ? { errorScripted: true } : {}) } : {}),
@@ -383,6 +385,54 @@ export function findingOf(loaded, report, entries, { model = null, author = 'age
     ...(reply ? { reply: clip(String(reply), 4000) } : {}),
     distance: report.distance, ...(report.hooksNotRun ? { hooksNotRun: report.hooksNotRun } : {}),
   };
+}
+
+// What a call's events say the agent was told.
+const answerText = (events) => {
+  const ev = events.findLast((e) => e.type === 'tool') || events.findLast((e) => (e.parts || []).some((p) => /tool_result/.test(p.role)));
+  if (!ev) return '';
+  return clip(ev.resultText !== undefined ? String(ev.resultText) : String((ev.parts.findLast((p) => /tool_result/.test(p.role)) || {}).text ?? ''), 6000);
+};
+
+// The run beside the script, message by message, for the test page. Rows are in the order things happened; a scripted
+// call nobody made sits where the script has it. at: the row (or the message) where the run first left the script.
+export function flowOf(loaded, node, entries, { allowExtra = 3 } = {}) {
+  const script = scriptOf(loaded, node);
+  const r = pathReport(loaded, node, script, entries, { allowExtra, results: true });
+  const events = loaded.S.run(loaded.def, node.id).events;
+  const said = (x) => ({ tool: x.tool, args: x.args, result: answerText(events.filter((e) => e.step === x.at)), ...(x.error ? { error: true } : {}) });
+  const d = r.firstDivergence;
+  let extras = 0;
+  const elsewhere = new Set(r.turns.flatMap((t) => t.calls).filter((c) => c.scriptedInTurn).map((c) => c.step));
+  const turns = script.turns.map((turn, t) => {
+    const { ran, calls } = r.turns[t];
+    const scripted = callsOf(turn);
+    const rows = [];
+    let next = 0;
+    const upTo = (end) => {
+      for (; next < end; next++) rows.push({ kind: !ran ? 'not reached' : elsewhere.has(scripted[next].at) ? 'moved' : 'missed', step: scripted[next].at, script: said(scripted[next]) });
+    };
+    for (const c of calls) {
+      const agent = { tool: c.tool, args: c.args, result: c.result, ...(c.error ? { error: true } : {}) };
+      if (c.scripted) {
+        const i = scripted.findIndex((x) => x.at === c.step);
+        upTo(i);
+        rows.push({ kind: c.error && !c.errorScripted ? 'failed' : 'made', step: c.step, script: said(scripted[i]), agent, ...(c.argsDiffer ? { argsDiffer: c.argsDiffer } : {}) });
+        next = i + 1;
+      } else {
+        if (!c.scriptedInTurn) extras += 1;
+        const here = d && d.kind === 'extra' && !c.scriptedInTurn && extras === allowExtra + 1;
+        rows.push({ kind: c.scriptedInTurn ? 'moved' : 'extra', agent, ...(here ? { diverged: true } : {}) });
+      }
+    }
+    upTo(scripted.length);
+    return { prompt: turn.prompt, ran, rows };
+  });
+  if (d && !turns.some((t) => t.rows.some((x) => x.diverged))) {
+    const turn = turns[d.turn - 1];
+    (turn.rows.find((x) => x.script && x.step === d.step) || turn).diverged = true;
+  }
+  return turns;
 }
 
 export function reportText(r) {

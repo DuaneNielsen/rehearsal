@@ -1,0 +1,205 @@
+// The Test tab of the live page: one test per scenario path, and a run beside the script. Talks to tests-api.mjs.
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const replay = window.rehearsalReplay;
+  const { esc } = replay;
+  const LABEL = { 'on script': '✓ on script', wandered: '! wandered', diverged: '✕ diverged', error: 'could not run', 'not run': 'not run', 'requires fixtures': 'requires fixtures', 'needs a spec': 'needs a spec' };
+  const CLASS = { 'on script': 'ok', wandered: 'wandered', diverged: 'diverged', error: 'error', 'not run': 'none', 'requires fixtures': 'reqfix', 'needs a spec': 'nospec' };
+  const ORDER = ['error', 'diverged', 'wandered', 'on script'];
+  const FILTERS = [['results', 'Has results'], ['all', 'All'], ['on script', 'On script'], ['wandered', 'Wandered'], ['diverged', 'Diverged'], ['error', 'Could not run'], ['not run', 'Not run'], ['requires fixtures', 'Requires fixtures'], ['needs a spec', 'Needs a spec']];
+  let data = null;
+  let filter = null;
+  let shown = null; // the run on screen, in full
+  let drawn = ''; // which run the ledger holds, so a refresh does not scroll it
+  let asked = false; // Run all was pressed once: say what it starts
+  let trouble = null; // a request that failed
+
+  const canRun = (t) => ['on script', 'wandered', 'diverged', 'error', 'not run'].includes(t.state);
+  const has = (t) => t.runs.length > 0;
+  const rank = (r) => [ORDER.indexOf(r.result), -(r.distance ? r.distance.missed : 0), -(r.distance ? r.distance.extra : 0)];
+  const worst = (t) => [...t.runs].sort((a, b) => { const [x, y] = [rank(a), rank(b)]; return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; })[0];
+  const badge = (state, active) => (active ? `<span class="t-st running">running, ${active.done} of ${active.of} done</span>` : `<span class="t-st ${CLASS[state]}">${LABEL[state]}</span>`);
+  const fixtures = (t) => (t.state === 'needs a spec' ? '<span class="sub">no spec yet</span>'
+    : !t.needs.length ? '<span class="fx yes">✓ none needed</span>'
+      : `<span class="fx ${t.missing.length ? '' : 'yes'}">${t.missing.length ? '' : '✓ '}${t.needs.length - t.missing.length} of ${t.needs.length} built</span>`);
+  const crumb = (scene) => scene.replace('::', ' › ').replaceAll(' > ', ' › ');
+
+  function where(run) {
+    if (run.error) return esc(run.error.split('\n')[0]);
+    const d = run.firstDivergence;
+    if (!d || run.result === 'on script') return '';
+    const tool = (/^Calls ([^(]+)\(/.exec(d.expected) || [])[1];
+    const name = tool ? `<code>${esc(tool)}</code> ` : 'a call ';
+    const what = { missed: `${name}never called`, extra: 'too many extra calls', moved: `${name}called in another place`, failed: `${name}refused`, check: 'a check failed' }[d.kind];
+    return `message ${d.turn}: ${what}`;
+  }
+
+  function drawTable() {
+    const count = (f) => data.tests.filter((t) => (f === 'all' ? true : f === 'results' ? has(t) || t.active : t.state === f)).length;
+    if (filter === null) filter = count('results') ? 'results' : 'all';
+    $('testTally').innerHTML = FILTERS.filter(([k]) => k === 'all' || k === filter || count(k)).map(([k, label]) => `<button type="button" data-filter="${k}" class="${filter === k ? 'on' : ''}">${label} <b>${count(k)}</b></button>`).join('');
+    let group = null;
+    $('testRows').innerHTML = data.tests.filter((t) => filter === 'all' || (filter === 'results' ? has(t) || t.active : t.state === filter)).map((t) => {
+      const head = t.group === group ? '' : `<tr class="grp"><td colspan="9">${esc(t.group)}</td></tr>`;
+      group = t.group;
+      const w = has(t) && worst(t);
+      const d = w && w.distance;
+      const numbers = w
+        ? `<td class="n">${t.runs.filter((r) => r.result === 'on script').length} of ${t.runs.length}</td>${d ? `<td class="n">${d.made} of ${d.scripted}</td><td class="n ${d.missed ? 'is-bad' : ''}">${d.missed}</td><td class="n ${w.result === 'wandered' ? 'is-warn' : ''}">${d.extra}</td>` : '<td></td><td></td><td></td>'}<td class="where">${where(w)}</td>`
+        : `<td></td><td class="n">${t.calls} scripted</td><td></td><td></td><td></td>`;
+      const why = t.active ? 'Already running' : t.state === 'needs a spec' ? 'Write its fixture spec first' : t.state === 'requires fixtures' ? 'Build its fixtures first' : data.problem || '';
+      return `${head}<tr class="test has" data-test="${t.key}"><td><button type="button" class="name">${esc(t.title)}</button></td><td>${fixtures(t)}</td><td>${badge(t.state, t.active)}</td>${numbers}<td><button type="button" class="run1" data-run-test="${t.key}" ${why ? `disabled title="${esc(why)}"` : ''}>Run</button></td></tr>`;
+    }).join('') || '<tr><td colspan="9" class="sub">No tests here yet.</td></tr>';
+    drawBar();
+  }
+
+  function drawBar() {
+    const ready = data.tests.filter((t) => canRun(t) && !t.active);
+    const busy = data.tests.some((t) => t.active);
+    if (!$('testModel').value && document.activeElement !== $('testModel')) $('testModel').value = data.model;
+    $('testAll').disabled = !ready.length || Boolean(data.problem);
+    $('testStop').hidden = !busy;
+    const runs = Number($('testRuns').value);
+    const note = trouble ? esc(trouble)
+      : asked ? `<span>This starts ${ready.length * runs} agent runs (${ready.length} test${ready.length === 1 ? '' : 's'}, ${runs} each) with ${esc($('testModel').value)}, on your account.</span><button type="button" class="primary" id="testAllYes">Start them</button><button type="button" id="testAllNo">Cancel</button>`
+        : data.note ? esc(data.note) : data.failure ? esc(`The last start failed: ${data.failure}`) : data.problem ? esc(`Tests cannot run here: ${data.problem}`) : '';
+    $('testNote').innerHTML = note;
+    $('testNote').hidden = !note;
+  }
+
+  const oneLine = (args) => { const s = JSON.stringify(args || {}); return s === '{}' ? '' : s.length > 70 ? `${s.slice(0, 70)}…` : s; };
+  const call = (c) => `<button type="button" class="call" aria-expanded="false">${esc(c.tool)} <small>${esc(oneLine(c.args))}</small></button><div class="det" hidden><pre class="part-pre">${esc(JSON.stringify(c.args || {}, null, 2))}</pre><pre class="part-pre console ${c.error ? 't-err' : ''}">${esc(c.result)}</pre></div>`;
+  const KIND = { made: '✓ match', missed: '✕ missed', failed: '✕ refused', extra: '+ extra', moved: '↔ other place', 'not reached': 'not reached' };
+  const absent = { missed: 'never called', moved: 'called in another place', 'not reached': 'the run ended before this' };
+
+  function mark() {
+    const d = shown.report.firstDivergence;
+    const f = shown.finding && replay.finding(shown.finding);
+    const judged = f && { script: 'The script is wrong', instructions: 'The instructions are wrong', cleared: 'Cleared' }[f.verdict];
+    const button = (verdict, label) => `<button type="button" class="scene-btn" data-judge-run="${verdict}">${label}</button>`;
+    return `<div class="divnote"><div class="b"><span class="pill">Diverged here</span> <b>${esc(d.title)}</b><div><b>Script:</b> ${esc(d.expected)}</div><div><b>Agent:</b> ${esc(d.actual)}</div></div>${f ? `<div class="acts">${judged ? `<span>${judged}</span>${button('', 'Undo')}` : button('script', 'Script wrong') + button('instructions', 'Instructions wrong') + button('cleared', 'Clear')}</div>` : ''}</div>`;
+  }
+  const row = (r) => `<div class="row k-${r.kind.replace(' ', '-')} ${r.diverged ? 'div' : ''}"><div class="kind">${KIND[r.kind]}</div><div class="cell">${r.script ? call(r.script) : '<span class="none-here">not here in the script</span>'}</div><div class="cell">${r.agent ? call(r.agent) + (r.argsDiffer ? `<div class="none-here">different ${esc(r.argsDiffer.join(', '))}</div>` : '') : `<span class="none-here">${absent[r.kind]}</span>`}</div>${r.diverged ? mark() : ''}</div>`;
+
+  function drawLedger() {
+    const said = (i) => (shown.messages[i] || {}).reply;
+    const at = shown.report.firstDivergence;
+    $('testLedger').innerHTML = shown.flow.map((t, i) => {
+      let html = `<div class="row msg ${t.diverged ? 'div' : ''}"><div class="kind">Message ${i + 1}</div><div class="cell"><div class="screen">&gt; ${esc(t.prompt)}</div></div>${t.diverged ? mark() : ''}</div>`;
+      let extras = [];
+      const flush = () => {
+        const rest = extras.length > 4 ? extras.splice(2) : [];
+        html += extras.map(row).join('');
+        if (rest.length) html += `<button type="button" class="foldx">+ ${rest.length} more extra calls: ${esc([...new Set(rest.map((x) => x.agent.tool))].slice(0, 6).join(', '))}</button><div hidden>${rest.map(row).join('')}</div>`;
+        extras = [];
+      };
+      for (const r of t.rows) {
+        if (r.kind === 'extra' && !r.diverged) extras.push(r);
+        else { flush(); html += row(r); }
+      }
+      flush();
+      if (said(i)) html += `<div class="row msg"><div class="kind">Reply</div><div class="reply"><details ${at && at.turn === i + 1 ? 'open' : ''}><summary>What the agent said</summary><div class="finding-reply">${esc(said(i))}</div></details></div></div>`;
+      return html;
+    }).join('');
+  }
+  function toDivergence() {
+    const box = $('testScroll');
+    const el = $('testLedger').querySelector('.div');
+    box.scrollTop = el ? box.scrollTop + el.getBoundingClientRect().top - box.getBoundingClientRect().top - 90 : 0;
+  }
+
+  async function drawFlow(key, id) {
+    const t = data.tests.find((x) => x.key === key);
+    if (!t) { location.hash = '#test'; return; }
+    const pick = t.runs.find((r) => r.id === id) || (has(t) ? worst(t) : null);
+    const list = data.tests.filter((x) => has(x) || x.state === 'requires fixtures' || x === t);
+    const order = (x) => (has(x) ? ORDER.indexOf(worst(x).result) : 9);
+    const tag = (x) => {
+      if (!has(x)) return [x.state === 'requires fixtures' ? 'nb' : '', LABEL[x.state]];
+      const w = worst(x);
+      if (w.result === 'error') return ['needs_change', 'could not run'];
+      if (w.result === 'on script') return ['approved', '✓'];
+      return w.result === 'wandered' ? ['changed', `${w.distance.extra} extra`] : ['needs_change', w.distance.missed ? `${w.distance.missed} missed` : 'diverged'];
+    };
+    $('testRail').innerHTML = [...list].sort((a, b) => order(a) - order(b)).map((x) => { const [cls, text] = tag(x); return `<button type="button" class="node ${x === t ? 'on' : ''}" data-test="${x.key}"><span class="ntitle">${esc(x.title)}</span><span class="rbadge ${cls}">${esc(text)}</span></button>`; }).join('');
+    $('testNeeds').innerHTML = `<b>What this scene assumes is in place</b> ${fixtures(t)}${replay.needsHTML({ specified: t.state !== 'needs a spec', list: t.needs })}`;
+    $('testRunPick').innerHTML = t.runs.length > 1 ? t.runs.map((r, i) => `<button type="button" data-pick="${r.id}" class="${r === pick ? 'on' : ''}">Run ${i + 1}</button>`).join('') : '';
+    $('testState').innerHTML = badge(pick ? pick.result : t.state, t.active);
+    const d = pick && pick.distance;
+    $('testPath').textContent = crumb(t.scene) + (pick ? ` · ${pick.model}, ${pick.started.slice(0, 16).replace('T', ' ')} UTC${pick.costUsd ? `, $${pick.costUsd.toFixed(2)}` : ''}` : '');
+    $('testDistance').textContent = d ? `${d.made} of ${d.scripted} made · ${d.missed} missed · ${d.extra} extra${d.moved ? ` · ${d.moved} in another place` : ''}` : pick ? '' : `${t.calls} scripted calls`;
+    $('testRun1').disabled = !canRun(t) || Boolean(t.active) || Boolean(data.problem);
+    $('testRun1').dataset.runTest = t.key;
+    $('testToDiv').hidden = !(pick && pick.firstDivergence);
+    $('testToScene').hidden = !pick;
+    $('testError').hidden = !(pick && pick.error);
+    $('testError').textContent = pick && pick.error ? `This run could not finish, so it says nothing about the script. ${pick.error}` : '';
+    $('testCols').hidden = !pick || Boolean(pick.error && !pick.distance);
+    $('testScroll').hidden = $('testCols').hidden;
+    if (!pick) { shown = null; drawn = ''; $('testLedger').innerHTML = ''; return; }
+    if (!shown || shown.id !== pick.id) {
+      const res = await fetch(`/api/tests/runs/${t.key}/${pick.id}`);
+      const full = await res.json();
+      if (route()[1] !== key) return; // moved on while it loaded
+      if (!res.ok) { $('testError').textContent = full.error; $('testError').hidden = false; return; }
+      shown = full;
+    }
+    if (shown.flow) drawLedger(); else $('testLedger').innerHTML = '';
+    if (drawn !== shown.id) { drawn = shown.id; toDivergence(); }
+  }
+
+  const route = () => location.hash.slice(1).split('/');
+  function draw() {
+    const [view, key, id] = route();
+    if (view !== 'test' || !data) return;
+    $('testTable').hidden = Boolean(key);
+    $('testFlow').hidden = !key;
+    if (key) drawFlow(key, id).catch((err) => { $('testError').textContent = `Could not load the run: ${err.message}`; $('testError').hidden = false; });
+    else { drawn = ''; drawTable(); }
+  }
+  async function load() {
+    try {
+      const res = await fetch('/api/tests');
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error);
+      data = body;
+      draw();
+    } catch (err) {
+      $('testNote').textContent = `Could not list the tests: ${err.message}`;
+      $('testNote').hidden = false;
+    }
+  }
+  async function send(what, body) {
+    asked = false;
+    trouble = null;
+    try {
+      const res = await fetch(`/api/tests/${what}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
+      if (!res.ok) throw new Error((await res.json()).error);
+    } catch (err) { trouble = `Could not ${what}: ${err.message}`; }
+    await load();
+  }
+  const start = (tests) => send('start', { scenes: tests.map((t) => t.scene), runs: Number($('testRuns').value), model: $('testModel').value.trim() || undefined });
+
+  $('viewTest').addEventListener('click', (e) => {
+    const on = (sel) => e.target.closest(sel);
+    let x;
+    if ((x = on('[data-filter]'))) { filter = x.dataset.filter; drawTable(); return; }
+    if ((x = on('[data-run-test]'))) { if (!x.disabled) start([data.tests.find((t) => t.key === x.dataset.runTest)]); return; }
+    if (on('#testAll')) { asked = true; drawBar(); return; }
+    if (on('#testAllYes')) { start(data.tests.filter((t) => canRun(t) && !t.active)); return; }
+    if (on('#testAllNo')) { asked = false; drawBar(); return; }
+    if (on('#testStop')) { send('stop'); return; }
+    if (on('#testBack')) { location.hash = '#test'; return; }
+    if (on('#testToDiv')) { toDivergence(); return; }
+    if (on('#testToScene')) { if (shown) replay.show(shown.scene, shown.finding, `${route()[1]}/${shown.id}`); return; }
+    if ((x = on('[data-pick]'))) { location.hash = `#test/${route()[1]}/${x.dataset.pick}`; return; }
+    if ((x = on('[data-judge-run]'))) { replay.judgeFinding(shown.finding, x.dataset.judgeRun); return; }
+    if ((x = on('.call'))) { const d = x.nextElementSibling; d.hidden = !d.hidden; x.setAttribute('aria-expanded', String(!d.hidden)); return; }
+    if ((x = on('.foldx'))) { x.nextElementSibling.hidden = false; x.remove(); return; }
+    if ((x = on('[data-test]'))) location.hash = `#test/${x.dataset.test}`;
+  });
+  $('testRuns').addEventListener('change', () => { if (data) drawBar(); });
+  window.addEventListener('hashchange', draw);
+  window.rehearsalTests = { load, redraw: () => { if (shown && drawn) draw(); }, needsOf: (scene) => { const t = data && data.tests.find((x) => x.scene === scene); return t && t.needs.length ? t.needs : null; } };
+  load();
+})();

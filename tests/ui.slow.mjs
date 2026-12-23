@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -1044,4 +1044,90 @@ test('an agent finding shows on the step it left the script at, apart from the o
     await srv.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('the Test tab: what can run, a run beside the script at the place it left it, the same place on the scenario, and back', { skip, timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-test-'));
+  const simPath = join(dir, 't.sim.js');
+  writeFileSync(simPath, [
+    'const { start, stop, say, user, call } = AgentSim.steps; const scene = AgentSim.scene;',
+    "AgentSim.define({ name: 't', server: 'x', requirements: { A: 'a' }, worlds: { W: () => ({}) }, tools: { ping: { doc: 'p', implements: ['A'], run: () => ({ ok: true }) }, pong: { doc: 'p', implements: ['A'], run: () => ({ ok: true }) } },",
+    "  scenes: { W: [scene('Root', [start('s')], [",
+    "    scene('Ready', [user('one'), call('ping', {}), call('pong', {}), say('hi'), stop()], [], { needs: { box: 'A <b>box</b>' } }),",
+    "    scene('Waiting', [user('two'), call('ping', {}), stop()], [], { needs: { box: 'A box', lid: 'Its lid' } }),",
+    "    scene('Unwritten', [user('three'), call('ping', {}), stop()]),",
+    '  ])] } });',
+  ].join('\n'), 'utf8');
+  writeFileSync(join(dir, 't.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default { agent: standIn({ one: [['ping', {}]] }), fixtures: { box: async () => {} } };\n`);
+  mkdirSync(join(dir, 'fake/vms'), { recursive: true });
+  const env = { REHEARSAL_SMOLVM: join(ROOT, 'tests/helpers/fake-smolvm.mjs'), FAKE_SMOLVM_DIR: join(dir, 'fake'), REHEARSAL_CACHE: join(dir, 'cache') };
+  Object.assign(process.env, env);
+  const srv = await startServer({ simPath, port: 0 });
+  const { send, evaluate, errors, close } = await openChrome();
+  const click = (sel) => evaluate(`document.querySelector(${JSON.stringify(sel)}).click()`);
+  const has = (sel) => evaluate(`!!document.querySelector(${JSON.stringify(sel)})`);
+  const text = (sel) => evaluate(`document.querySelector(${JSON.stringify(sel)}).textContent`);
+  const rows = () => evaluate("[...document.querySelectorAll('#testRows tr.test')].map((r) => [r.querySelector('.name').textContent, r.children[1].textContent, r.children[2].textContent, r.querySelector('.run1').disabled])");
+  const inView = (sel, box) => evaluate(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); const s = document.getElementById('${box}').getBoundingClientRect(); return r.height > 0 && r.top >= s.top && r.top < s.bottom; })()`);
+  try {
+    await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 700, deviceScaleFactor: 1, mobile: false });
+    await send('Page.navigate', { url: `${srv.url}/#test` });
+    await waitFor(() => has('#testRows tr.test'), 'the table');
+    assert.deepEqual(await rows(), [
+      ['Ready', '✓ 1 of 1 built', 'not run', false],
+      ['Waiting', '1 of 2 built', 'requires fixtures', true],
+      ['Unwritten', 'no spec yet', 'needs a spec', true],
+    ]);
+    // Run all says what it is about to start, and Cancel starts nothing.
+    await click('#testAll');
+    assert.match(await text('#testNote'), /starts 3 agent runs \(1 test, 3 each\)/);
+    await click('#testAllNo');
+    assert.deepEqual(readdirSync(join(dir, 'fake/vms')), []);
+    // What a scene needs, and what is still to build.
+    await evaluate("[...document.querySelectorAll('#testRows .name')].find((b) => b.textContent === 'Waiting').click()");
+    await waitFor(() => evaluate("document.getElementById('testNeeds').textContent.includes('Its lid')"), 'the fixture spec');
+    assert.match(await text('#testNeeds'), /box ✓ built.*lid to build/);
+    assert.equal(await evaluate("document.getElementById('testRun1').disabled"), true);
+    await click('#testBack');
+    await waitFor(() => evaluate("!document.getElementById('testTable').hidden"), 'the table again');
+    await evaluate("document.getElementById('testRuns').value = '1'");
+    await click('#testRows .run1');
+    await waitFor(() => evaluate("document.querySelector('#testRows .t-st').textContent === '✕ diverged'"), 'the result', 30000);
+    assert.match(await text('#testRows tr.test'), /message 1: pong never called/);
+    // One run, already at the place it left the script.
+    await click('#testRows .name');
+    await waitFor(() => has('#testLedger .row.div'), 'the divergence');
+    assert.equal(await inView('#testLedger .row.div', 'testScroll'), true);
+    assert.match(await text('#testLedger .row.div'), /missed.*pong.*never called.*Diverged here/s);
+    assert.equal(await evaluate("document.querySelector('#testNeeds b b')"), null, 'markup in a spec stays text');
+    // The same place on the scenario, and back.
+    await click('#testToScene');
+    await waitFor(() => has('#rows [data-finding]'), 'the finding on the scenario');
+    assert.equal(await evaluate('location.hash'), '#replay');
+    assert.equal(await inView('#rows [data-finding]', 'scroller'), true);
+    await click('#rows [data-needs]');
+    assert.match(await text('#rows .fxspec'), /box ✓ built/);
+    await click('#backToTest');
+    await waitFor(() => evaluate("!document.getElementById('testFlow').hidden && !!document.querySelector('#testLedger .row.div')"), 'the run again');
+    // A verdict given here is the one the scenario shows.
+    await click('#testLedger [data-judge-run=instructions]');
+    await waitFor(() => evaluate("document.querySelector('.divnote').textContent.includes('The instructions are wrong')"), 'the verdict');
+    assert.deepEqual(readFindings(simPath).map((f) => f.verdict), ['instructions']);
+    assert.deepEqual(errors, [], 'console errors: ' + errors.join('\n'));
+  } finally {
+    await close();
+    await srv.close();
+    for (const k of Object.keys(env)) delete process.env[k];
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a page built to a file has no Test tab', { skip, timeout: 60000 }, async () => {
+  const { send, evaluate, errors, close } = await openChrome();
+  try {
+    await send('Page.navigate', { url: `${pathToFileURL(PAGE)}#test` });
+    await waitFor(() => evaluate("!!document.querySelector('#rows .row')"), 'the replay');
+    assert.equal(await evaluate("getComputedStyle(document.getElementById('tabTest')).display + document.getElementById('viewTest').hidden"), 'nonetrue');
+    assert.deepEqual(errors, []);
+  } finally { await close(); }
 });

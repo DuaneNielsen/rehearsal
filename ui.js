@@ -151,10 +151,23 @@
       <div><strong>Agent:</strong> <span>${esc(f.actual)}</span></div>
       ${f.reply ? `<details><summary>What the agent replied</summary><div class="finding-reply">${esc(f.reply)}</div></details>` : ''}
       ${facts.map((x) => `<div class="finding-meta">${esc(x)}</div>`).join('')}
-    </div><span class="note-actions">${judged
+    </div><span class="note-actions">${isLive && f.test ? `<button type="button" class="scene-btn" data-open-test="${esc(`${f.test.scene}/${f.test.run}`)}">Open the test →</button>` : ''}${judged
       ? `<span>${judged}</span>${judge('', 'Undo', 'Take back this verdict')}`
       : judge('script', 'Script wrong', 'The agent was right to go another way: the script needs changing') + judge('instructions', 'Instructions wrong', 'The agent got lost: the tool descriptions or skill need changing')}${judge('cleared', 'Clear', 'Take this finding off the page')}</span></div>`;
   }
+  // What a scene needs around a real agent, as the test page and the replay both show it. built: which of them have
+  // set-up code; only the live server knows that.
+  function needsHTML({ specified, list }) {
+    if (!specified) return '<div class="sub">Nobody has written what this scene needs yet.</div>';
+    if (!list.length) return '<div class="sub">The spec says this scene needs nothing beyond the simulated tools.</div>';
+    const groups = new Map();
+    for (const n of list) {
+      const key = n.own ? 'Only this scene' : n.from === null ? 'Shared, from the whole sim' : `Shared, from “${n.from}”`;
+      groups.set(key, [...(groups.get(key) || []), n]);
+    }
+    return [...groups].map(([title, ns]) => `<h4>${esc(title)}</h4><ul>${ns.map((n) => `<li><code>${esc(n.name)}</code>${n.built === undefined ? '' : n.built ? ' <span class="fx yes">✓ built</span>' : ' <span class="fx no">to build</span>'}<div>${esc(n.text)}</div></li>`).join('')}</ul>`).join('');
+  }
+
   const findingBanners = (ownerScene, ev) => (ev.live ? '' : findingsOn(ownerScene).filter((f) => f.step === ev.step && f.type === ev.type).map(findingHTML).join(''));
 
   // One whose step is no longer on the path shows under its scene's title, so none is ever invisible.
@@ -177,6 +190,7 @@
       findings = body;
       $('reloadError').hidden = true;
       render(false);
+      if (window.rehearsalTests) window.rehearsalTests.redraw();
     } catch (err) {
       $('reloadError').textContent = `Could not save the verdict: ${err.message}`;
       $('reloadError').hidden = false;
@@ -920,6 +934,20 @@
     else sc.scrollTop = sc.scrollHeight;
   }
 
+  // On the selected scene only: what an agent given it would need.
+  let needsOpen = false;
+  function needsButton(n) {
+    if (!n || n !== node) return '';
+    const { specified, list } = S.needsOf(def, n);
+    if (!specified || !list.length) return '';
+    return `<button type="button" class="scene-btn" data-needs aria-expanded="${needsOpen}">${needsOpen ? 'Hide' : 'View'} fixture spec</button>`;
+  }
+  function needsPanel(n) {
+    if (!needsOpen || !needsButton(n)) return '';
+    const known = window.rehearsalTests && window.rehearsalTests.needsOf(n.pathKey);
+    return `<div class="fxspec"><b>What this scene assumes is in place</b>${needsHTML(known ? { specified: true, list: known } : S.needsOf(def, n))}</div>`;
+  }
+
   function rowHTML(ev) {
     const liveTag = ev.live ? '<span class="live">live</span>' : '';
     if (ev.type === 'scene') {
@@ -933,7 +961,7 @@
         ? `<span class="scene-actions"><span class="scene-ok">✓ Approved</span><button type="button" class="scene-btn" data-undo-node="${n.id}" title="Take back this approval">Undo</button>${folded ? '' : `<button type="button" class="scene-btn" data-fold-node="${n.id}" aria-expanded="true">Hide</button>`}</span>`
         : st === 'needs_review' || st === 'changed' ? '<span class="scene-actions"><span class="sub">changed since it was approved</span></span>' : '';
       const sceneWarn = ((A && A.sceneWarnings) || {})[ev.node] || [];
-      return `${fork}<div class="row band scene" data-scene="${ev.node}"><span>${ev.node === node.id ? '<span class="pill">Selected scene</span>' : ''}${esc(ev.title)}</span>${state}${sceneWarn.map((w) => `<div class="warn" data-scene-warn="${ev.node}">⚠ ${esc(w)}</div>`).join('')}${folded ? '' : sceneNoteHTML(n)}</div>${folded || !n ? '' : strayFindingsHTML(n)}`;
+      return `${fork}<div class="row band scene" data-scene="${ev.node}"><span>${ev.node === node.id ? '<span class="pill">Selected scene</span>' : ''}${esc(ev.title)}</span>${state}${needsButton(n)}${sceneWarn.map((w) => `<div class="warn" data-scene-warn="${ev.node}">⚠ ${esc(w)}</div>`).join('')}${folded ? '' : sceneNoteHTML(n)}</div>${needsPanel(n)}${folded || !n ? '' : strayFindingsHTML(n)}`;
     }
     if (ev.type === 'note') return `<div class="row band note">${liveTag}<span class="pill">✦ note</span><span class="note-body">${fmtNote(ev.text)}</span></div>`;
     if (ev.type === 'goto') {
@@ -2017,6 +2045,16 @@
       });
       return;
     }
+    if (e.target.closest('[data-needs]')) {
+      needsOpen = !needsOpen;
+      render(false);
+      return;
+    }
+    const opens = e.target.closest('[data-open-test]');
+    if (opens) {
+      location.hash = `#test/${opens.dataset.openTest}`;
+      return;
+    }
     const verdict = e.target.closest('[data-judge]');
     if (verdict) {
       judgeFinding(verdict.dataset.judge, verdict.dataset.verdict);
@@ -2155,9 +2193,10 @@
     const tools = !isRecordMode && location.hash === '#tools';
     const api = !isRecordMode && hasApi && location.hash === '#api';
     const protocol = !isRecordMode && location.hash === '#protocol';
+    const test = isLive && !isRecordMode && /^#test\b/.test(location.hash);
     const demo = location.hash === '#demo' || isRecordMode;
     $('tabIntent').className = intent ? 'tab on' : 'tab';
-    $('tabReplay').className = (!intent && !demo && !tools && !api && !protocol) ? 'tab on' : 'tab';
+    $('tabReplay').className = (!intent && !demo && !tools && !api && !protocol && !test) ? 'tab on' : 'tab';
     $('tabDemo').className = demo ? 'tab on' : 'tab';
     $('tabTools').className = tools ? 'tab on' : 'tab';
     if ($('tabApi')) {
@@ -2165,11 +2204,14 @@
       $('tabApi').className = api ? 'tab on' : 'tab';
     }
     $('tabProtocol').className = protocol ? 'tab on' : 'tab';
+    $('tabTest').hidden = !isLive;
+    $('tabTest').className = test ? 'tab on' : 'tab';
+    $('viewTest').hidden = !test;
     $('viewIntent').hidden = !intent;
     $('viewTools').hidden = !tools;
     if ($('viewApi')) $('viewApi').hidden = !api;
     $('viewProtocol').hidden = !protocol;
-    $('viewReplay').hidden = intent || tools || api || protocol;
+    $('viewReplay').hidden = intent || tools || api || protocol || test;
     document.body.classList.toggle('is-intent', intent);
     document.body.classList.toggle('is-protocol', protocol);
     const main = document.querySelector('.main');
@@ -2178,9 +2220,32 @@
     if (enteringDemo && leaf && pos >= total()) pos = 0;
     const recBtn = $('btnRecordMp4');
     if (recBtn) recBtn.hidden = !(demo && isLive && !isRecordMode);
-    if (leaf && !intent && !tools && !api && !protocol) render(false);
+    if (leaf && !intent && !tools && !api && !protocol && !test) render(false);
   }
   window.addEventListener('hashchange', view);
+  // For the test page (tests-tab.js): one run's finding, judging it, and showing it on the scenario.
+  window.rehearsalReplay = {
+    esc,
+    needsHTML,
+    judgeFinding,
+    finding: (id) => findings.find((f) => f.id === id),
+    show(scene, id, back) {
+      const n = ns.find((x) => x.pathKey === scene);
+      if (!n) return;
+      const f = findings.find((x) => x.id === id);
+      if (f) foldChoice.set(f.scene, false);
+      const away = location.hash !== '#replay';
+      if (away) history.pushState(null, '', '#replay');
+      view();
+      select(n.id);
+      if (f) { foldChoice.set(f.scene, false); render(false); }
+      $('backToTest').hidden = false;
+      $('backToTest').dataset.to = back;
+      const row = $('rows').querySelector(`[data-finding="${id}"]`);
+      if (row) showNote(row);
+    },
+  };
+  $('backToTest').addEventListener('click', (e) => { location.hash = `#test/${e.currentTarget.dataset.to}`; e.currentTarget.hidden = true; });
   $('prev').addEventListener('click', () => { halt(); go(pos - 1); });
   $('next').addEventListener('click', () => { halt(); go(pos + 1); });
   $('first').addEventListener('click', () => { halt(); go(0); });
@@ -2275,7 +2340,8 @@
     const redraw = () => { if (timer || typeTimer) renderTree(); else render(false); };
     fetch('/api/findings').then((r) => (r.ok ? r.json() : [])).then((list) => { findings = list; redraw(); }).catch(() => {});
     const es = new EventSource('/events');
-    es.addEventListener('findings', (ev) => { findings = JSON.parse(ev.data); redraw(); });
+    es.addEventListener('findings', (ev) => { findings = JSON.parse(ev.data); redraw(); if (window.rehearsalTests) window.rehearsalTests.redraw(); });
+    es.addEventListener('tests', () => window.rehearsalTests.load());
     es.addEventListener('reload', (ev) => {
       const payload = JSON.parse(ev.data);
       // A save already applied this version: replaying it would drop the new scene's selection.

@@ -42,6 +42,13 @@ export function addFinding(simPath, finding) {
   return saved;
 }
 
+// A test that runs again replaces what its earlier runs left, except what somebody has already judged.
+export function dropFindings(simPath, stale) {
+  const all = readFindings(simPath);
+  const kept = all.filter((f) => f.verdict || !stale(f));
+  return kept.length === all.length ? all : writeFindings(simPath, kept);
+}
+
 export function judgeFinding(simPath, id, verdict, by) {
   if (verdict !== null && !VERDICTS.includes(verdict)) throw new Error(`verdict must be one of ${VERDICTS.join(', ')}, or null to take it back`);
   const all = readFindings(simPath);
