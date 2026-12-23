@@ -80,6 +80,7 @@ Run `npx rehearsal <command> <file.sim.js>` to check a design or share it with t
 | `spec` | A folder of Markdown specs and JSON unit cases, one per tool and world. |
 | `export` | A deterministic JSON description of the simulation. |
 | `prompts`, `play`, `path` | A [test with a real agent](docs/reference.md#testing-with-a-real-agent): your sim answers its tool calls, and a report shows whether it stayed on the path. |
+| `test` | [Real agent runs](docs/reference.md#testing-with-a-real-agent) of each scenario, every run in a fresh small VM, scored against the script. Requires smolvm. |
 | `record` | An MP4 of the demo. Requires Chrome and FFmpeg. |
 
 ## Explore further

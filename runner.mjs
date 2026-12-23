@@ -1,0 +1,234 @@
+#!/usr/bin/env node
+// Runs a real agent through the paths of a sim, each run in a fresh small VM, and keeps what it did.
+//   node runner.mjs <file.sim.js>                                        list the tests and their last results; runs nothing
+//   node runner.mjs <file.sim.js> --scene S | --all [--runs 3] [--model M] [--parallel 2] [--allow-extra 3]
+//        [--budget USD] [--timeout MINUTES] [--rebuild-image] [--format json]
+// The sim, and so the script, stays on this side: the agent reaches the simulated tools through a socket. Runs are kept
+// in <name>.runs/ beside the sim. Settings, such as another agent, go in <name>.tests.mjs beside it.
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createPlayer, findScene, pathReport, promptCases, readJournal, scriptOf, startTurn } from './agent.mjs';
+import { loadSim, readReview } from './build.mjs';
+import { ensureImage, HOME, removeAll, startMachine, USER, vmVersion } from './vm.mjs';
+
+const GUEST = '/opt/rehearsal';
+const SOCKET = '/run/rehearsal.sock';
+const WORK = `${HOME}/work`;
+export const DEFAULT_MODEL = 'claude-sonnet-5';
+
+// The agent's MCP server: a pipe to the player outside the machine.
+const BRIDGE = `const s = require('node:net').connect(process.argv[2]);
+process.stdin.pipe(s);
+s.pipe(process.stdout);
+s.on('error', (e) => { console.error(e.message); process.exit(1); });
+s.on('close', () => process.exit(0));
+`;
+
+// How an agent is installed, started and read. A sim's settings may replace any of it.
+const claude = {
+  name: 'claude',
+  base: 'node:24-slim',
+  setup: [
+    'apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates procps',
+    'npm install -g --no-fund --no-audit @anthropic-ai/claude-code',
+  ],
+  hosts: ['api.anthropic.com'],
+  credentials: () => {
+    const env = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'].find((k) => process.env[k]);
+    if (!env) throw new Error('set CLAUDE_CODE_OAUTH_TOKEN (from "claude setup-token") or ANTHROPIC_API_KEY; the agent only ever sees a placeholder for it');
+    return [{ name: 'claude', env, host: 'api.anthropic.com' }];
+  },
+  version: ['claude', '--version'],
+  // One user message. The same machine and folder carry the conversation on.
+  command: ({ prompt, model, turn, mcpConfig, budget }) => ['claude', '-p', '--model', model, '--output-format', 'json',
+    '--mcp-config', mcpConfig, '--strict-mcp-config', '--setting-sources', '', '--dangerously-skip-permissions',
+    ...(budget ? ['--max-budget-usd', String(budget)] : []), ...(turn > 1 ? ['--continue'] : []), '--', prompt],
+  read: (stdout) => {
+    const r = JSON.parse(stdout);
+    return { reply: String(r.result ?? ''), costUsd: r.total_cost_usd ?? null, ...(r.is_error ? { error: String(r.result || r.subtype || 'the agent reported an error') } : {}) };
+  },
+};
+
+export const settingsPath = (simPath) => resolve(simPath).replace(/(\.sim)?\.m?js$/, '.tests.mjs');
+export const runsDir = (simPath) => resolve(simPath).replace(/(\.sim)?\.m?js$/, '.runs');
+export async function loadSettings(simPath) {
+  const file = settingsPath(simPath);
+  const own = existsSync(file) ? (await import(pathToFileURL(file).href)).default || {} : {};
+  return { ...own, agent: { ...claude, ...own.agent } };
+}
+
+const sceneKey = (scene) => createHash('sha256').update(scene).digest('hex').slice(0, 12);
+
+// on script: every scripted call made and none refused. wandered: that, with more extra calls than allowed.
+export function resultOf(report, allowExtra = 3) {
+  const refused = report.turns.some((t) => t.calls.some((c) => (c.scripted || c.scriptedInTurn) && c.error && !c.errorScripted));
+  const failed = !report.unplayed && report.checks.some((c) => c.status === 'fail'); // with steps nobody could play, a failed check says nothing
+  if (report.distance.missed || refused || failed || report.turns.some((t) => !t.ran)) return 'diverged';
+  return report.distance.extra > allowExtra ? 'wandered' : 'on script';
+}
+const RANK = ['on script', 'wandered', 'diverged', 'error'];
+export const worst = (runs) => runs.reduce((w, r) => (RANK.indexOf(r.result) > RANK.indexOf(w) ? r.result : w), 'on script');
+
+// Every kept run, by scene, oldest first. One made with another version of the sim is marked stale.
+export function readRuns(simPath, sha256) {
+  const dir = runsDir(simPath);
+  const out = {};
+  if (!existsSync(dir)) return out;
+  for (const scene of readdirSync(dir)) {
+    for (const id of readdirSync(join(dir, scene)).sort()) {
+      const file = join(dir, scene, id, 'run.json');
+      if (!existsSync(file)) continue; // still running, or cut off
+      const run = JSON.parse(readFileSync(file, 'utf8'));
+      (out[run.scene] ||= []).push({ ...run, stale: run.sim_sha256 !== sha256 });
+    }
+  }
+  return out;
+}
+
+// The simulated tools on a socket: each connection is one MCP client speaking JSON lines.
+function serveTools(handle, path) {
+  const server = createServer((socket) => {
+    socket.on('error', () => {});
+    createInterface({ input: socket, crlfDelay: Infinity }).on('line', (line) => {
+      if (!line.trim()) return;
+      let out;
+      try { out = handle(JSON.parse(line)); } catch (err) { out = { jsonrpc: '2.0', id: null, error: { code: -32700, message: String(err.message || err) } }; }
+      if (out && socket.writable) socket.write(`${JSON.stringify(out)}\n`);
+    });
+  });
+  return new Promise((done, fail) => { server.once('error', fail); server.listen(path, () => done(server)); });
+}
+
+async function runOnce(loaded, simPath, node, { agent, image, model, allowExtra, budget, timeoutMs }) {
+  const started = new Date();
+  const id = `${started.toISOString().replace(/[-:]/g, '').replace(/\..*/, '')}-${randomBytes(3).toString('hex')}`;
+  const dir = join(runsDir(simPath), sceneKey(node.pathKey), id);
+  const journal = join(dir, 'journal.jsonl');
+  mkdirSync(dir, { recursive: true });
+  const tmp = mkdtempSync(join(tmpdir(), 'rehearsal-'));
+  const messages = [];
+  let agentVersion = null;
+  let error = null;
+  let server;
+  let machine;
+  try {
+    const sock = join(tmp, 's');
+    server = await serveTools(createPlayer(loaded, node, journal), sock);
+    machine = await startMachine({ name: `rehearsal-${id.toLowerCase()}`, image, hosts: agent.hosts, credentials: agent.credentials ? agent.credentials() : [], sockets: [{ host: sock, guest: SOCKET }] });
+    const ready = await machine.exec(['sh', '-c', `mkdir -p ${GUEST} ${WORK} && chown ${USER} ${WORK}`]);
+    if (ready.code !== 0) throw new Error(`preparing the machine failed: ${ready.stderr.trim()}`);
+    const mcp = { mcpServers: { [loaded.def.server]: { command: 'node', args: [`${GUEST}/bridge.cjs`, SOCKET] } } };
+    for (const [name, text] of [['bridge.cjs', BRIDGE], ['mcp.json', JSON.stringify(mcp)]]) {
+      writeFileSync(join(tmp, name), text);
+      await machine.copyIn(join(tmp, name), `${GUEST}/${name}`);
+    }
+    const as = { user: USER, cwd: WORK };
+    if (agent.version) agentVersion = (await machine.exec(agent.version, as)).stdout.trim() || null;
+    for (;;) {
+      const next = startTurn(loaded, node, journal);
+      if (next.done) break;
+      const t0 = Date.now();
+      const r = await machine.exec(agent.command({ prompt: next.prompt, model, turn: next.turn, mcpConfig: `${GUEST}/mcp.json`, budget }), { ...as, timeoutMs });
+      let said = {};
+      try { said = agent.read ? agent.read(r.stdout) : { reply: r.stdout.trim() }; } catch { /* no readable answer: the exit code says why */ }
+      messages.push({ prompt: next.prompt, reply: said.reply ?? r.stdout.trim(), ms: Date.now() - t0, ...(said.costUsd == null ? {} : { costUsd: said.costUsd }) });
+      const why = said.error || (r.timedOut || r.code === 124 ? 'timed out' : r.code !== 0 ? `exit ${r.code}: ${(r.stderr.trim() || r.stdout.trim()).split('\n').slice(-4).join('\n')}` : null);
+      if (why) throw new Error(`message ${next.turn}: ${why}`);
+    }
+  } catch (err) { error = String(err.message || err); } finally {
+    if (machine) await machine.stop();
+    if (server) server.close();
+    rmSync(tmp, { recursive: true, force: true });
+  }
+  const entries = readJournal(journal);
+  const report = entries.length ? pathReport(loaded, node, scriptOf(loaded, node), entries, { allowExtra }) : null;
+  const run = {
+    id, scene: node.pathKey, title: node.title, sim_sha256: loaded.sha256, agent: agent.name || 'agent', agentVersion, model,
+    started: started.toISOString(), ms: Date.now() - started, allowExtra,
+    // An agent that could not start or finish is not one that left the script.
+    result: error ? 'error' : resultOf(report, allowExtra), ...(error ? { error } : {}), messages, ...(report ? { report } : {}),
+  };
+  writeFileSync(join(dir, 'run.json'), `${JSON.stringify(run, null, 2)}\n`);
+  return run;
+}
+
+// onEvent gets { type: 'image' | 'start' | 'end', ... } as things happen.
+export async function runTests(simPath, { scenes, runs = 3, model, parallel = 2, allowExtra = 3, budget = null, timeoutMs = 600_000, rebuild = false, onEvent = () => {} }) {
+  const loaded = loadSim(simPath);
+  const settings = await loadSettings(simPath);
+  const { agent } = settings;
+  const nodes = scenes.map((s) => findScene(loaded, s));
+  await vmVersion();
+  if (agent.credentials) agent.credentials(); // refuse before building anything
+  const image = await ensureImage({ base: agent.base, setup: agent.setup }, { rebuild, onBuild: (base) => onEvent({ type: 'image', base }) });
+  const opts = { agent, image, model: model || settings.model || DEFAULT_MODEL, allowExtra, budget, timeoutMs };
+  const queue = nodes.flatMap((node) => Array.from({ length: runs }, (_, i) => ({ node, n: i + 1 })));
+  const done = [];
+  const worker = async () => {
+    for (let job = queue.shift(); job; job = queue.shift()) {
+      onEvent({ type: 'start', scene: job.node.pathKey, title: job.node.title, n: job.n, runs });
+      const run = await runOnce(loaded, simPath, job.node, opts);
+      done.push(run);
+      onEvent({ type: 'end', scene: job.node.pathKey, title: job.node.title, n: job.n, runs, run });
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(parallel, queue.length)) }, worker));
+  return done;
+}
+
+const secs = (ms) => `${Math.round(ms / 1000)}s`;
+export function runText(run) {
+  const d = run.report && run.report.distance;
+  const f = run.report && run.report.firstDivergence;
+  return [run.result, d && `${d.made} of ${d.scripted} scripted calls made, ${d.missed} missed, ${d.extra} extra`, secs(run.ms),
+    run.error ? run.error : f && run.result !== 'on script' ? `left the script in message ${f.turn}: ${f.title.toLowerCase()}` : null].filter(Boolean).join('; ');
+}
+
+async function main(argv) {
+  const value = (flag) => { const i = argv.indexOf(flag); return i < 0 ? undefined : argv[i + 1]; };
+  const number = (flag, otherwise, { min = 1, whole = true } = {}) => {
+    if (!argv.includes(flag)) return otherwise;
+    const n = Number(value(flag));
+    if (!Number.isFinite(n) || n < min || (whole && !Number.isInteger(n))) throw new Error(`${flag} takes a ${whole ? 'whole ' : ''}number, at least ${min}`);
+    return n;
+  };
+  const simPath = argv[0];
+  const loaded = loadSim(simPath);
+  loaded.review = readReview(resolve(simPath));
+  const json = argv.includes('--format') && value('--format') === 'json';
+  const cases = promptCases(loaded, { scene: value('--scene') });
+  if (!argv.includes('--scene') && !argv.includes('--all')) {
+    const kept = readRuns(simPath, loaded.sha256);
+    const rows = cases.map((c) => {
+      const mine = (kept[c.scene] || []).filter((r) => !r.stale);
+      return { scene: c.scene, result: mine.length ? worst(mine) : 'not run', runs: mine.length };
+    });
+    if (json) console.log(JSON.stringify(rows, null, 2));
+    else console.log([...rows.map((r) => `${r.result.padEnd(9)}  ${r.scene}${r.runs ? `  (${r.runs} run${r.runs > 1 ? 's' : ''})` : ''}`), '', 'Nothing was run. Give --scene S for one test, or --all.'].join('\n'));
+    return;
+  }
+  if (!cases.length) throw new Error('that scene has no user message, so there is nothing to give an agent');
+  const say = json ? () => {} : (text) => console.log(text);
+  const done = await runTests(simPath, {
+    scenes: cases.map((c) => c.scene), model: value('--model'), runs: number('--runs', 3), parallel: number('--parallel', 2),
+    allowExtra: number('--allow-extra', 3, { min: 0 }), budget: number('--budget', null, { min: 0.01, whole: false }),
+    timeoutMs: number('--timeout', 10, { min: 0.1, whole: false }) * 60_000, rebuild: argv.includes('--rebuild-image'),
+    onEvent: (e) => {
+      if (e.type === 'image') say(`Building the agent image from ${e.base}. This happens once.`);
+      if (e.type === 'end') say(`${e.title} (run ${e.n} of ${e.runs}): ${runText(e.run)}`);
+    },
+  });
+  if (json) console.log(JSON.stringify(done, null, 2));
+  else say(`\nKept in ${runsDir(simPath)}`);
+  if (done.some((r) => r.result !== 'on script')) process.exitCode = done.some((r) => r.result === 'error') ? 2 : 1;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  for (const s of ['SIGINT', 'SIGTERM']) process.on(s, async () => { await removeAll(); process.exit(130); });
+  main(process.argv.slice(2)).catch((err) => { console.error(`rehearsal: ${err.message}`); process.exit(2); });
+}

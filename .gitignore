@@ -1,3 +1,4 @@
 out/
 *.review.json
 *.findings.json
+*.runs/

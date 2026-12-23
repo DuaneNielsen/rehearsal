@@ -39,7 +39,7 @@ The `examples` and `init` commands and the packaging test discover it automatica
 
 The npm scripts for `check`, `build`, `export`, `api-spec`, `serve`, `mcp` and `record`
 use [Agent Mail](../examples/mail/mail.sim.js). Run `npm test` for unit tests,
-`npm run test:pack` to install and exercise the tarball and `npm run test:ui` for the
+`npm run test:pack` to install and exercise the tarball and `npm run test:vm` for real machines (needs smolvm; no model is used), `npm run test:ui` for the
 headless Chrome tests.
 
 ## Replay and review
@@ -81,6 +81,51 @@ Changes are JSON Patch operations with the old value added as `was`. Its README 
 ## Testing with a real agent
 
 A sim can stand in for the server it describes, so you can see what a real agent does before the server exists.
+
+`rehearsal test x.sim.js` lists one test per scenario path and its last result, and runs nothing.
+`rehearsal test x.sim.js --scene S` runs one, `--all` runs every one, three times each unless you give `--runs N`.
+Each run uses your model account; `--budget USD` caps one message.
+
+It needs [smolvm](https://github.com/smol-machines/smolvm) on the PATH, and nothing else in Rehearsal does. Every run gets a
+new machine, deleted afterwards. The first run builds the agent's image, which takes about a minute, and keeps it in
+`~/.cache/rehearsal` (`--rebuild-image` to refresh it).
+
+- The agent is Claude Code (`claude -p`) with `claude-sonnet-5`; `--model M` changes the model.
+- Set `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY`. The machine gets a placeholder; smolvm
+  puts the real value on requests to `api.anthropic.com`, the only address the machine can reach.
+- The sim stays outside. The agent sees the simulated tools, an empty folder and a shell, not the script.
+
+| result | means |
+| --- | --- |
+| `on script` | every scripted call was made, none was refused, and the checks hold |
+| `wandered` | the same, with more extra calls than allowed (3; `--allow-extra N`) |
+| `diverged` | a scripted call was missed or refused, or a check failed |
+| `error` | the agent could not start or finish, so the run says nothing about the script |
+
+The result of a test is its worst run. Runs are kept in `x.runs/` beside the sim: the calls, the replies, the cost and the
+comparison with the script. Runs of an older version of the sim are kept but not counted.
+
+To use another agent, put its settings in `x.tests.mjs` beside the sim. Anything left out is as for Claude Code:
+
+```js
+export default {
+  model: 'my-model',
+  agent: {
+    name: 'my-agent',
+    base: 'node:24-slim',                       // the image to start from
+    setup: ['npm install -g my-agent'],         // run once, with the network open
+    hosts: ['api.example.com'],                 // all it can reach during a run
+    credentials: () => [{ name: 'key', env: 'MY_API_KEY', host: 'api.example.com' }],
+    version: ['my-agent', '--version'],
+    command: ({ prompt, model, turn, mcpConfig }) => ['my-agent', '--mcp', mcpConfig, '--model', model, prompt],
+    read: (stdout) => ({ reply: stdout }),
+  },
+};
+```
+
+### By hand
+
+The same steps without a machine, for any agent you start yourself:
 
 1. `rehearsal prompts x.sim.js` lists the paths and the user messages in each.
 2. `rehearsal turn x.sim.js --scene S --journal run.jsonl` starts a turn and prints its message.
