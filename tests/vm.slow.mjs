@@ -79,6 +79,13 @@ export default { agent: { hosts: [], credentials: null, command: (o) => ['sh', '
     assert.deepEqual([run.result, run.error, run.messages.map((m) => m.reply)], ['on script', undefined, ['heard start+stop']]);
     assert.deepEqual(run.flow[0].rows.map((x) => x.event || x.kind), ['SessionStart', 'Stop', 'made', 'made']);
     assert.match(run.agentVersion, /Claude Code/);
+    assert.equal(run.debrief, undefined);
+    // This model never exports, so that scene is left, and the same session is then asked about it.
+    const other = spawnSync(process.execPath, [join(ROOT, 'bin/rehearsal.mjs'), 'test', sim, '--scene', 'Export notes via async MCP Task', '--runs', '1', '--format', 'json'], { encoding: 'utf8', timeout: 590_000 });
+    assert.ok(other.stdout.startsWith('['), other.stderr + other.stdout);
+    const [off] = JSON.parse(other.stdout);
+    assert.deepEqual([off.result, off.error, off.messages.length], ['diverged', undefined, 2]);
+    assert.match(off.debrief.reply, /^heard /);
     assert.deepEqual(machines(), before);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

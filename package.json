@@ -13,6 +13,7 @@
     "bin",
     "agent.mjs",
     "findings.mjs",
+    "key.mjs",
     "runner.mjs",
     "vm.mjs",
     "tests-api.mjs",

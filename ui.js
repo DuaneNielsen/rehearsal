@@ -123,7 +123,7 @@
   // feedback: they never change a scene's status and never stop an approval.
   let findings = [];
   const justCleared = new Set(); // cleared while this page is open: still shown, so it can be undone
-  const FINDING_VERDICTS = { script: 'The script is wrong', instructions: 'The instructions are wrong' };
+  const FINDING_VERDICTS = { script: 'The script is wrong', instructions: 'The instructions are wrong', fixtures: 'The fixtures are wrong' };
   const isOpenFinding = (f) => !f.verdict;
   const findingScene = (f) => ns.find((n) => n.pathKey === f.scene);
   const findingsOn = (n) => (n ? findings.filter((f) => f.scene === n.pathKey && (f.verdict !== 'cleared' || justCleared.has(f.id))) : []);
@@ -150,10 +150,11 @@
       <div><strong>Script:</strong> <span>${esc(f.expected)}</span></div>
       <div><strong>Agent:</strong> <span>${esc(f.actual)}</span></div>
       ${f.reply ? `<details><summary>What the agent replied</summary><div class="finding-reply">${esc(f.reply)}</div></details>` : ''}
+      ${f.debrief ? `<details><summary>What it said when asked afterwards</summary><div class="finding-reply">${esc(f.debrief)}</div></details>` : ''}
       ${facts.map((x) => `<div class="finding-meta">${esc(x)}</div>`).join('')}
     </div><span class="note-actions">${isLive && f.test ? `<button type="button" class="scene-btn" data-open-test="${esc(`${f.test.scene}/${f.test.run}`)}">Open the test →</button>` : ''}${judged
       ? `<span>${judged}</span>${judge('', 'Undo', 'Take back this verdict')}`
-      : judge('script', 'Script wrong', 'The agent was right to go another way: the script needs changing') + judge('instructions', 'Instructions wrong', 'The agent got lost: the tool descriptions or skill need changing')}${judge('cleared', 'Clear', 'Take this finding off the page')}</span></div>`;
+      : judge('script', 'Script wrong', 'The agent was right to go another way: the script needs changing') + judge('instructions', 'Instructions wrong', 'The agent got lost: the tool descriptions or skill need changing') + judge('fixtures', 'Fixtures wrong', 'What was set up around the agent did not match the scene: the fixtures or their spec need changing')}${judge('cleared', 'Clear', 'Take this finding off the page')}</span></div>`;
   }
   // What a scene needs around a real agent, as the test page and the replay both show it. built: which of them have
   // set-up code; only the live server knows that.

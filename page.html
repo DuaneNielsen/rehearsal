@@ -474,6 +474,11 @@
   .t-page { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-bottom: 24px; }
   .t-page > * { flex: 0 0 auto; }
   .t-bar input { width: 170px; }
+  .t-debrief { margin-top: 8px; }
+  .t-login { display: grid; gap: 6px; justify-items: start; }
+  .t-login[hidden] { display: none; }
+  .t-login input { background: var(--bg); color: inherit; border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; font: inherit; width: 24em; max-width: 100%; }
+  .t-note[hidden] { display: none; }
   .t-note { border: 1px solid var(--line); border-left: 4px solid var(--hook); border-radius: 4px; background: var(--panel); padding: 8px 12px; font-size: 13px; overflow-wrap: anywhere; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .t-box { border: 1px solid var(--line); border-radius: 6px; flex: 0 0 auto; max-height: 34vh; overflow-y: auto; }
   #testScroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
@@ -670,6 +675,13 @@
         <button type="button" id="testStop" hidden>Stop</button>
         <button type="button" id="testAll" class="primary">Run all</button></div>
       <div id="testNote" class="t-note" role="status" hidden></div>
+      <form id="testLogin" class="t-note" hidden>
+        <div class="t-login" id="testKeyAsk"><b>Tests need an account to run on.</b>
+          <label>Anthropic API key <input id="testKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-..."></label> <button type="submit" class="primary">Save key</button>
+          <div class="sub">Kept on this machine in <code id="testKeyFile"></code>, readable only by you. The agent never sees it.</div>
+          <div class="sub">On a Claude subscription? Run <code>claude setup-token</code> in a terminal, then start this page again with <code>CLAUDE_CODE_OAUTH_TOKEN</code> set to what it prints.</div></div>
+        <div class="t-login" id="testKeySaved"><span class="sub">Runs are billed to the API key saved on this machine.</span> <button type="button" id="testKeyForget">Forget it</button></div>
+      </form>
       <div class="sub">On script: nothing missed and at most 3 extra calls. Wandered: nothing missed, but more extra calls than that. Diverged: a scripted call was missed or refused, or a check failed. With several runs, the row shows the worst one. A test cannot run until its fixture spec is written and every fixture in it is built.</div>
       <div class="t-wrap"><table class="t-table"><thead><tr><th>Scenario</th><th>Fixtures</th><th>Result</th><th class="n">Runs on script</th><th class="n">Made</th><th class="n">Missed</th><th class="n">Extra</th><th>Where it left the script</th><th></th></tr></thead><tbody id="testRows"></tbody></table></div>
     </div>

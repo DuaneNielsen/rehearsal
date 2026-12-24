@@ -10,10 +10,13 @@ const BIN = () => process.env.REHEARSAL_SMOLVM || 'smolvm';
 export const USER = 'agent';
 export const HOME = '/home/agent';
 
+// Real credentials that are not in this process's environment: only smolvm is given them.
+const secrets = {};
+
 // Runs a program without blocking: the simulated tools answer from this process while the machine works.
 function run(argv, { timeoutMs = 600_000 } = {}) {
   return new Promise((done, fail) => {
-    const child = spawn(BIN(), argv, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(BIN(), argv, { env: { ...process.env, ...secrets }, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     let timedOut = false;
@@ -84,10 +87,12 @@ export async function ensureImage({ base, setup = [] }, { rebuild = false, onBui
 const live = new Set();
 export const removeAll = () => Promise.all([...live].map(remove));
 
-// A fresh machine. It reaches the hosts named here and nothing else; a credential is { name, env, host }: inside, env
-// holds a placeholder, and smolvm puts the real value from this process's environment on requests to that host only.
+// A fresh machine. It reaches the hosts named here and nothing else; a credential is { name, env, host, value? }: inside,
+// env holds a placeholder, and smolvm puts the real value (from this process's environment unless given) on requests to
+// that host only.
 export async function startMachine({ name, image, cpus = 2, memMiB = 2048, hosts = [], credentials = [], sockets = [] }) {
   live.add(name);
+  for (const c of credentials) { if (c.value) secrets[c.env] = c.value; else delete secrets[c.env]; }
   const stop = async () => { await remove(name); live.delete(name); };
   try {
     await must('creating the machine', ['machine', 'create', '--name', name, '--from', image, '--cpus', String(cpus), '--mem', String(memMiB),

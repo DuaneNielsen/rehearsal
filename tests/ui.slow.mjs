@@ -9,6 +9,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadSim } from '../build.mjs';
 import { reviewFilePath, startServer } from '../serve.mjs';
+import { DEBRIEF } from '../runner.mjs';
 import { addFinding, readFindings } from '../findings.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -1058,7 +1059,7 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     "    scene('Unwritten', [user('three'), call('ping', {}), stop()]),",
     '  ])] } });',
   ].join('\n'), 'utf8');
-  writeFileSync(join(dir, 't.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default { agent: standIn({ 'Go <b>on</b>': [['ping', {}]] }, { hooks: true }), fixtures: { box: async () => {} } };\n`);
+  writeFileSync(join(dir, 't.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default { agent: standIn({ 'Go <b>on</b>': [['ping', {}]], [${JSON.stringify(DEBRIEF)}]: [['pong', {}]] }, { hooks: true }), fixtures: { box: async () => {} } };\n`);
   mkdirSync(join(dir, 'fake/vms'), { recursive: true });
   const env = { REHEARSAL_SMOLVM: join(ROOT, 'tests/helpers/fake-smolvm.mjs'), FAKE_SMOLVM_DIR: join(dir, 'fake'), REHEARSAL_CACHE: join(dir, 'cache') };
   Object.assign(process.env, env);
@@ -1098,6 +1099,7 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     await click('#testRows .name');
     await waitFor(() => has('#testLedger .row.div'), 'the divergence');
     assert.equal(await inView('#testLedger .row.div', 'testScroll'), true);
+    assert.match(await text('#testLedger .t-debrief'), /Asked afterwards, the agent said:/);
     assert.match(await text('#testLedger .row.div'), /missed.*pong.*never called.*Diverged here/s);
     assert.equal(await evaluate("document.querySelector('#testNeeds b b')"), null, 'markup in a spec stays text');
     assert.equal(await text('#testLedger .k-hook'), 'Stop hookGo <b>on</b>');
@@ -1114,11 +1116,48 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     await click('#testLedger [data-judge-run=instructions]');
     await waitFor(() => evaluate("document.querySelector('.divnote').textContent.includes('The instructions are wrong')"), 'the verdict');
     assert.deepEqual(readFindings(simPath).map((f) => f.verdict), ['instructions']);
+    await click('#testLedger [data-judge-run=""]');
+    await waitFor(() => has('#testLedger [data-judge-run=fixtures]'), 'the choice again');
+    await click('#testLedger [data-judge-run=fixtures]');
+    await waitFor(() => evaluate("document.querySelector('.divnote').textContent.includes('The fixtures are wrong')"), 'the other verdict');
+    assert.deepEqual(readFindings(simPath).map((f) => f.verdict), ['fixtures']);
     assert.deepEqual(errors, [], 'console errors: ' + errors.join('\n'));
   } finally {
     await close();
     await srv.close();
     for (const k of Object.keys(env)) delete process.env[k];
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('without an account the Test tab asks for an API key, keeps it, and can forget it', { skip, timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-key-'));
+  const env = { REHEARSAL_SMOLVM: join(ROOT, 'tests/helpers/fake-smolvm.mjs'), FAKE_SMOLVM_DIR: dir, REHEARSAL_CONFIG: join(dir, 'config') };
+  const logins = Object.fromEntries(['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'].map((k) => [k, process.env[k]]));
+  for (const k of Object.keys(logins)) delete process.env[k];
+  Object.assign(process.env, env);
+  const srv = await startServer({ simPath: join(ROOT, 'examples/mini-mail/mini-mail.sim.js'), port: 0 });
+  const { send, evaluate, errors, close } = await openChrome();
+  const visible = (id) => evaluate(`(document.getElementById('${id}')?.getClientRects().length ?? 0) > 0`);
+  const enter = (key) => evaluate(`document.getElementById('testKey').value = '${key}'; document.querySelector('#testLogin [type=submit]').click()`);
+  try {
+    await send('Page.navigate', { url: `${srv.url}/#test` });
+    await waitFor(() => visible('testKeyAsk'), 'the key box');
+    assert.deepEqual([await visible('testKeySaved'), await visible('testNote'), await evaluate("document.getElementById('testAll').disabled")], [false, false, true]);
+    await enter('nonsense');
+    await waitFor(() => visible('testNote'), 'the refusal');
+    assert.match(await evaluate("document.getElementById('testNote').textContent"), /does not look like an Anthropic API key/);
+    await enter('sk-ant-api03-' + 'k'.repeat(40));
+    await waitFor(() => visible('testKeySaved'), 'the key in use');
+    assert.deepEqual([await visible('testKeyAsk'), await visible('testNote'), await evaluate("document.getElementById('testAll').disabled"), await evaluate("document.getElementById('testKey').value")], [false, false, false, '']);
+    await evaluate("document.getElementById('testKeyForget').click()");
+    await waitFor(() => visible('testKeyAsk'), 'the key box again');
+    assert.deepEqual(errors.filter((e) => !/400/.test(e)), []);
+  } finally {
+    await close();
+    await srv.close();
+    for (const k of Object.keys(env)) delete process.env[k];
+    for (const [k, v] of Object.entries(logins)) if (v !== undefined) process.env[k] = v;
     rmSync(dir, { recursive: true, force: true });
   }
 });

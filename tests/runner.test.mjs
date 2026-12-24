@@ -7,7 +7,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSim } from '../build.mjs';
 import { findScene, scriptOf } from '../agent.mjs';
-import { currentRuns, readRuns, resultOf, worst } from '../runner.mjs';
+import { readFindings } from '../findings.mjs';
+import { currentRuns, DEBRIEF, readRuns, resultOf, worst } from '../runner.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SIM = join(ROOT, 'examples/mini-mail/mini-mail.sim.js');
@@ -26,7 +27,7 @@ async function bench(settings, fn) {
     copyFileSync(SIM, sim);
     mkdirSync(join(dir, 'fake/vms'), { recursive: true });
     if (settings) writeFileSync(join(dir, 'mini-mail.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default ${settings};\n`);
-    const env = { ...process.env, REHEARSAL_SMOLVM: join(ROOT, 'tests/helpers/fake-smolvm.mjs'), FAKE_SMOLVM_DIR: join(dir, 'fake'), REHEARSAL_CACHE: join(dir, 'cache') };
+    const env = { ...process.env, REHEARSAL_SMOLVM: join(ROOT, 'tests/helpers/fake-smolvm.mjs'), FAKE_SMOLVM_DIR: join(dir, 'fake'), REHEARSAL_CACHE: join(dir, 'cache'), REHEARSAL_CONFIG: join(dir, 'config') };
     delete env.CLAUDE_CODE_OAUTH_TOKEN;
     delete env.ANTHROPIC_API_KEY;
     const run = (args, more = {}) => new Promise((done) => {
@@ -90,6 +91,21 @@ test('an agent that fails or hangs is an error, not a divergence, and its machin
   writeFileSync(join(dir, 'mini-mail.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default ${agent({}, "{ command: () => ['sleep', '30'] }")};\n`);
   assert.match((await run(['--scene', FINISH, '--runs', '1', '--timeout', '0.1'])).out, /error; .*message 1: timed out/);
   assert.deepEqual(left(), []);
+}));
+
+test('a run that left the script is asked why once it is scored, and nothing it does then counts', () => bench(agent({ [FIRST]: [scripted[0]], [DEBRIEF]: [scripted[1]] }, '{ hooks: false }'), async ({ dir, sim, run }) => {
+  const left = await run(['--scene', FINISH, '--runs', '1', '--format', 'json']);
+  const [r] = left.json();
+  assert.deepEqual([r.result, r.report.distance.made, r.messages.length, r.debrief.prompt], ['diverged', 1, 1, DEBRIEF]);
+  assert.match(r.debrief.reply, /The test is over/, 'the call it made then was not played');
+  assert.equal(readFindings(sim)[0].debrief, r.debrief.reply);
+  assert.equal((await run(['--scene', FINISH, '--runs', '1', '--no-debrief', '--format', 'json'])).json()[0].debrief, undefined);
+  const beside = (text) => writeFileSync(join(dir, 'mini-mail.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default ${text};\n`);
+  beside(agent({ [FIRST]: scripted }));
+  assert.equal((await run(['--scene', FINISH, '--runs', '1', '--format', 'json'])).json()[0].debrief, undefined, 'on script: nothing to ask');
+  beside(`{ agent: { ...standIn({}), command: (o) => (o.turn > 1 ? ['sh', '-c', 'exit 9'] : standIn({}).command(o)) } }`);
+  const mute = (await run(['--scene', FINISH, '--runs', '1', '--format', 'json'])).json()[0];
+  assert.deepEqual([mute.result, mute.error, mute.debrief.error.slice(0, 6)], ['diverged', undefined, 'exit 9']);
 }));
 
 test('an agent that never asks for the tools is an error: it could not have followed the script', () => bench(agent({}, "{ command: () => ['echo', 'hello'], read: (out) => ({ reply: out }) }"), async ({ run }) => {
