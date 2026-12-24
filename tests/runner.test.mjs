@@ -237,6 +237,18 @@ test('the agent hears what the script\'s hooks say, and Stop sends it back to wo
   assert.equal(journal.split('\n').filter((l) => l.includes('"event":"Stop"')).length, 2, 'the second Stop ran too, and said nothing');
 }));
 
+test('mini-mail: Stop tells an agent that answered from the startup count about the newer note, and leaves one that looked alone', async () => {
+  const scene = 'No notes yet::A build server leaves a note over HTTP';
+  const read = [['read_notes', { unread_only: true }]];
+  for (const [when, sentBack] of [['VIEWER: 1 new, 0 unread, 1 total', true], ['Any new notes?', false]]) {
+    await bench(agent({ [when]: read }, '{ hooks: true }'), async ({ run }) => {
+      const [r] = JSON.parse((await run(['--scene', scene, '--format', 'json'])).out);
+      assert.equal(r.result, 'on script', JSON.stringify(r.flow));
+      assert.equal(r.messages[0].reply.includes('sent back: VIEWER: 1 new'), sentBack, r.messages[0].reply);
+    });
+  }
+});
+
 test('Stop says nothing to an agent that already did the work, and a hook nobody ran is reported', async () => {
   await bench(agent({ [FIRST]: scripted }, '{ hooks: true }'), async ({ run }) => {
     const [r] = JSON.parse((await run(['--scene', FINISH, '--runs', '1', '--format', 'json'])).out);
