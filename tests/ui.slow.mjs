@@ -1138,7 +1138,7 @@ test('without an account the Test tab asks for an API key, keeps it, and can for
   Object.assign(process.env, env);
   const srv = await startServer({ simPath: join(ROOT, 'examples/mini-mail/mini-mail.sim.js'), port: 0 });
   const { send, evaluate, errors, close } = await openChrome();
-  const visible = (id) => evaluate(`document.getElementById('${id}').getClientRects().length > 0`);
+  const visible = (id) => evaluate(`(document.getElementById('${id}')?.getClientRects().length ?? 0) > 0`);
   const enter = (key) => evaluate(`document.getElementById('testKey').value = '${key}'; document.querySelector('#testLogin [type=submit]').click()`);
   try {
     await send('Page.navigate', { url: `${srv.url}/#test` });
