@@ -715,17 +715,27 @@ test('the latest human prompt stays at the top of the replay, and the next one p
     await send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false });
     await send('Page.navigate', { url: `${srv.url}/#replay` });
     await waitFor(() => evaluate("document.querySelectorAll('#tree .node').length > 0"), 'the scenario tree');
-    // This scene has no prompt of its own: the one from the scene before is what its steps are for.
+    // The title of the selected scene is at the top, with no prompt from the scene before it over it.
+    const settle = () => evaluate('new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok(1))))');
+    const scrollBy = async (px) => { await evaluate(`document.getElementById('scroller').scrollTop += ${px}`); await settle(); };
+    const said = 'Check my work and finish up.';
     await pick('Read note, reply, and finish cleanly');
+    await settle();
+    assert.equal(await pin(), null);
+    assert.equal(await evaluate("Math.abs(document.querySelector('#rows .band.scene.own').getBoundingClientRect().top - document.getElementById('scroller').getBoundingClientRect().top) <= 1"), true, 'the title starts at the top');
+    // It has no prompt of its own, so the scene holds the place, with the prompt it carries on from.
+    await scrollBy(200);
     const at = await pin();
-    assert.deepEqual([at.text, at.top], ['> Check my work and finish up.', 0]);
-    const clear = await evaluate("(() => { const s = document.getElementById('scroller').getBoundingClientRect(); return Math.round([...document.querySelectorAll('#rows .band.scene')].pop().getBoundingClientRect().top - s.top); })()");
-    assert.ok(clear >= at.bottom - 1, `the scene title starts under it: ${clear} against ${at.bottom}`);
-    // The next prompt pushes the last one up by as much as it has come in, then takes its place.
+    assert.deepEqual([at.kind, at.text, at.top], ['Selected scene', `Read note, reply, and finish cleanly> ${said}`, 0]);
+    // Going back up, its title is pushing out the prompt before it.
+    await scrollBy(-220);
+    const out = await pin();
+    assert.equal(out.text, `> ${said}`);
+    // The next prompt pushes the scene up by as much as it has come in, then takes its place.
     await pick('Export notes via async MCP Task');
     await bring('Export my inbox to a file.', 20);
     const pushed = await pin();
-    assert.equal(pushed.text, '> Check my work and finish up.');
+    assert.equal(pushed.text, `Export notes via async MCP Task> ${said}`);
     assert.ok(Math.abs(pushed.bottom - 20) <= 1 && pushed.top < 0, JSON.stringify(pushed));
     await bring('Export my inbox to a file.', -10);
     const locked = await pin();

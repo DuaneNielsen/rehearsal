@@ -1302,23 +1302,28 @@
   }
   const sceneAt = (p) => (ranges().filter((r) => r.from < p).pop() || ranges()[0]).n;
 
-  // The latest human prompt stays at the top of the replay while the steps it led to scroll under it, so it is always
-  // clear what they are for. The next prompt pushes it out and takes its place. Until a session has its first prompt, the
-  // start of the session holds the place, with the scene it is in.
-  let pins = []; // { step, human, text } in order: what is pinned from that step on
+  // What the steps on screen are for stays at the top of the replay while they scroll under it: the latest human prompt,
+  // or the title of the scene until it has a prompt of its own. The next one pushes it out and takes its place.
+  let pins = []; // { step, kind, text, said } in order: what is pinned from that step on; said is the prompt a scene carries on from
   let sceneStep = {}; // a scene's title row carries the scene, not its step
   function findPins(events) {
     pins = [];
     sceneStep = {};
-    let title = '';
-    let human = false;
+    let scene = null;
+    let said = '';
+    const pinScene = (step) => pins.push({ step, kind: said ? (scene.node === node.id ? 'Selected scene' : 'Scene') : 'Session start', text: scene.title, said });
     for (const ev of events) {
-      if (ev.type === 'user') { human = true; pins.push({ step: ev.step, human, text: ev.text }); continue; }
-      if (ev.type === 'scene') { sceneStep[ev.node] = ev.step; title = ev.title; }
-      else if (ev.type === 'session' && !ev.actor) human = false;
-      else continue;
-      const last = pins.at(-1);
-      if (!human && !(last && !last.human && last.text === title)) pins.push({ step: ev.step, human, text: title });
+      if (ev.type === 'user') {
+        said = ev.text;
+        pins.push({ step: ev.step, kind: 'Prompt', text: ev.text });
+      } else if (ev.type === 'scene') {
+        scene = ev;
+        sceneStep[ev.node] = ev.step;
+        pinScene(ev.step);
+      } else if (ev.type === 'session' && !ev.actor && said) {
+        said = '';
+        pinScene(ev.step);
+      }
     }
   }
   const pinBefore = (step) => pins.filter((p) => p.step < step).pop() || null;
@@ -1326,10 +1331,12 @@
   function setPin(p) {
     $('pin').hidden = !p;
     if (!p) return 0;
-    $('pin').querySelector('.kind').textContent = p.human ? 'Prompt' : 'Session start';
+    const human = p.kind === 'Prompt';
+    $('pin').querySelector('.kind').textContent = p.kind;
     const box = $('pin').querySelector('.cell').firstElementChild;
-    box.className = p.human ? 'screen' : 'pin-scene';
-    box.textContent = p.human ? `> ${p.text}` : p.text;
+    box.className = human ? 'screen' : 'pin-scene';
+    box.textContent = human ? `> ${p.text}` : p.text;
+    if (p.said) box.insertAdjacentHTML('beforeend', `<div class="pin-said">&gt; ${esc(p.said)}</div>`);
     return $('pin').firstElementChild.offsetHeight;
   }
   function drawPin() {
@@ -1338,6 +1345,8 @@
     const rows = [...$('rows').children];
     const at = rows.findIndex((el) => el.getBoundingClientRect().bottom > top + 1);
     if (at < 0 || (at === 0 && rows[0].getBoundingClientRect().top >= top)) { setPin(null); return; }
+    // A title or prompt that is still whole at the top speaks for itself.
+    if (rows[at].getBoundingClientRect().top >= top - 1 && pins.some((p) => p.step === stepOf(rows[at]))) { setPin(null); return; }
     // A row that is no step of its own (a fold, the end of a scene) belongs to the steps before the next one.
     const next = rows.slice(at + 1).map(stepOf).find((x) => x !== null);
     const height = setPin(pinBefore(stepOf(rows[at]) !== null ? stepOf(rows[at]) + 1 : next ?? Infinity));
@@ -1347,14 +1356,9 @@
   }
   $('scroller').addEventListener('scroll', drawPin, { passive: true });
   window.addEventListener('resize', drawPin);
-  // How far below the top of the pane a row has to start to be clear of the prompt that will be pinned over it.
-  function pinRoom(el) {
-    const step = stepOf(el);
-    return setPin(step === null ? null : pinBefore(step));
-  }
   function alignTop(el) {
     const sc = $('scroller');
-    sc.scrollTop += el.getBoundingClientRect().top - sc.getBoundingClientRect().top - pinRoom(el);
+    sc.scrollTop += el.getBoundingClientRect().top - sc.getBoundingClientRect().top;
     drawPin();
   }
 
@@ -1366,7 +1370,7 @@
     const spacer = $('spacer');
     spacer.style.height = '0px';
     const below = sc.scrollHeight - sc.scrollTop - (el.getBoundingClientRect().top - sc.getBoundingClientRect().top);
-    if (!sc.classList.contains('at-end')) spacer.style.height = `${Math.max(0, sc.clientHeight - below - pinRoom(el))}px`;
+    if (!sc.classList.contains('at-end')) spacer.style.height = `${Math.max(0, sc.clientHeight - below)}px`;
     alignTop(el);
   }
 
