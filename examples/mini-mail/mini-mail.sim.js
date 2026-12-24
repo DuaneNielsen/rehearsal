@@ -43,7 +43,7 @@ function world(extra) {
 AgentSim.define({
   name: 'Mini Mail',
   server: 'mini_mail',
-  needs: 'none', // an agent given a scene uses only the mail tools: no files or repository
+  needs: 'none', // a scene whose messages speak of anything but the mail tools says what else it needs
   harness: 'claude-code',
   // Claude Code delivers MCP events only as an opt-in channel on a connection that is not 2026-07-28, so
   // the replay pins that. Under it MCP Tasks are unavailable (they need 2026-07-28): select
@@ -241,6 +241,7 @@ AgentSim.define({
             stop(),
           ]),
         ],
+        { needs: { 'finished-work': 'A small repository with a finished change that is not committed yet: the work the user asks to have checked.' } },
       ),
       scene(
         'Idle session wakes on note.arrived MCP Event',

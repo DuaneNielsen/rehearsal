@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadSim } from '../build.mjs';
 import { findScene, scriptOf } from '../agent.mjs';
 import { readFindings } from '../findings.mjs';
+import { miniMail } from './helpers/mini-mail.mjs';
 import { currentRuns, DEBRIEF, readRuns, resultOf, worst } from '../runner.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -24,7 +25,7 @@ async function bench(settings, fn) {
   const dir = mkdtempSync(join(tmpdir(), 'rehearsal-runner-'));
   try {
     const sim = join(dir, 'mini-mail.sim.js');
-    copyFileSync(SIM, sim);
+    writeFileSync(sim, miniMail());
     mkdirSync(join(dir, 'fake/vms'), { recursive: true });
     if (settings) writeFileSync(join(dir, 'mini-mail.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default ${settings};\n`);
     const env = { ...process.env, REHEARSAL_SMOLVM: join(ROOT, 'tests/helpers/fake-smolvm.mjs'), FAKE_SMOLVM_DIR: join(dir, 'fake'), REHEARSAL_CACHE: join(dir, 'cache'), REHEARSAL_CONFIG: join(dir, 'config') };
@@ -54,7 +55,7 @@ test('an agent that makes the scripted calls is on script; each run has its own 
   assert.equal(verb('pack create').length, 1);
   await run(['--scene', FINISH, '--runs', '1']);
   assert.equal(verb('pack create').length, 1, 'the image is kept');
-  assert.equal(Object.values(readRuns(sim, loaded.sha256))[0].length, 4);
+  assert.equal(Object.values(readRuns(sim, loadSim(sim).sha256))[0].length, 4);
 }));
 
 test('only the bridge, the hook and their settings go into the machine, with none of the script', () => bench(agent({ [FIRST]: scripted }), async ({ run, verb }) => {
@@ -165,7 +166,7 @@ test('a run of an older sim is kept but does not count', () => bench(agent({ [FI
 }));
 
 // The mini-mail sim, saying something else about what it needs; nothing at all when onSim is left out.
-const withNeeds = (sim, onSim) => writeFileSync(sim, readFileSync(sim, 'utf8').replace("  needs: 'none',", onSim ? `  needs: ${JSON.stringify(onSim)},` : ''));
+const withNeeds = (sim, onSim) => writeFileSync(sim, miniMail({ needs: onSim ? `  needs: ${JSON.stringify(onSim)},` : '' }));
 
 test('a scene nobody wrote needs for, or with fixtures still to build, cannot run', () => bench(agent({ [FIRST]: scripted }), async ({ sim, run, calls }) => {
   withNeeds(sim);
@@ -174,7 +175,6 @@ test('a scene nobody wrote needs for, or with fixtures still to build, cannot ru
   assert.equal(none.code, 2);
   assert.match(none.err, /"Read note, reply, and finish cleanly" needs a spec, so it cannot run/);
   assert.match((await run(['--all'])).err, /no test can run yet/);
-  copyFileSync(SIM, sim);
   withNeeds(sim, { 'team-file': 'A file with the team names.' });
   assert.match((await run([])).out, /^requires fixtures +.*Read note.*\(to build: team-file\)$/m);
   assert.match((await run(['--scene', FINISH])).err, /requires fixtures: team-file, so it cannot run/);
@@ -245,4 +245,16 @@ test('Stop says nothing to an agent that already did the work, and a hook nobody
     const [r] = JSON.parse((await run(['--scene', FINISH, '--runs', '1', '--format', 'json'])).out);
     assert.deepEqual(r.report.hooksNotRun, ['SessionStart', 'Stop']);
   });
+});
+
+test('the work the mini-mail example sets up is finished, passes its tests and is not committed', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-fixture-'));
+  try {
+    const sh = (command) => execFileSync('sh', ['-c', command], { cwd: dir, encoding: 'utf8' });
+    const { default: settings } = await import(pathToFileURL(SIM.replace('.sim.js', '.tests.mjs')).href);
+    await settings.fixtures['finished-work']({ write: async (path, text) => writeFileSync(join(dir, path), text), exec: async (command) => sh(command) });
+    assert.equal(sh('git status --porcelain'), ' M README.md\n M slug.js\n M slug.test.js\n');
+    const { slug } = await import(pathToFileURL(join(dir, 'slug.js')).href);
+    assert.deepEqual([slug('Hello, big World!'), slug('Hello, big World!', 10)], ['hello-big-world', 'hello-big']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

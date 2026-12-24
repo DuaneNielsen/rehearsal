@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { miniMail } from './helpers/mini-mail.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const machines = () => spawnSync('smolvm', ['machine', 'ls'], { encoding: 'utf8' }).stdout.split('\n').filter((l) => l.startsWith('rehearsal-'));
@@ -15,9 +16,7 @@ test('a stand-in agent works through a scene in a real machine with its fixtures
   const before = machines();
   try {
     const sim = join(dir, 'mini-mail.sim.js');
-    const src = readFileSync(join(ROOT, 'examples/mini-mail/mini-mail.sim.js'), 'utf8');
-    writeFileSync(sim, src.replace("  needs: 'none',", "  needs: { 'team-file': 'A file with the team names.' },"));
-    assert.notEqual(readFileSync(sim, 'utf8'), src);
+    writeFileSync(sim, miniMail({ needs: "  needs: { 'team-file': 'A file with the team names.' }," }));
     const look = "(find / -xdev -name '*.sim.js' 2>/dev/null | head -1; id -un; node -e \"fetch('https://example.com').then(() => console.log('online'), () => console.log('offline'))\")";
     writeFileSync(join(dir, 'mini-mail.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};
 export default { fixtures: { 'team-file': async ({ write, exec }) => { await write('data/team.txt', 'ops'); await exec('test "$(cat data/team.txt)" = ops && echo more >> data/team.txt'); } }, agent: standIn({ 'Export my inbox to a file.': [['export_notes', {}]] }, { version: ['sh', '-c', ${JSON.stringify(look)}] }) };
@@ -70,13 +69,15 @@ test('Claude Code in the machine is told what the script\'s hooks say, and goes 
     const sim = join(dir, 'mini-mail.sim.js');
     writeFileSync(sim, readFileSync(join(ROOT, 'examples/mini-mail/mini-mail.sim.js'), 'utf8'));
     writeFileSync(join(dir, 'mini-mail.tests.mjs'), `import { claude } from ${JSON.stringify(join(ROOT, 'runner.mjs'))};
+import example from ${JSON.stringify(join(ROOT, 'examples/mini-mail/mini-mail.tests.mjs'))};
 const start = ${JSON.stringify("node -e \"$0\" & sleep 1; export ANTHROPIC_BASE_URL=http://127.0.0.1:8099 ANTHROPIC_API_KEY=none; \"$@\"")};
-export default { agent: { hosts: [], credentials: null, command: (o) => ['sh', '-c', start, ${JSON.stringify(API)}, ...claude.command(o)] } };
+export default { ...example, agent: { hosts: [], credentials: null, command: (o) => ['sh', '-c', start, ${JSON.stringify(API)}, ...claude.command(o)] } };
 `);
     const r = spawnSync(process.execPath, [join(ROOT, 'bin/rehearsal.mjs'), 'test', sim, '--scene', 'Read note, reply, and finish cleanly', '--runs', '1', '--format', 'json'], { encoding: 'utf8', timeout: 590_000 });
     assert.ok(r.stdout.startsWith('['), r.stderr + r.stdout);
     const [run] = JSON.parse(r.stdout);
     assert.deepEqual([run.result, run.error, run.messages.map((m) => m.reply)], ['on script', undefined, ['heard start+stop']]);
+    assert.deepEqual(run.fixtures, ['finished-work']);
     assert.deepEqual(run.flow[0].rows.map((x) => x.event || x.kind), ['SessionStart', 'Stop', 'made', 'made']);
     assert.match(run.agentVersion, /Claude Code/);
     assert.equal(run.debrief, undefined);

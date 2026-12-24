@@ -1,11 +1,12 @@
 // The live server's side of the Test tab, with a stand-in agent on a stand-in smolvm: no model, no VM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { miniMail } from './helpers/mini-mail.mjs';
 import { judgeFinding, readFindings } from '../findings.mjs';
 import { startServer } from '../serve.mjs';
 
@@ -17,8 +18,7 @@ const EXPORT = 'Export notes via async MCP Task';
 async function live(settings, fn, { needs } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'rehearsal-api-'));
   const sim = join(dir, 'mini-mail.sim.js');
-  cpSync(join(ROOT, 'examples/mini-mail/mini-mail.sim.js'), sim);
-  if (needs !== undefined) writeFileSync(sim, readFileSync(sim, 'utf8').replace("  needs: 'none',", needs));
+  writeFileSync(sim, miniMail({ needs }));
   const tests = join(dir, 'mini-mail.tests.mjs');
   const write = (text) => writeFileSync(tests, `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default ${text};\n`);
   write(settings);
