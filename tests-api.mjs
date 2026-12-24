@@ -1,7 +1,7 @@
 // The live page's Test tab: what can run, what the last runs did, and starting and stopping them.
 import { findScene, promptCases } from './agent.mjs';
 import { loadSim } from './build.mjs';
-import { forgetKey, keyFile, saveKey } from './key.mjs';
+import { account, clearAccount, keyFile, setAccount } from './key.mjs';
 import { claude, currentRuns, DEFAULT_MODEL, loadSettings, readiness, readRuns, runTests, sceneKey, worst } from './runner.mjs';
 import { removeAll, vmVersion } from './vm.mjs';
 
@@ -19,13 +19,16 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
   let note = null; // what is happening before the first run starts
   let failure = null; // why the last start came to nothing
 
-  // Why nothing can run here at all, or null. key: 'needed' when an API key entered here would settle it, 'saved' when one is in use.
+  // Why nothing can run here at all, or null; and the account Claude runs on, never the token or key itself.
   const setup = async (settings) => {
+    const configurable = settings.agent.credentials === claude.credentials;
+    const used = configurable ? account() : null;
+    const shown = { claude: configurable ? { kind: used && used.kind, from: used && used.from } : null };
     try {
       await vmVersion();
-      const used = settings.agent.credentials ? settings.agent.credentials() : [];
-      return { problem: null, key: settings.agent.credentials === claude.credentials && used[0].value ? 'saved' : null };
-    } catch (err) { return { problem: err.message, key: err.login ? 'needed' : null }; }
+      if (settings.agent.credentials) settings.agent.credentials();
+      return { problem: null, ...shown };
+    } catch (err) { return { problem: err.message, ...shown }; }
   };
   const known = async () => {
     const loaded = loadSim(simPath);
@@ -106,15 +109,15 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
     onChange();
   }
 
-  // An empty key forgets the saved one.
-  async function setKey({ key } = {}) {
-    if (typeof key !== 'string') throw refuse(400, 'key is the API key, or empty to forget the saved one');
-    const value = key.trim();
-    if (/^sk-ant-oat/.test(value)) throw refuse(400, 'that is a Claude subscription token, which this page does not take: start "rehearsal serve" with it in CLAUDE_CODE_OAUTH_TOKEN');
-    if (value && !/^sk-ant-[\w-]{20,300}$/.test(value)) throw refuse(400, 'that does not look like an Anthropic API key (they start with sk-ant-)');
-    if (value) saveKey(value); else forgetKey();
+  // { kind: 'token' | 'key', value } sets the account; { kind: null } signs out.
+  async function configure({ kind, value } = {}) {
+    if (kind === null) clearAccount();
+    else {
+      if (!['token', 'key'].includes(kind) || typeof value !== 'string') throw refuse(400, 'kind is token or key, with its value');
+      try { setAccount(kind, value); } catch (err) { throw refuse(400, err.message); }
+    }
     onChange();
   }
 
-  return { list, run, start, stop, setKey, busy: () => active.size > 0 };
+  return { list, run, start, stop, configure, busy: () => active.size > 0 };
 }

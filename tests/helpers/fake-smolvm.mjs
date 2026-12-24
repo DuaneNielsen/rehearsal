@@ -28,7 +28,8 @@ if (verb === '--version') console.log('smolvm 0.0.0-fake');
 else if (verb === 'machine run') create(flag('--name'), {});
 else if (verb === 'machine create') {
   if (!existsSync(flag('--from'))) die('Error: no such image');
-  if (process.env.ANTHROPIC_API_KEY) appendFileSync(join(root, 'given.txt'), process.env.ANTHROPIC_API_KEY + '\n'); // what smolvm would put on requests
+  const [, env] = /=(\w+)@/.exec(flag('--credential') || '') || [];
+  if (env) appendFileSync(join(root, 'given.txt'), `${env} ${process.env[env]}\n`); // what smolvm would put on requests
   create(flag('--name'), { socket: (flag('--mount-socket') || '').split(':')[0] });
 } else if (verb === 'machine start' || verb === 'machine stop') home(flag('--name'));
 else if (verb === 'machine delete') {

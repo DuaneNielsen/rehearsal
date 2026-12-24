@@ -132,33 +132,44 @@ test('with no smolvm the page says why nothing can run', () => live(agent({}), a
   assert.equal((await post('start', { scenes: [(await one(FINISH)).scene] })).status, 409);
 }));
 
-test('an API key entered on the page is kept for its owner only, reaches smolvm by environment, and can be forgotten', () => {
+test('the account set on the page: a token stays in memory, a key goes to its owner\'s file, and neither reaches a command line or a reply', () => {
   const names = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'];
   const before = names.map((k) => process.env[k]);
   for (const k of names) delete process.env[k];
   const KEY = 'sk-ant-api03-' + 'k'.repeat(40);
+  const TOKEN = 'sk-ant-oat01-' + 't'.repeat(90);
   return live("{ agent: { base: 'x', setup: [], version: null, command: () => ['true'], read: null } }", async ({ dir, get, post, test: one, idle }) => {
     const { scene } = await one(FINISH);
-    assert.equal((await get('/api/tests')).key, 'needed');
+    const claude = async () => (await get('/api/tests')).claude;
+    const file = join(dir, 'config/anthropic-api-key');
+    const go = async () => { assert.equal((await post('start', { scenes: [scene], runs: 1 })).status, 200); await idle(); };
+    const given = () => readFileSync(join(dir, 'fake/given.txt'), 'utf8').trim().split('\n').at(-1);
+    assert.deepEqual(await claude(), { kind: null, from: null });
     assert.equal((await post('start', { scenes: [scene], runs: 1 })).status, 409);
-    assert.match((await post('key', { key: 'sk-ant-oat01-' + 'k'.repeat(40) })).error, /subscription token/);
-    assert.equal((await post('key', { key: 'hello' })).status, 400);
-    assert.equal((await post('key', { key: KEY }, { origin: 'http://elsewhere.example' })).status, 403);
-    assert.equal(existsSync(join(dir, 'config')), false, 'nothing refused was kept');
-    assert.equal((await post('key', { key: ` ${KEY}\n` })).status, 200);
-    const listed = await get('/api/tests');
-    assert.deepEqual([listed.key, listed.problem], ['saved', null]);
-    assert.equal(JSON.stringify(listed).includes(KEY), false);
-    assert.equal(statSync(join(dir, 'config/anthropic-api-key')).mode & 0o777, 0o600);
-    assert.equal((await post('start', { scenes: [scene], runs: 1 })).status, 200);
-    await idle();
-    const calls = readFileSync(join(dir, 'fake/calls.jsonl'), 'utf8');
-    assert.match(calls, /"claude=ANTHROPIC_API_KEY@api\.anthropic\.com"/);
-    assert.equal(calls.includes(KEY), false, 'never on a command line');
-    assert.deepEqual(readFileSync(join(dir, 'fake/given.txt'), 'utf8').trim().split('\n'), [KEY]);
-    assert.equal(process.env.ANTHROPIC_API_KEY, undefined);
-    await post('key', { key: '' });
-    assert.equal((await get('/api/tests')).key, 'needed');
-    assert.deepEqual(readdirSync(join(dir, 'config')), []);
-  }).finally(() => names.forEach((k, i) => { if (before[i] !== undefined) process.env[k] = before[i]; }));
+    assert.match((await post('configure', { kind: 'key', value: TOKEN })).error, /choose Claude subscription/);
+    assert.match((await post('configure', { kind: 'token', value: KEY })).error, /choose API key/);
+    assert.match((await post('configure', { kind: 'token', value: 'hello' })).error, /sk-ant-oat/);
+    assert.equal((await post('configure', { kind: 'other', value: KEY })).status, 400);
+    assert.equal((await post('configure', { kind: 'key', value: KEY }, { origin: 'http://elsewhere.example' })).status, 403);
+    assert.deepEqual(await claude(), { kind: null, from: null }, 'nothing refused was kept');
+    // Copied from a terminal, a long token has line breaks in it.
+    assert.equal((await post('configure', { kind: 'token', value: ` ${TOKEN.slice(0, 60)}\n${TOKEN.slice(60)}\n` })).status, 200);
+    assert.deepEqual(await claude(), { kind: 'token', from: 'page' });
+    assert.equal(existsSync(join(dir, 'config')), false, 'a token is never written down');
+    await go();
+    assert.equal(given(), `CLAUDE_CODE_OAUTH_TOKEN ${TOKEN}`);
+    // The latest choice counts, over the environment too.
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = 'from-the-shell';
+    assert.equal((await post('configure', { kind: 'key', value: KEY })).status, 200);
+    assert.deepEqual(await claude(), { kind: 'key', from: 'page' });
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    await go();
+    assert.equal(given(), `ANTHROPIC_API_KEY ${KEY}`);
+    await post('configure', { kind: null });
+    assert.equal(existsSync(file), false);
+    assert.deepEqual(await claude(), { kind: 'token', from: 'environment' });
+    delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    assert.deepEqual(await claude(), { kind: null, from: null });
+    for (const text of [readFileSync(join(dir, 'fake/calls.jsonl'), 'utf8'), JSON.stringify(await get('/api/tests'))]) assert.equal(text.includes(KEY) || text.includes(TOKEN), false);
+  }).finally(() => names.forEach((k, i) => { if (before[i] === undefined) delete process.env[k]; else process.env[k] = before[i]; }));
 });
