@@ -147,14 +147,27 @@
     $('fixText').value = (f && f.verdictNote) || '';
     $('fixBox').dataset.ids = ids;
     $('fixBox').dataset.verdict = verdict;
+    fixSays('');
     $('fixBox').showModal();
   }
-  $('fixBox').addEventListener('submit', (e) => {
+  function fixSays(text) {
+    $('fixSays').textContent = text;
+    $('fixSays').hidden = !text;
+  }
+  // The box closes only once the words are saved, so a save that fails never loses them.
+  $('fixBox').addEventListener('submit', async (e) => {
     e.preventDefault();
     const { ids, verdict } = $('fixBox').dataset;
-    $('fixBox').close();
-    judgeFinding(ids, verdict, $('fixText').value);
+    $('fixSave').disabled = true;
+    const problem = await judgeFinding(ids, verdict, $('fixText').value);
+    $('fixSave').disabled = false;
+    if (problem) fixSays(`Not saved: ${problem}`);
+    else $('fixBox').close();
   });
+  function showFindings(list) {
+    findings = list;
+    if ($('fixBox').open && !$('fixBox').dataset.ids.split(' ').some((id) => list.some((f) => f.id === id))) fixSays('This test has run again. What you write here is kept, with the run you were looking at.');
+  }
   $('fixCancel').addEventListener('click', () => $('fixBox').close());
   $('fixText').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.target.form.requestSubmit(); } });
   const isOpenFinding = (f) => !f.verdict;
@@ -234,13 +247,15 @@
       const res = await fetch('/api/findings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: all, verdict: verdict || null, note }) });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error);
-      findings = body;
+      showFindings(body);
       $('reloadError').hidden = true;
       render(false);
       if (window.rehearsalTests) window.rehearsalTests.redraw();
+      return '';
     } catch (err) {
       $('reloadError').textContent = `Could not save the verdict: ${err.message}`;
       $('reloadError').hidden = false;
+      return err.message;
     }
   }
 
@@ -1859,7 +1874,7 @@
     const traceHash = A.hashes[target.id];
     const stepRef = opts.stepRef !== undefined ? opts.stepRef : null;
     const reqStamps = status === 'approved' ? A.stamps[target.id] : undefined;
-    await setReviewBatch([{ pathKey: target.pathKey, status, note, traceHash, stepRef, ...(reqStamps ? { reqStamps } : {}) }]);
+    return setReviewBatch([{ pathKey: target.pathKey, status, note, traceHash, stepRef, ...(reqStamps ? { reqStamps } : {}) }]);
   }
 
   function nextUnreviewedScene() {
@@ -1971,6 +1986,7 @@
 
   let activeFlag = null;
   function openFlagPopover(btn) {
+    if (activeFlag && $('flagPopText').value !== activeFlag.was) { $('flagPopText').focus(); return; } // finish or cancel the note being written first
     const step = Number(btn.dataset.flagStep);
     const mode = btn.dataset.flagMode || 'needs_change';
     const target = sceneAt(step) || leaf;
@@ -1989,7 +2005,7 @@
     $('flagPopTitle').textContent = `${isFollowup ? 'Follow-up question on' : isQ ? 'Question on' : 'Flag'} "${target.title}" · step ${activeFlag.step} (${activeFlag.label})`;
     $('flagPopText').placeholder = isFollowup ? 'Ask a follow-up question about this step…' : isQ ? 'What would you like to ask about this step?' : "What's wrong here and how should it behave?";
     $('flagPopSave').textContent = isQ ? 'Save question' : 'Save feedback';
-    $('flagPopText').value = isFollowup ? '' : ((rec && rec.status === mode && rec.stepRef && rec.stepRef.step === activeFlag.step && rec.note) || '');
+    $('flagPopText').value = activeFlag.was = isFollowup ? '' : ((rec && rec.status === mode && rec.stepRef && rec.stepRef.step === activeFlag.step && rec.note) || '');
     pop.hidden = false;
     const r = btn.getBoundingClientRect();
     const top = Math.min(window.innerHeight - 190, Math.max(12, r.bottom + 6));
@@ -2004,13 +2020,14 @@
   }
   $('flagPopClose').addEventListener('click', closeFlagPopover);
   $('flagPopCancel').addEventListener('click', closeFlagPopover);
-  $('flagPopSave').addEventListener('click', () => {
+  $('flagPopSave').addEventListener('click', async () => {
     if (!activeFlag) return;
     const note = $('flagPopText').value.trim();
     const { target, mode } = activeFlag;
     const stepRef = { step: activeFlag.step, type: activeFlag.type, label: activeFlag.label };
-    closeFlagPopover();
-    setReview(mode, { target, note, stepRef });
+    const flag = activeFlag;
+    // Open until it is saved, as above; the banner says why it was not.
+    if (await setReview(mode, { target, note, stepRef }) && activeFlag === flag) closeFlagPopover();
   });
   $('flagPopText').addEventListener('keydown', (e) => {
     if (e.key === 'Escape') closeFlagPopover();
@@ -2018,6 +2035,7 @@
   });
   document.addEventListener('mousedown', (e) => {
     const pop = $('flagPopover');
+    if ($('flagPopText').value !== (activeFlag && activeFlag.was)) return; // a click elsewhere does not throw words away
     if (!pop.hidden && !pop.contains(e.target) && !e.target.closest('[data-flag-step]')) closeFlagPopover();
   });
 
@@ -2388,7 +2406,7 @@
     const redraw = () => { if (timer || typeTimer) renderTree(); else render(false); };
     fetch('/api/findings').then((r) => (r.ok ? r.json() : [])).then((list) => { findings = list; redraw(); }).catch(() => {});
     const es = new EventSource('/events');
-    es.addEventListener('findings', (ev) => { findings = JSON.parse(ev.data); redraw(); if (window.rehearsalTests) window.rehearsalTests.redraw(); });
+    es.addEventListener('findings', (ev) => { showFindings(JSON.parse(ev.data)); redraw(); if (window.rehearsalTests) window.rehearsalTests.redraw(); });
     es.addEventListener('tests', () => window.rehearsalTests.load());
     es.addEventListener('reload', (ev) => {
       const payload = JSON.parse(ev.data);

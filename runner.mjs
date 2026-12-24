@@ -14,7 +14,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createPlayer, findingOf, findScene, flowOf, hookAnswer, HOOKS, pathReport, promptCases, readJournal, scriptOf, startTurn } from './agent.mjs';
 import { loadSim, readReview } from './build.mjs';
-import { addFinding, dropFindings } from './findings.mjs';
+import { addFinding, replaceFindings } from './findings.mjs';
 import { account } from './key.mjs';
 import { ensureImage, HOME, removeAll, startMachine, USER, vmVersion } from './vm.mjs';
 
@@ -102,11 +102,9 @@ export function resultOf(report, allowExtra = 3) {
 const RANK = ['on script', 'wandered', 'diverged', 'error'];
 export const worst = (runs) => runs.reduce((w, r) => (RANK.indexOf(r.result) > RANK.indexOf(w) ? r.result : w), 'on script');
 
-// The runs a test's result is taken from: the last time it was started, on the sim as it is now.
-export function currentRuns(runs = []) {
-  const fresh = runs.filter((r) => !r.stale);
-  return fresh.filter((r) => r.batch === fresh.at(-1).batch);
-}
+// The runs a test's result is taken from: the last time it was started. They stay its result when the sim changes, marked
+// stale, until it runs again: an edit says nothing about whether the test would still pass.
+export const currentRuns = (runs = []) => runs.filter((r) => r.batch === runs.at(-1).batch);
 
 // Every kept run, by scene, oldest first. One made with another version of the sim is marked stale.
 export function readRuns(simPath, sha256) {
@@ -279,7 +277,7 @@ export async function runTests(simPath, { scenes, runs = 1, model, parallel = 2,
       onEvent({ type: 'start', scene: job.node.pathKey, title: job.node.title, n: job.n, runs });
       const run = await runOnce(loaded, simPath, job.node, opts);
       if (!run) return;
-      dropFindings(simPath, (f) => f.author === AUTHOR && f.path === run.scene && f.test && f.test.batch !== batch);
+      replaceFindings(simPath, (f) => f.author === AUTHOR && f.path === run.scene && f.test && f.test.batch !== batch, batch);
       done.push(run);
       onEvent({ type: 'end', scene: job.node.pathKey, title: job.node.title, n: job.n, runs, run });
     }
@@ -314,10 +312,10 @@ async function main(argv) {
     const kept = readRuns(simPath, loaded.sha256);
     const rows = cases.map((c) => {
       const mine = currentRuns(kept[c.scene]);
-      return { scene: c.scene, result: c.state !== 'ready' ? c.state : mine.length ? worst(mine) : 'not run', runs: c.state === 'ready' ? mine.length : 0, needs: c.needs };
+      return { scene: c.scene, result: c.state !== 'ready' ? c.state : mine.length ? worst(mine) : 'not run', runs: c.state === 'ready' ? mine.length : 0, stale: c.state === 'ready' && mine.some((r) => r.stale), needs: c.needs };
     });
     if (json) console.log(JSON.stringify(rows, null, 2));
-    else console.log([...rows.map((r) => `${r.result.padEnd(17)}  ${r.scene}${r.runs ? `  (${r.runs} run${r.runs > 1 ? 's' : ''})` : ''}${r.needs.some((n) => !n.built) ? `  (to build: ${r.needs.filter((n) => !n.built).map((n) => n.name).join(', ')})` : ''}`), '', 'Nothing was run. Give --scene S for one test, or --all.'].join('\n'));
+    else console.log([...rows.map((r) => `${r.result.padEnd(17)}  ${r.scene}${r.runs ? `  (${r.runs} run${r.runs > 1 ? 's' : ''}${r.stale ? ', before the sim last changed' : ''})` : ''}${r.needs.some((n) => !n.built) ? `  (to build: ${r.needs.filter((n) => !n.built).map((n) => n.name).join(', ')})` : ''}`), '', 'Nothing was run. Give --scene S for one test, or --all.'].join('\n'));
     return;
   }
   if (!cases.length) throw new Error('that scene has no user message, so there is nothing to give an agent');

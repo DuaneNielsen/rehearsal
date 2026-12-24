@@ -21,7 +21,8 @@
   const has = (t) => t.runs.length > 0;
   const rank = (r) => [ORDER.indexOf(r.result), -(r.distance ? r.distance.missed : 0), -(r.distance ? r.distance.extra : 0)];
   const worst = (t) => [...t.runs].sort((a, b) => { const [x, y] = [rank(a), rank(b)]; return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; })[0];
-  const badge = (state, active) => (active ? `<span class="t-st running">running, ${active.done} of ${active.of} done</span>` : `<span class="t-st ${CLASS[state]}"${tip(state)}>${LABEL[state]}</span>`);
+  const OLD = 'The sim has changed since this ran';
+  const badge = (state, active, old) => (active ? `<span class="t-st running">running, ${active.done} of ${active.of} done</span>` : `<span class="t-st ${CLASS[state]} ${old ? 'old' : ''}"${old ? ` title="${OLD}"` : tip(state)}>${LABEL[state]}</span>`);
   const fixtures = (t) => (t.state === 'needs a spec' ? '<span class="sub">no spec yet</span>'
     : !t.needs.length ? '<span class="fx yes">✓ none needed</span>'
       : `<span class="fx ${t.missing.length ? '' : 'yes'}">${t.missing.length ? '' : '✓ '}${t.needs.length - t.missing.length} of ${t.needs.length} built</span>`);
@@ -51,7 +52,7 @@
         ? `<td class="n" data-l="on script">${t.runs.filter((r) => r.result === 'on script').length} of ${t.runs.length}</td>${d ? `<td class="n" data-l="made">${d.made} of ${d.scripted}</td><td class="n ${d.missed ? 'is-bad' : ''}" data-l="missed">${d.missed}</td><td class="n ${w.result === 'wandered' ? 'is-warn' : ''}" data-l="extra">${d.extra}</td>` : '<td></td><td></td><td></td>'}<td class="where">${where(w)}</td>`
         : `<td></td><td class="n">${t.calls} scripted</td><td></td><td></td><td></td>`;
       const why = t.active ? 'Already running' : t.state === 'needs a spec' ? 'Write its fixture spec first' : t.state === 'requires fixtures' ? 'Build its fixtures first' : (!needsClaude() && data.problem) || '';
-      return `${head}<tr class="test has" data-test="${t.key}"><td><button type="button" class="name">${esc(t.title)}</button></td><td>${fixtures(t)}</td><td>${badge(t.state, t.active)}</td>${numbers}<td><button type="button" class="run1" data-run-test="${t.key}" ${why ? `disabled title="${esc(why)}"` : ''}>Run</button></td></tr>`;
+      return `${head}<tr class="test has" data-test="${t.key}"><td><button type="button" class="name">${esc(t.title)}</button></td><td>${fixtures(t)}</td><td>${badge(t.state, t.active, t.stale)}</td>${numbers}<td><button type="button" class="run1" data-run-test="${t.key}" ${why ? `disabled title="${esc(why)}"` : ''}>Run</button></td></tr>`;
     }).join('') || '<tr><td colspan="9" class="sub">No tests here yet.</td></tr>';
     drawBar();
   }
@@ -181,7 +182,7 @@
       if (w.result === 'on script') return ['approved', '✓'];
       return w.result === 'wandered' ? ['changed', `${w.distance.extra} extra`] : ['needs_change', w.distance.missed ? `${w.distance.missed} missed` : 'diverged'];
     };
-    $('testRail').innerHTML = [...list].sort((a, b) => order(a) - order(b)).map((x) => { const [cls, text] = tag(x); return `<button type="button" class="node ${x === t ? 'on' : ''}" data-test="${x.key}"><span class="ntitle">${esc(x.title)}</span><span class="rbadge ${cls}">${esc(text)}</span></button>`; }).join('');
+    $('testRail').innerHTML = [...list].sort((a, b) => order(a) - order(b)).map((x) => { const [cls, text] = tag(x); return `<button type="button" class="node ${x === t ? 'on' : ''}" data-test="${x.key}"><span class="ntitle">${esc(x.title)}</span><span class="rbadge ${cls} ${x.stale ? 'old' : ''}"${x.stale ? ` title="${OLD}"` : ''}>${esc(text)}</span></button>`; }).join('');
     $('testNeeds').innerHTML = `<b>What this scene assumes is in place</b> ${fixtures(t)}${replay.needsHTML({ specified: t.state !== 'needs a spec', list: t.needs })}`;
     $('testRunPick').innerHTML = t.runs.length > 1 ? t.runs.map((r, i) => `<button type="button" data-pick="${r.id}" class="${r === pick ? 'on' : ''}" title="${esc(about(r))}">Run ${i + 1}</button>`).join('') : '';
     $('testState').innerHTML = t.active || (pick && pick.error) ? badge(pick ? pick.result : t.state, t.active) : '';

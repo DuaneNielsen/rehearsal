@@ -112,7 +112,8 @@ new machine, deleted afterwards. The first run builds the agent's image, which t
 | `error` | the agent could not start or finish, or never got the simulated tools, so the run says nothing about the script |
 
 The result of a test is the worst run of its last start; earlier starts are kept but not counted. Runs are kept in `x.runs/` beside the sim: the calls, the replies, the cost and the
-comparison with the script. Runs of an older version of the sim are kept but not counted.
+comparison with the script. A result stays when the sim changes, slightly
+faded, until the test runs again.
 
 ### On the page
 
@@ -123,7 +124,7 @@ machine the server is on can start or stop tests.
 
 Open a test to see a run beside the script, at the place it left it. **Show in scenario** goes to that step in Replay, where
 the same finding is marked, and **Back to test** returns. A run's findings replace those of the test's earlier starts,
-judged or not. A test that requires fixtures shows what they are and which are built.
+judged or not. What you said to fix is kept in the findings file, and `rehearsal findings` lists it until it is cleared. A test that requires fixtures shows what they are and which are built.
 
 ### Fixtures
 

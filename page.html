@@ -197,6 +197,7 @@
   #fixBox form { display: grid; gap: 10px; }
   #fixBox label { font-weight: 600; }
   #fixBox textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; background: var(--bg); color: inherit; border: 1px solid var(--line); border-radius: 4px; }
+  #fixSays { color: var(--hook); font-size: 13px; }
   #fixBox .acts { display: flex; gap: 8px; justify-content: flex-end; }
   .to-fix { overflow-wrap: anywhere; }
   .to-fix b { color: var(--fg); }
@@ -530,6 +531,7 @@
   #testScroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
   .test-view button:disabled { opacity: .45; cursor: not-allowed; }
   .t-table .sub { white-space: nowrap; }
+  .t-st.old, .rbadge.old { opacity: .55; } /* the sim has changed since */
   .t-st.running { color: var(--accent); }
   .t-st.error { color: var(--bad); }
   .t-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding-block:8px;border-bottom:1px solid var(--line)}
@@ -626,7 +628,8 @@
   <dialog id="fixBox" aria-labelledby="fixTitle"><form>
     <label id="fixTitle" for="fixText"></label>
     <textarea id="fixText" rows="4" autofocus maxlength="4000" placeholder="Leave empty if it is obvious"></textarea>
-    <div class="acts"><button type="button" id="fixCancel">Cancel</button><button type="submit" class="primary">Save</button></div>
+    <div id="fixSays" role="status" hidden></div>
+    <div class="acts"><button type="button" id="fixCancel">Cancel</button><button type="submit" class="primary" id="fixSave">Save</button></div>
   </form></dialog>
   <dialog id="resultViewer" aria-labelledby="resultTitle"><header><strong id="resultTitle"></strong><button id="closeResult" type="button" aria-label="Close viewer" title="Close viewer (Esc)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header><pre id="resultBody"></pre></dialog>
   <div class="shell" id="viewReplay">

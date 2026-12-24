@@ -8,7 +8,7 @@ import { dirname, basename, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSim, renderPage, reviewFilePath, readReview } from './build.mjs';
 import { saveBranch, SaveError } from './save.mjs';
-import { findingsFilePath, judgeFinding, readFindings } from './findings.mjs';
+import { currentFindings, findingsFilePath, judgeFinding, readFindings } from './findings.mjs';
 import { settingsPath } from './runner.mjs';
 import { createTests } from './tests-api.mjs';
 
@@ -119,7 +119,7 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1' }) 
       return;
     }
     if (filename === findingsName) {
-      try { broadcast('findings', readFindings(absSim)); } catch {} // half-written or damaged: the page keeps what it shows
+      try { broadcast('findings', currentFindings(readFindings(absSim))); } catch {} // half-written or damaged: the page keeps what it shows
       return;
     }
     if (filename === settingsName) { testsChanged(); return; }
@@ -173,7 +173,7 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1' }) 
         res.end(JSON.stringify(body));
       };
       if (req.method === 'GET') {
-        try { answer(200, readFindings(absSim)); } catch (err) { answer(500, { error: err.message }); }
+        try { answer(200, currentFindings(readFindings(absSim))); } catch (err) { answer(500, { error: err.message }); }
         return;
       }
       let raw = '';
@@ -181,7 +181,7 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1' }) 
       req.on('end', () => {
         try {
           const body = JSON.parse(raw || '{}');
-          const saved = judgeFinding(absSim, body.ids ?? body.id, body.verdict ?? null, 'owner', body.note);
+          const saved = currentFindings(judgeFinding(absSim, body.ids ?? body.id, body.verdict ?? null, 'owner', body.note));
           broadcast('findings', saved);
           answer(200, saved);
         } catch (err) { answer(400, { error: err.message }); }

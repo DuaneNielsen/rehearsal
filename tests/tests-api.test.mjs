@@ -1,5 +1,6 @@
 // The live server's side of the Test tab, with a stand-in agent on a stand-in smolvm: no model, no VM.
 import { test } from 'node:test';
+import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -67,13 +68,30 @@ test('started from the page, a test leaves its runs beside the script, and a fin
   assert.match(run.flow[0].rows[0].script.result, /Build is green/, 'what the script says it is told');
   const found = readFindings(sim);
   assert.deepEqual(found.map((f) => [f.path, f.author, f.test.run]).sort(), t.runs.map((r) => [t.scene, 'rehearsal test', r.id]).sort());
-  // The next start replaces what the last one left, judged or not.
-  judgeFinding(sim, found[0].id, 'script', 'owner');
+  // The next start replaces what the last one left on the page, judged or not, and keeps what the owner said in the file.
+  judgeFinding(sim, found[0].id, 'script', 'owner', 'nobody asked');
   await post('start', { scenes: [t.scene], runs: 1 });
   await idle();
   assert.equal((await one(FINISH)).runs.length, 1, 'only the last start counts');
-  assert.equal(readFindings(sim).length, 1);
-  assert.equal(readFindings(sim).some((f) => f.id === found[0].id), false);
+  const shown = async () => (await get('/api/findings')).map((f) => f.id);
+  const [second] = await shown();
+  assert.equal((await shown()).length, 1);
+  assert.equal(found.some((f) => f.id === second), false);
+  // An owner who was writing about the other old run while the test ran again can still save it.
+  const late = await post('../findings', { ids: [found[1].id], verdict: 'design', note: 'too vague' });
+  assert.equal(late.status, 200);
+  assert.deepEqual(await shown(), [second], 'and it does not come back to the page');
+  const listed = () => spawnSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), '../findings.mjs'), sim], { encoding: 'utf8' }).stdout;
+  for (const words of ['nobody asked', 'too vague', 'has run again since']) assert.ok(listed().includes(words), listed());
+  // One nobody judged goes with the start after; what the owner said stays until it is cleared.
+  await post('start', { scenes: [t.scene], runs: 1 });
+  await idle();
+  await post('start', { scenes: [t.scene], runs: 1 });
+  await idle();
+  assert.equal(readFindings(sim).some((f) => f.id === second), false);
+  assert.ok(listed().includes('nobody asked') && listed().includes('too vague'));
+  judgeFinding(sim, found[0].id, 'cleared', 'owner');
+  assert.equal(listed().includes('nobody asked'), false);
 }));
 
 test('one extra call too many is marked where it happened', () => live(agent({ [FIRST]: [['read_notes', { unread_only: true }], ...Array(5).fill(['read_notes', {}]), ['send_note', { to: 'OPS', text: 'ok' }]] }), async ({ get, post, test: one, idle }) => {
