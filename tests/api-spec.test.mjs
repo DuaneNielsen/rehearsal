@@ -60,7 +60,7 @@ test('api-spec outputs clean, concise, deterministic JSON with task-ready DoD ta
   assert.ok(spec.errorCodes.forbidden.includes(-32002));
   assert.equal(spec.invariants.length, 2);
 
-  assert.equal(spec.tasks.length, 6);
+  assert.equal(spec.tasks.length, 7);
   for (const task of spec.tasks) {
     assert.ok(typeof task.id === 'string' && task.id.length > 0);
     assert.ok(typeof task.title === 'string' && task.title.length > 0);
@@ -91,7 +91,7 @@ test('api-spec supports --format md, --out (with .md inference), and flags befor
     assert.match(md, /^## Events$/m);
     assert.match(md, /^## Skills$/m);
     assert.match(md, /^## Error Codes$/m);
-    assert.match(md, /^## Definition of Done Tasks \(6\)$/m);
+    assert.match(md, /^## Definition of Done Tasks \(7\)$/m);
     const ts = tables(md);
     assert.ok(ts.length >= 5);
     for (const t of ts) {

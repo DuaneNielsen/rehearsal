@@ -126,7 +126,7 @@ test('a machine that does not go away at once is deleted again, and named when i
 test('without --scene or --all nothing runs', () => bench(agent({}), async ({ run, calls }) => {
   const r = await run([]);
   assert.equal(r.code, 0);
-  assert.equal(r.out.match(/^not run /gm).length, 3);
+  assert.equal(r.out.match(/^not run /gm).length, 4);
   assert.match(r.out, /Nothing was run/);
   assert.deepEqual(calls(), []);
 }));
@@ -162,7 +162,7 @@ test('a run of an older sim is kept but does not count', () => bench(agent({ [FI
   await run(['--scene', FINISH, '--runs', '1']);
   assert.equal(Object.values(readRuns(sim, 'other'))[0][0].stale, true);
   writeFileSync(sim, `${readFileSync(sim, 'utf8')}\n// changed\n`);
-  assert.equal((await run([])).out.match(/^not run /gm).length, 3);
+  assert.equal((await run([])).out.match(/^not run /gm).length, 4);
 }));
 
 // The mini-mail sim, saying something else about what it needs; nothing at all when onSim is left out.

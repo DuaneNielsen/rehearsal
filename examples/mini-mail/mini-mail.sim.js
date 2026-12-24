@@ -4,7 +4,8 @@
 //   3. MCP Events / Channels (SEP-3415 note.arrived waking an idle session)
 //   4. Skills over MCP (progressive skill load)
 //   5. Async MCP Task (export_notes spilling to a file path)
-const { start, user, call, say, stop, meanwhile, expect, subscribe: subEvent, push, loadSkill, taskComplete, goto } = AgentSim.steps;
+//   6. A REST API (/api/notes) for programs that are not agents
+const { start, user, call, rest, say, stop, meanwhile, expect, subscribe: subEvent, push, loadSkill, taskComplete, goto } = AgentSim.steps;
 const scene = AgentSim.scene;
 
 const norm = (v) => String(v || '').trim().toUpperCase();
@@ -92,6 +93,12 @@ AgentSim.define({
         narrative: 'The agent exports its notes in the background without filling chat with raw data, and in another session wakes up immediately when a teammate pings it while idle.',
         scenes: ['Export notes via async MCP Task', 'Idle session wakes on note.arrived MCP Event'],
       },
+      {
+        title: 'A program leaves a note',
+        persona: 'Human Operator',
+        narrative: 'The build server is not an agent, so it posts its result over plain HTTP. The operator asks the agent for news, and the build server can see that its note was read.',
+        scenes: ['A build server leaves a note over HTTP'],
+      },
     ],
   },
 
@@ -102,6 +109,7 @@ AgentSim.define({
     'EVENT-WAKE': 'When a note arrives while the session is idle, the server pushes a note.arrived MCP Event to wake the agent.',
     'SKILL-LOAD': 'Agents load the triage skill progressively via Skills over MCP instead of bloating tool definitions.',
     'ASYNC-SPILL': 'export_notes runs as an async MCP Task and returns a spill file path and count rather than raw content.',
+    'HTTP-API': 'A program that is not an agent can send a note and see whether it was read, over plain HTTP; a note with no inbox or no text fails with 422.',
   },
 
   worlds: {
@@ -152,6 +160,33 @@ AgentSim.define({
         if (!box) throw new Error('not subscribed; call subscribe(inbox) first');
         const count = inboxOf(s, box).length;
         return { taskId: `exp-${box.toLowerCase()}`, status: 'working', path: `/tmp/mini-mail-${box.toLowerCase()}.json`, count };
+      },
+    },
+  },
+
+  rest: {
+    'POST /api/notes': {
+      implements: ['HTTP-API'],
+      doc: 'Send a note from a program that is not an agent, such as a build server.',
+      body: { from: 'BUILD', to: 'VIEWER', text: 'Build 42 passed.' },
+      status: 201,
+      errors: [422],
+      run(s, req) {
+        const { from, to, text } = req.body || {};
+        if (!norm(to) || !String(text || '').trim()) throw new Error('422 to and text are required');
+        return deliver(s, norm(from) || 'HTTP', norm(to), String(text));
+      },
+    },
+    'GET /api/notes': {
+      implements: ['HTTP-API'],
+      doc: 'List the notes in an inbox and whether each was read. Marks nothing as read.',
+      query: { inbox: 'VIEWER' },
+      status: 200,
+      errors: [422],
+      run(s, req) {
+        const box = norm((req.query || {}).inbox);
+        if (!box) throw new Error('422 inbox is required');
+        return { inbox: box, notes: inboxOf(s, box).map(({ id, from, text, state }) => ({ id, from, text, read: state === 'read' })) };
       },
     },
   },
@@ -263,6 +298,20 @@ AgentSim.define({
           ]),
         ],
       ),
+      scene('A build server leaves a note over HTTP', [
+        start('v3', { agent: 'viewer', env: { AGENT_MAIL_INBOX: 'VIEWER' } }),
+        rest('POST /api/notes', { body: { from: 'BUILD', to: 'VIEWER', text: 'Build 42 passed.' } }, { actor: 'build server' }),
+        expect('HTTP-API', 'POST /api/notes answers 201 with the id of the note', (_s, last, _t, _h, _p, _c, all) => all.rest.status === 201 && last.id === 'n1'),
+        rest('POST /api/notes', { body: { to: 'VIEWER' } }, { actor: 'build server' }),
+        expect('HTTP-API', 'A note with no text fails with 422 and is not delivered', (s, _l, _t, _h, _p, _c, all) => all.rest.status === 422 && s.notes.length === 1),
+        user('Any new notes?'),
+        call('read_notes', { unread_only: true }),
+        expect('NOTE-CRUD', 'The agent reads the note like any other', (_s, last) => last.length === 1 && last[0].from === 'BUILD'),
+        rest('GET /api/notes', { query: { inbox: 'VIEWER' } }, { actor: 'build server' }),
+        expect('HTTP-API', 'GET /api/notes shows the note was read', (_s, last, _t, _h, _p, _c, all) => all.rest.status === 200 && last.notes[0].read === true),
+        say('One, from BUILD: build 42 passed.'),
+        stop(),
+      ]),
     ],
   },
 });
