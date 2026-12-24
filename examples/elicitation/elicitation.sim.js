@@ -28,7 +28,7 @@ AgentSim.define({
     'ELIC-DECLINE': 'A declined or cancelled elicitation ends the call without content.',
     'ELIC-SECRET': 'Form mode is never used to collect a secret.',
   },
-  worlds: { Empty: () => ({ deployed: [], linked: false }) },
+  worlds: { 'Nothing deployed yet': () => ({ deployed: [], linked: false }) },
   tools: {
     deploy: {
       implements: ['ELIC-FORM', 'ELIC-URL', 'ELIC-DECLINE', 'ELIC-SECRET'],
@@ -44,7 +44,7 @@ AgentSim.define({
     },
   },
   scenes: {
-    Empty: [
+    'Nothing deployed yet': [
       scene('User answers the form', [
         start('s1'),
         user('Deploy the app.'),

@@ -221,7 +221,7 @@ Define the requirements, simulation and checks together in one JavaScript file.
 | key | holds |
 | --- | --- |
 | `requirements` | `{ ID: 'one sentence' }` |
-| `worlds` | named starting states |
+| `worlds` | named starting states. The name is a heading on the page, so say what the state is: `No notes yet`, not `Empty`. Reviews are kept under it, so renaming one later drops its approvals |
 | `tools` | real functions over the state, each listing the ids it `implements` |
 | `hooks` | `SessionStart`, `Stop`, ... returning `{ context, show, block }` (Rehearsal's harness-agnostic stand-in; real Claude Code hooks use `hookSpecificOutput.additionalContext`, `systemMessage`, and `{"decision":"block","reason":...}` or `{}`) |
 | `invariants` | checks run after every step on every path, each naming the id it `tests` |

@@ -30,7 +30,7 @@ AgentSim.define({
     skillsDirectoryRead: true,
     ttlMs: 300000,
   },
-  worlds: { Empty: () => ({}) },
+  worlds: { 'Fresh session': () => ({}) },
   skills: {
     'code-review': {
       implements: ['SK-LOAD', 'SK-VERIFY', 'SK-APPROVAL', 'SK-NOT-LOADED', 'SK-SCOPE'],
@@ -59,7 +59,7 @@ AgentSim.define({
     },
   },
   scenes: {
-    Empty: [
+    'Fresh session': [
       scene('List, load on demand, read a verified file', [
         start('s1', { mcp: { client: 'modern' } }),
         skillsList(),
