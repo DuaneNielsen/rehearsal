@@ -1080,7 +1080,7 @@ test('the Test tab: what can run, a run beside the script at the place it left i
       ['Unwritten', 'no spec yet', 'needs a spec', true],
     ]);
     // Every Run button stays inside its table, however narrow the window.
-    for (const width of [1400, 1010, 850, 600]) {
+    for (const width of [1400, 1110, 850, 600]) {
       await send('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 1, mobile: false });
       assert.equal(await evaluate("[...document.querySelectorAll('#testRows .run1, #testAll')].every((b) => b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().right <= document.querySelector('.t-wrap').getBoundingClientRect().right)"), true, `at ${width}`);
     }

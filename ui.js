@@ -210,7 +210,6 @@
     $('surfaceSelect').innerHTML = (h.surfaces || ['cli']).map((x) => `<option value="${esc(x)}" ${x === cur.surface ? 'selected' : ''}>${esc(x)}</option>`).join('');
     $('versionInput').value = cur.version || '';
     renderApi();
-    $('toolCost').textContent = `${Object.keys(def.tools || {}).length} tools, about ${S.toolCost(def, harnessId)} tokens of definitions`;
     $('tool').innerHTML = Object.keys(def.tools || {}).map((n) => `<option>${esc(n)}</option>`).join('');
     $('actions').innerHTML = Object.keys(def.actions || {}).map((n, i) => `<button type="button" id="action-${i}" data-action="${esc(n)}">${esc(n)}</button>`).join('');
     fillArgs();
@@ -227,7 +226,7 @@
     const sect = (title, list, fn) => `<h3>${title} (${list.length})</h3>${list.length ? list.map(fn).join('') : '<div class="sub">none</div>'}`;
     const caps = Object.entries(spec.capabilities).map(([k, v]) => `<span class="chip" title="${v ? 'declared' : 'not modelled / not declared'}">${v ? '' : '✗ '}${esc(k)}</span>`).join(' ');
     $('apiSum').textContent = `MCP server docs · ${spec.server.name} · ${spec.tools.length} tools, ${spec.hooks.length} hooks, ${spec.skills.length} skills, ${spec.events.length} events`;
-    $('apiBody').innerHTML = `<div class="api-head"><b>${esc(spec.server.name)}</b> <span class="sub">${esc(spec.server.simName || '')}</span> ${pill(spec.harness)} ${caps}</div>`
+    $('apiBody').innerHTML = `<div class="api-head"><b>${esc(spec.server.name)}</b> <span class="sub">${esc(spec.server.simName || '')}</span> <span class="sub" id="toolCost" title="What the tool definitions add to the agent's context">~${S.toolCost(def, harnessId)} tokens of definitions</span> ${pill(spec.harness)} ${caps}</div>`
       + sect('Tools', spec.tools, (t) => entry(t.qualifiedName, [...(t.async ? ['async'] : []), ...(t.reportsProgress ? ['progress'] : []), ...((t.inputRequired || []).length || t.requestState ? [`input_required: ${(t.inputRequired || []).join(', ') || 'requestState'}`] : [])], `<div>${esc(t.doc)}</div><pre>input ${esc(JSON.stringify(t.example))}\nresult ${esc(t.resultShape ? JSON.stringify(t.resultShape) : 'not exercised')}</pre>`, t))
       + (spec.tasks && spec.tasks.declared
         ? `<h3>Tasks (${esc(spec.tasks.extension)})</h3><div class="sub">${esc(spec.tasks.methods.join(', '))} · ${esc(spec.harness)} follows tasks by ${esc(spec.tasks.delivery === 'poll' ? 'polling tasks/get' : 'an undocumented mechanism')} · async tools: ${esc(spec.tasks.tools.join(', '))}</div>`
