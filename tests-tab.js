@@ -137,7 +137,7 @@
   function mark() {
     const d = shown.report.firstDivergence;
     const f = shown.finding && replay.finding(shown.finding);
-    return `<div class="divnote"><div class="b"><span class="pill">Diverged here</span> <b>${esc(d.title)}</b><div><b>Expected:</b> ${esc(d.expected)}</div><div><b>What happened:</b> ${esc(d.actual)}</div>${shown.debrief && shown.debrief.reply ? `<div class="t-debrief"><b>Asked afterwards, the agent said:</b><div class="finding-reply">${esc(shown.debrief.reply)}</div></div>` : ''}</div>${f ? `<div class="acts">${replay.verdictHTML(f, (v) => `data-judge-run="${v}"`)}</div>` : ''}</div>`;
+    return `<div class="divnote"><div class="b"><span class="pill">Diverged here</span> <span class="t-why">${esc(d.title)}</span>${replay.outcomeHTML(d)}${shown.debrief && shown.debrief.reply ? `<div class="t-debrief"><b>Asked afterwards, the agent said:</b><div class="finding-reply">${esc(shown.debrief.reply)}</div></div>` : ''}</div>${f ? `<div class="acts">${replay.verdictHTML(f, (v) => `data-judge-run="${v}"`)}</div>` : ''}</div>`;
   }
   const row = (r) => (r.kind === 'hook' ? `<div class="row msg k-hook"><div class="kind">${esc(r.event)} hook</div><div class="cell">${esc(r.text)}</div></div>` : `<div class="row k-${r.kind.replace(' ', '-')} ${r.diverged ? 'div' : ''}"><div class="kind">${KIND[r.kind]}</div><div class="cell">${r.script ? call(r.script) : '<span class="none-here">not here in the script</span>'}</div><div class="cell">${r.agent ? call(r.agent) + (r.argsDiffer ? `<div class="none-here">different ${esc(r.argsDiffer.join(', '))}</div>` : '') : `<span class="none-here">${absent[r.kind]}</span>`}</div>${r.diverged ? mark() : ''}</div>`);
 

@@ -129,6 +129,10 @@
     design: ['The tool design', 'The script is right, but the tools, hooks or skill did not lead the agent there'],
     fixtures: ['The fixtures', 'The files or set-up around the agent did not match the script'],
   };
+  // What the script expected beside what the agent did: the result of a run, in Replay and on the Test tab.
+  function outcomeHTML(f) {
+    return `<dl class="outcome"><div><dt>Expected</dt><dd>${esc(f.expected)}</dd></div><div class="got"><dt>What happened</dt><dd>${esc(f.actual)}</dd></div></dl>`;
+  }
   function verdictHTML(f, attr) {
     const button = (v, label, title) => `<button type="button" class="scene-btn" ${attr(v)} title="${title}">${label}</button>`;
     if (f.verdict === 'cleared') return `<span>Cleared</span>${button('', 'Undo', 'Bring it back')}`;
@@ -192,7 +196,7 @@
     };
     return `<div class="row-flag-note is-finding ${judged ? 'is-judged' : ''}" data-finding="${ids}"><div class="qa-body">
       <div><span class="pill">${runs.length > 1 ? `${runs.length} agent runs left the script here` : 'An agent run left the script here'}</span></div>
-      <dl><dt>Expected</dt><dd>${esc(f.expected)}</dd><dt>What happened</dt><dd class="got">${esc(f.actual)}</dd></dl>
+      ${outcomeHTML(f)}
       ${owner && f.traceHash !== A.hashes[owner.id] ? '<div class="finding-meta">This scene changed since the run</div>' : ''}
       <details><summary>${runs.length > 1 ? 'What each run said' : 'What the agent said'}</summary>${runs.map(one).join('')}</details>
     </div><span class="note-actions">${open(f, 'Open the test →')}${verdict}</span></div>`;
@@ -2270,6 +2274,7 @@
     esc,
     needsHTML,
     chooseVerdict,
+    outcomeHTML,
     verdictHTML,
     finding: (id) => findings.find((f) => f.id === id),
     show(scene, id, back) {

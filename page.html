@@ -200,10 +200,13 @@
   #fixBox .acts { display: flex; gap: 8px; justify-content: flex-end; }
   .to-fix { overflow-wrap: anywhere; }
   .to-fix b { color: var(--fg); }
-  .is-finding dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 14px; margin: 4px 0; font-size: 13.5px; }
-  .is-finding dt { color: var(--muted); }
-  .is-finding dd { margin: 0; font-weight: 600; }
-  .is-finding:not(.is-judged) dd.got { color: var(--bad); }
+  .outcome { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; margin: 8px 0; }
+  .outcome > div { --c: var(--good); padding: 10px 14px 12px; background: var(--bg); border-left: 4px solid var(--c); border-radius: 4px; min-width: 0; }
+  .outcome > .got { --c: var(--bad); }
+  .outcome dt { color: var(--c); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+  .outcome dd { margin: 4px 0 0; color: var(--fg); font-size: 17px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+  .is-judged .outcome > div { --c: var(--muted); }
+  .is-judged .outcome dd { color: var(--muted); }
   .is-finding details { border: 0; padding: 0; background: none; }
   .is-finding summary { cursor: pointer; color: var(--muted); }
   .finding-run { padding-block: 8px; }
@@ -580,8 +583,8 @@
   .none-here{color:var(--muted);font-style:italic;font-family:var(--sans);font-size:12.5px}
   .k-missed .none-here{color:var(--bad);font-style:normal;font-weight:600}
   .flow .row.div{outline:2px solid var(--bad);outline-offset:-2px}
-  .divnote{grid-column:1/-1;background:var(--bad-bg);border-top:1px solid var(--bad);padding:10px 14px;display:flex;gap:12px;align-items:flex-start;font-size:13px}
-  .divnote .b{flex:1;min-width:0;overflow-wrap:anywhere}.divnote .pill{color:var(--bad)}
+  .divnote{grid-column:1/-1;background:var(--bad-bg);border-top:1px solid var(--bad);padding:10px 14px;display:flex;flex-wrap:wrap;gap:10px;font-size:13px}
+  .divnote .b{flex:1 1 100%;min-width:0;overflow-wrap:anywhere}.divnote .pill{color:var(--bad)}.t-why{color:var(--muted)}
   .divnote .acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
   .scene-btn.on{border-color:var(--accent);color:var(--accent);font-weight:600}
   .foldx{display:block;width:100%;border:0;border-top:1px solid var(--line);border-radius:0;background:var(--bg);color:var(--hook);padding:6px 12px 6px 148px;text-align:left;font-size:12.5px}
