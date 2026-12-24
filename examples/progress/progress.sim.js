@@ -18,7 +18,7 @@ AgentSim.define({
     'PROG-CANCEL-HTTP': 'On Streamable HTTP closing the stream cancels; no notification is sent.',
     'PROG-TIMEOUT': 'A timeout cancels the request; progress resets the idle clock but not the maximum.',
   },
-  worlds: { Empty: () => ({ exported: 0, started: 0 }) },
+  worlds: { 'Nothing exported yet': () => ({ exported: 0, started: 0 }) },
   tools: {
     export_rows: {
       implements: ['PROG-REPORT', 'PROG-OPTIN', 'PROG-CANCEL-STDIO', 'PROG-CANCEL-HTTP', 'PROG-TIMEOUT'],
@@ -37,7 +37,7 @@ AgentSim.define({
     },
   },
   scenes: {
-    Empty: [
+    'Nothing exported yet': [
       scene('Progress reaches the user', [
         start('s1'),
         user('Export the table.'),

@@ -105,7 +105,7 @@ AgentSim.define({
   },
 
   worlds: {
-    'Empty': () => world(),
+    'No notes yet': () => world(),
   },
 
   tools: {
@@ -207,7 +207,7 @@ AgentSim.define({
   },
 
   scenes: {
-    'Empty': [
+    'No notes yet': [
       scene(
         'Session starts from AGENT_MAIL_INBOX and receives a note',
         [

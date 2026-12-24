@@ -22,7 +22,7 @@ AgentSim.define({
     'AUTH-ISS': 'A redirect whose iss is not the issuer is rejected.',
     'AUTH-STDIO': 'A stdio server takes credentials from the environment, not OAuth.',
   },
-  worlds: { Empty: () => ({ entries: [] }) },
+  worlds: { 'No entries yet': () => ({ entries: [] }) },
   tools: {
     post: {
       implements: ['AUTH-FLOW', 'AUTH-STEPUP', 'AUTH-DENY', 'AUTH-ISS', 'AUTH-STDIO'],
@@ -32,7 +32,7 @@ AgentSim.define({
     },
   },
   scenes: {
-    Empty: [
+    'No entries yet': [
       scene('Sign in on the first call', [
         start('s1'),
         user('Post an entry.'),
