@@ -15,6 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createPlayer, findingOf, findScene, flowOf, hookAnswer, HOOKS, pathReport, promptCases, readJournal, scriptOf, startTurn } from './agent.mjs';
 import { loadSim, readReview } from './build.mjs';
 import { addFinding, dropFindings } from './findings.mjs';
+import { savedKey } from './key.mjs';
 import { ensureImage, HOME, removeAll, startMachine, USER, vmVersion } from './vm.mjs';
 
 const GUEST = '/opt/rehearsal';
@@ -58,8 +59,9 @@ export const claude = {
   hosts: ['api.anthropic.com'],
   credentials: () => {
     const env = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'].find((k) => process.env[k]);
-    if (!env) throw new Error('set CLAUDE_CODE_OAUTH_TOKEN (from "claude setup-token") or ANTHROPIC_API_KEY; the agent only ever sees a placeholder for it');
-    return [{ name: 'claude', env, host: 'api.anthropic.com' }];
+    const value = env ? null : savedKey();
+    if (!env && !value) throw Object.assign(new Error('Claude Code needs an account to run on: set ANTHROPIC_API_KEY, or CLAUDE_CODE_OAUTH_TOKEN (from "claude setup-token"), or enter an API key on the Test tab of "rehearsal serve"'), { login: true });
+    return [{ name: 'claude', env: env || 'ANTHROPIC_API_KEY', host: 'api.anthropic.com', ...(value ? { value } : {}) }];
   },
   version: ['claude', '--version'],
   // One user message. The same machine and folder carry the conversation on.

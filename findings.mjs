@@ -9,7 +9,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // script: the script asks for the wrong thing. instructions: the agent was not told well enough. cleared: off the page.
-export const VERDICTS = ['script', 'instructions', 'cleared'];
+export const VERDICTS = ['script', 'instructions', 'fixtures', 'cleared'];
 
 export function findingsFilePath(simPath) {
   return `${resolve(simPath).replace(/\.sim\.js$/, '')}.findings.json`;

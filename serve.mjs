@@ -270,8 +270,8 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1' }) 
       const [, , , what, scene, id] = url.pathname.split('/');
       if (req.method === 'GET' && !what) return void reply(tests.list());
       if (req.method === 'GET' && what === 'runs') return void reply(tests.run(scene, id));
-      if (req.method !== 'POST' || !['start', 'stop'].includes(what)) return void answer(404, { error: 'not found' });
-      // Starts machines and spends on a model: only from this machine, and only from the page this server served.
+      if (req.method !== 'POST' || !['start', 'stop', 'key'].includes(what)) return void answer(404, { error: 'not found' });
+      // Starts machines, spends on a model and keeps a key: only from this machine, and only from the page this server served.
       if (!isLoopback(req.socket.remoteAddress)) return void answer(403, { error: 'tests can only be started from this machine' });
       const origin = req.headers.origin;
       if (origin && origin !== `http://${req.headers.host}`) return void answer(403, { error: `cross-origin request refused (${origin})` });
@@ -281,7 +281,7 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1' }) 
       req.on('end', () => {
         let body;
         try { body = JSON.parse(raw || '{}'); } catch (err) { return answer(400, { error: `body is not JSON: ${err.message}` }); }
-        reply(what === 'start' ? tests.start(body) : tests.stop());
+        reply(what === 'start' ? tests.start(body) : what === 'key' ? tests.setKey(body) : tests.stop());
       });
       return;
     }

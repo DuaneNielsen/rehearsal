@@ -1,7 +1,8 @@
 // The live page's Test tab: what can run, what the last runs did, and starting and stopping them.
 import { findScene, promptCases } from './agent.mjs';
 import { loadSim } from './build.mjs';
-import { currentRuns, DEFAULT_MODEL, loadSettings, readiness, readRuns, runTests, sceneKey, worst } from './runner.mjs';
+import { forgetKey, keyFile, saveKey } from './key.mjs';
+import { claude, currentRuns, DEFAULT_MODEL, loadSettings, readiness, readRuns, runTests, sceneKey, worst } from './runner.mjs';
 import { removeAll, vmVersion } from './vm.mjs';
 
 const refuse = (status, message) => Object.assign(new Error(message), { status });
@@ -18,13 +19,13 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
   let note = null; // what is happening before the first run starts
   let failure = null; // why the last start came to nothing
 
-  // Why nothing can run here at all, or null.
-  const problem = async (settings) => {
+  // Why nothing can run here at all, or null. key: 'needed' when an API key entered here would settle it, 'saved' when one is in use.
+  const setup = async (settings) => {
     try {
       await vmVersion();
-      if (settings.agent.credentials) settings.agent.credentials();
-      return null;
-    } catch (err) { return err.message; }
+      const used = settings.agent.credentials ? settings.agent.credentials() : [];
+      return { problem: null, key: settings.agent.credentials === claude.credentials && used[0].value ? 'saved' : null };
+    } catch (err) { return { problem: err.message, key: err.login ? 'needed' : null }; }
   };
   const known = async () => {
     const loaded = loadSim(simPath);
@@ -36,7 +37,7 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
     const { loaded, settings, cases } = await known();
     const kept = readRuns(simPath, loaded.sha256);
     return {
-      model: settings.model || DEFAULT_MODEL, problem: await problem(settings), note, failure,
+      model: settings.model || DEFAULT_MODEL, ...(await setup(settings)), keyFile: keyFile(), note, failure,
       tests: cases.map((c) => {
         const runs = c.state === 'ready' ? currentRuns(kept[c.scene]) : [];
         return {
@@ -67,7 +68,7 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
       if (c.state !== 'ready') throw refuse(409, `"${c.title}" ${c.state}, so it cannot run`);
       if (active.has(s)) throw refuse(409, `"${c.title}" is already running`);
     }
-    const why = await problem(settings);
+    const why = (await setup(settings)).problem;
     if (why) throw refuse(409, why);
     for (const s of scenes) active.set(s, { done: 0, of: runs });
     failure = null;
@@ -105,5 +106,15 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
     onChange();
   }
 
-  return { list, run, start, stop, busy: () => active.size > 0 };
+  // An empty key forgets the saved one.
+  async function setKey({ key } = {}) {
+    if (typeof key !== 'string') throw refuse(400, 'key is the API key, or empty to forget the saved one');
+    const value = key.trim();
+    if (/^sk-ant-oat/.test(value)) throw refuse(400, 'that is a Claude subscription token, which this page does not take: start "rehearsal serve" with it in CLAUDE_CODE_OAUTH_TOKEN');
+    if (value && !/^sk-ant-[\w-]{20,300}$/.test(value)) throw refuse(400, 'that does not look like an Anthropic API key (they start with sk-ant-)');
+    if (value) saveKey(value); else forgetKey();
+    onChange();
+  }
+
+  return { list, run, start, stop, setKey, busy: () => active.size > 0 };
 }

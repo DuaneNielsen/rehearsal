@@ -91,7 +91,8 @@ new machine, deleted afterwards. The first run builds the agent's image, which t
 `~/.cache/rehearsal` (`--rebuild-image` to refresh it).
 
 - The agent is Claude Code (`claude -p`) with `claude-sonnet-5`; `--model M` changes the model.
-- Set `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY`. The machine gets a placeholder; smolvm
+- Set `ANTHROPIC_API_KEY`, or `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`), or enter an API key on the Test tab, which
+  keeps it in `~/.config/rehearsal/anthropic-api-key`, readable only by you, until you press **Forget it**. The machine gets a placeholder; smolvm
   puts the real value on requests to `api.anthropic.com`, the only address the machine can reach.
 - The sim stays outside. The agent sees the simulated tools, an empty folder and a shell, not the script.
 
@@ -207,7 +208,7 @@ message. Run it before you edit the sim: a run of an older version is refused. E
 leaves its own finding, so you can see how much runs of one path differ.
 
 Findings are drawn apart from your own notes and never change a note or an approval. The menu marks the path with `drift`;
-click it to go to the step. There, say whether the script or the instructions are wrong, or clear it.
+click it to go to the step. There, say whether the script, the instructions or the fixtures are wrong, or clear it.
 `rehearsal findings x.sim.js` lists them, and `--id ID --verdict script|instructions|none` or `--clear` does the same from
 the command line. They are kept in `x.findings.json` beside the sim.
 

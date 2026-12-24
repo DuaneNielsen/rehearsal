@@ -1,7 +1,7 @@
 // The live server's side of the Test tab, with a stand-in agent on a stand-in smolvm: no model, no VM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,7 +22,7 @@ async function live(settings, fn, { needs } = {}) {
   const write = (text) => writeFileSync(tests, `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default ${text};\n`);
   write(settings);
   mkdirSync(join(dir, 'fake/vms'), { recursive: true });
-  const env = { REHEARSAL_SMOLVM: join(ROOT, 'tests/helpers/fake-smolvm.mjs'), FAKE_SMOLVM_DIR: join(dir, 'fake'), REHEARSAL_CACHE: join(dir, 'cache') };
+  const env = { REHEARSAL_SMOLVM: join(ROOT, 'tests/helpers/fake-smolvm.mjs'), FAKE_SMOLVM_DIR: join(dir, 'fake'), REHEARSAL_CACHE: join(dir, 'cache'), REHEARSAL_CONFIG: join(dir, 'config') };
   const before = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
   Object.assign(process.env, env);
   const srv = await startServer({ simPath: sim, port: 0 });
@@ -131,3 +131,34 @@ test('with no smolvm the page says why nothing can run', () => live(agent({}), a
   assert.match((await get('/api/tests')).problem, /smolvm/);
   assert.equal((await post('start', { scenes: [(await one(FINISH)).scene] })).status, 409);
 }));
+
+test('an API key entered on the page is kept for its owner only, reaches smolvm by environment, and can be forgotten', () => {
+  const names = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'];
+  const before = names.map((k) => process.env[k]);
+  for (const k of names) delete process.env[k];
+  const KEY = 'sk-ant-api03-' + 'k'.repeat(40);
+  return live("{ agent: { base: 'x', setup: [], version: null, command: () => ['true'], read: null } }", async ({ dir, get, post, test: one, idle }) => {
+    const { scene } = await one(FINISH);
+    assert.equal((await get('/api/tests')).key, 'needed');
+    assert.equal((await post('start', { scenes: [scene], runs: 1 })).status, 409);
+    assert.match((await post('key', { key: 'sk-ant-oat01-' + 'k'.repeat(40) })).error, /subscription token/);
+    assert.equal((await post('key', { key: 'hello' })).status, 400);
+    assert.equal((await post('key', { key: KEY }, { origin: 'http://elsewhere.example' })).status, 403);
+    assert.equal(existsSync(join(dir, 'config')), false, 'nothing refused was kept');
+    assert.equal((await post('key', { key: ` ${KEY}\n` })).status, 200);
+    const listed = await get('/api/tests');
+    assert.deepEqual([listed.key, listed.problem], ['saved', null]);
+    assert.equal(JSON.stringify(listed).includes(KEY), false);
+    assert.equal(statSync(join(dir, 'config/anthropic-api-key')).mode & 0o777, 0o600);
+    assert.equal((await post('start', { scenes: [scene], runs: 1 })).status, 200);
+    await idle();
+    const calls = readFileSync(join(dir, 'fake/calls.jsonl'), 'utf8');
+    assert.match(calls, /"claude=ANTHROPIC_API_KEY@api\.anthropic\.com"/);
+    assert.equal(calls.includes(KEY), false, 'never on a command line');
+    assert.deepEqual(readFileSync(join(dir, 'fake/given.txt'), 'utf8').trim().split('\n'), [KEY]);
+    assert.equal(process.env.ANTHROPIC_API_KEY, undefined);
+    await post('key', { key: '' });
+    assert.equal((await get('/api/tests')).key, 'needed');
+    assert.deepEqual(readdirSync(join(dir, 'config')), []);
+  }).finally(() => names.forEach((k, i) => { if (before[i] !== undefined) process.env[k] = before[i]; }));
+});
