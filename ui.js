@@ -133,10 +133,18 @@
   function outcomeHTML(f) {
     return `<dl class="outcome"><div><dt>Expected</dt><dd>${esc(f.expected)}</dd></div><div class="got"><dt>What happened</dt><dd>${esc(f.actual)}</dd></div></dl>`;
   }
+  // What the owner said to fix counts as fixed once the scene has changed since, as with a flag on a step.
+  function isFixed(f) {
+    const scene = findingScene(f);
+    return Boolean(FIXES[f.verdict] && scene && (f.verdictHash || f.traceHash) !== A.hashes[scene.id]);
+  }
   function verdictHTML(f, attr) {
     const button = (v, label, title) => `<button type="button" class="scene-btn" ${attr(v)} title="${title}">${label}</button>`;
     if (f.verdict === 'cleared') return `<span>Cleared</span>${button('', 'Undo', 'Bring it back')}`;
-    if (f.verdict) return `<span class="to-fix">To fix: ${FIXES[f.verdict][0].toLowerCase()}${f.verdictNote ? `. <b>${esc(f.verdictNote)}</b>` : ''}</span>${button(f.verdict, 'Edit', 'Change what is wrong')}${button('', 'Undo', 'Take this back')}${button('cleared', 'Clear', 'Take this off the page')}`;
+    if (f.verdict) {
+      const fixed = isFixed(f);
+      return `<div class="to-fix ${fixed ? 'is-fixed' : ''}"><span class="note-text"><strong${fixed ? ' title="The scene has changed since you said this. Run the test again to check it."' : ''}>${fixed ? '✓ Fixed' : 'Flagged'}, ${FIXES[f.verdict][0].toLowerCase()}${f.verdictNote ? ':' : ''}</strong> ${esc(f.verdictNote || '')}</span>${button(f.verdict, 'Edit', 'Change what is wrong')}${button('', 'Undo', 'Take this back')}${button('cleared', 'Clear', 'Take this off the page')}</div>`;
+    }
     return `<span>What needs fixing?</span>${Object.entries(FIXES).map(([v, [label, title]]) => button(v, label, title)).join('')}${button('cleared', 'Clear', 'Nothing: take this off the page')}`;
   }
   // Choosing what to fix asks what is wrong with it; taking a verdict back or clearing does not.
@@ -210,7 +218,7 @@
     return `<div class="row-flag-note is-finding ${judged ? 'is-judged' : ''}" data-finding="${ids}"><div class="qa-body">
       <div><span class="pill">${runs.length > 1 ? `${runs.length} agent runs left the script here` : 'An agent run left the script here'}</span></div>
       ${outcomeHTML(f)}
-      ${owner && f.traceHash !== A.hashes[owner.id] ? '<div class="finding-meta">This scene changed since the run</div>' : ''}
+      ${owner && !isFixed(f) && f.traceHash !== A.hashes[owner.id] ? '<div class="finding-meta">This scene changed since the run</div>' : ''}
       <details><summary>${runs.length > 1 ? 'What each run said' : 'What the agent said'}</summary>${runs.map(one).join('')}</details>
     </div><span class="note-actions">${open(f, 'Open the test →')}${verdict}</span></div>`;
   }
@@ -227,14 +235,34 @@
     return [...groups].map(([title, ns]) => `<h4>${esc(title)}</h4><ul>${ns.map((n) => `<li><code>${esc(n.name)}</code>${n.built === undefined ? '' : n.built ? ' <span class="fx yes">✓ built</span>' : ' <span class="fx no">to build</span>'}<div>${esc(n.text)}</div></li>`).join('')}</ul>`).join('');
   }
 
-  const findingBanners = (ownerScene, ev) => (ev.live ? '' : findingsHTML(findingsOn(ownerScene).filter((f) => f.step === ev.step && f.type === ev.type)));
+  const findingBanners = (ownerScene, ev) => (ev.live ? '' : findingsHTML(findingsOn(ownerScene).filter((f) => f.type === ev.type && placeOf(f) === ev.step)));
+
+  // The step a finding belongs on now. Its number is from the script as it was when the run left it, so an edit around that
+  // step moves it: look for the same call or prompt in the scene. null: the script does not have it any more.
+  let places = new Map(); // for one drawing of the page
+  let placeEvents = null;
+  function placeOf(f) {
+    if (places.has(f.id)) return places.get(f.id);
+    placeEvents = placeEvents || S.run(def, leaf.id, total(), undefined, runOpts()).events;
+    const range = ranges().find((r) => r.n.pathKey === f.scene);
+    const all = placeEvents.filter((e) => e.type === f.type && !e.actor && range && e.step >= range.from && e.step <= range.to);
+    const call = (e) => `${e.tool}(${JSON.stringify(e.args)})`;
+    // Runs from before findings said what the step is: a missed call is named in what the script expected.
+    const named = !f.at && f.type === 'tool' && /^Calls ([^(]+\(.*\))( here)?$/.exec(f.expected || '');
+    const what = f.at ? f.at.what : named ? named[1] : null;
+    const same = what === null ? [] : all.filter((e) => (f.type === 'tool' ? call(e) : e.text) === what);
+    const there = all.find((e) => e.step === f.step);
+    const unchanged = range && f.traceHash === A.hashes[range.n.id];
+    const hit = (unchanged || what === null) && there ? there : same[f.at ? Math.min(f.at.nth, same.length - 1) : 0];
+    places.set(f.id, hit ? hit.step : null);
+    return places.get(f.id);
+  }
 
   // One whose step is no longer on the path shows under its scene's title, so none is ever invisible.
   function strayFindingsHTML(n) {
     const mine = findingsOn(n);
     if (!mine.length) return '';
-    const { events } = S.run(def, leaf.id, total(), undefined, runOpts());
-    return findingsHTML(mine.filter((f) => !events.some((e) => e.step === f.step && e.type === f.type && !e.actor)));
+    return findingsHTML(mine.filter((f) => placeOf(f) === null));
   }
 
   // ids: one run's finding, or several with a space between.
@@ -244,7 +272,9 @@
     for (const f of findings.filter((x) => all.includes(x.id))) foldChoice.set(f.scene, false); // stay open, so the verdict can be taken back
     if (verdict === 'cleared') all.forEach((id) => justCleared.add(id));
     try {
-      const res = await fetch('/api/findings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: all, verdict: verdict || null, note }) });
+      const scene = findingScene(findings.find((x) => all.includes(x.id)) || {});
+      const hash = scene ? A.hashes[scene.id] : undefined; // the script as it is now, to tell when it has been changed
+      const res = await fetch('/api/findings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: all, verdict: verdict || null, note, hash }) });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error);
       showFindings(body);
@@ -1433,6 +1463,8 @@
   }
 
   function render(scroll) {
+    places = new Map();
+    placeEvents = null;
     const r = S.run(def, leaf.id, pos, live, runOpts());
     const mine = ranges().find((x) => x.n === node);
     if (isDemoMode()) {

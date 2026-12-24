@@ -38,7 +38,7 @@ export function addFinding(simPath, finding) {
   const all = readFindings(simPath);
   const same = all.find((f) => f.id === finding.id);
   const rest = all.filter((f) => f.id !== finding.id);
-  const saved = { ...finding, ...(same && same.verdict ? { verdict: same.verdict, verdictNote: same.verdictNote, verdictBy: same.verdictBy, verdictAt: same.verdictAt } : {}) };
+  const saved = { ...finding, ...(same && same.verdict ? { verdict: same.verdict, verdictNote: same.verdictNote, verdictBy: same.verdictBy, verdictAt: same.verdictAt, ...(same.verdictHash ? { verdictHash: same.verdictHash } : {}) } : {}) };
   writeFindings(simPath, [...rest, saved]);
   return saved;
 }
@@ -57,7 +57,8 @@ export function replaceFindings(simPath, stale, by) {
 export const currentFindings = (all) => all.filter((f) => !f.replaced);
 
 // ids: one finding or several, which get the same verdict. note: what exactly is wrong, in the words of whoever says so.
-export function judgeFinding(simPath, ids, verdict, by, note = '') {
+// hash: the scene's trace hash as the verdict is given; once it differs, the page shows the feedback as fixed.
+export function judgeFinding(simPath, ids, verdict, by, note = '', hash = '') {
   if (verdict !== null && !VERDICTS.includes(verdict)) throw new Error(`verdict must be one of ${VERDICTS.join(', ')}, or null to take it back`);
   const all = readFindings(simPath);
   const wanted = [ids].flat();
@@ -66,8 +67,8 @@ export function judgeFinding(simPath, ids, verdict, by, note = '') {
   if (typeof note !== 'string' || note.length > 4000) throw new Error('a note is text of at most 4000 characters');
   return writeFindings(simPath, all.map((f) => {
     if (!wanted.includes(f.id)) return f;
-    const { verdict: _v, verdictNote: _n, verdictBy: _b, verdictAt: _a, ...bare } = f;
-    return verdict === null ? bare : { ...bare, verdict, ...(note.trim() ? { verdictNote: note.trim() } : {}), verdictBy: by, verdictAt: new Date().toISOString() };
+    const { verdict: _v, verdictNote: _n, verdictBy: _b, verdictAt: _a, verdictHash: _h, ...bare } = f;
+    return verdict === null ? bare : { ...bare, verdict, ...(note.trim() ? { verdictNote: note.trim() } : {}), verdictBy: by, verdictAt: new Date().toISOString(), ...(typeof hash === 'string' && hash ? { verdictHash: hash.slice(0, 64) } : {}) };
   }));
 }
 

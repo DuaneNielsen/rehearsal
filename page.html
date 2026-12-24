@@ -196,8 +196,12 @@
   #fixBox textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; background: var(--bg); color: inherit; border: 1px solid var(--line); border-radius: 4px; }
   #fixSays { color: var(--hook); font-size: 13px; }
   #fixBox .acts { display: flex; gap: 8px; justify-content: flex-end; }
-  .to-fix { overflow-wrap: anywhere; }
-  .to-fix b { color: var(--fg); }
+  /* What the owner said about a run looks like any other feedback on a step. */
+  .to-fix { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; background: var(--bad-bg); color: var(--bad); border: 1px dashed var(--bad); border-radius: 4px; padding: 6px 10px; font-size: 12.5px; box-sizing: border-box; min-width: 0; }
+  .to-fix.is-fixed { background: var(--good-bg); border-color: var(--good); color: var(--fg); }
+  .to-fix.is-fixed strong { color: var(--good); }
+  .to-fix .note-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+  .row-flag-note.is-finding .note-actions:has(.to-fix) { flex: 1 1 100%; }
   .outcome { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; margin: 8px 0; }
   .outcome > div { --c: var(--good); padding: 10px 14px 12px; background: var(--bg); border-left: 4px solid var(--c); border-radius: 4px; min-width: 0; }
   .outcome > .got { --c: var(--bad); }
