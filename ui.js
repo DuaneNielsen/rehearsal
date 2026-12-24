@@ -1303,26 +1303,45 @@
   const sceneAt = (p) => (ranges().filter((r) => r.from < p).pop() || ranges()[0]).n;
 
   // The latest human prompt stays at the top of the replay while the steps it led to scroll under it, so it is always
-  // clear what they are for. The next prompt pushes it out and takes its place; a new session starts with none.
-  let prompts = []; // { step, text } in order; text is null where a session starts
-  const promptBefore = (step) => (prompts.filter((p) => p.step < step).pop() || {}).text || null;
-  function setPin(text) {
-    const screen = $('pin').querySelector('.screen');
-    $('pin').hidden = !text;
-    if (text && screen.textContent !== `> ${text}`) screen.textContent = `> ${text}`;
-    return text ? $('pin').firstElementChild.offsetHeight : 0;
+  // clear what they are for. The next prompt pushes it out and takes its place. Until a session has its first prompt, the
+  // start of the session holds the place, with the scene it is in.
+  let pins = []; // { step, human, text } in order: what is pinned from that step on
+  let sceneStep = {}; // a scene's title row carries the scene, not its step
+  function findPins(events) {
+    pins = [];
+    sceneStep = {};
+    let title = '';
+    let human = false;
+    for (const ev of events) {
+      if (ev.type === 'user') { human = true; pins.push({ step: ev.step, human, text: ev.text }); continue; }
+      if (ev.type === 'scene') { sceneStep[ev.node] = ev.step; title = ev.title; }
+      else if (ev.type === 'session' && !ev.actor) human = false;
+      else continue;
+      const last = pins.at(-1);
+      if (!human && !(last && !last.human && last.text === title)) pins.push({ step: ev.step, human, text: title });
+    }
+  }
+  const pinBefore = (step) => pins.filter((p) => p.step < step).pop() || null;
+  const stepOf = (el) => (el.dataset.step !== undefined ? Number(el.dataset.step) : sceneStep[el.dataset.scene] ?? null);
+  function setPin(p) {
+    $('pin').hidden = !p;
+    if (!p) return 0;
+    $('pin').querySelector('.kind').textContent = p.human ? 'Prompt' : 'Session start';
+    const box = $('pin').querySelector('.cell').firstElementChild;
+    box.className = p.human ? 'screen' : 'pin-scene';
+    box.textContent = p.human ? `> ${p.text}` : p.text;
+    return $('pin').firstElementChild.offsetHeight;
   }
   function drawPin() {
     if (isDemoMode()) { setPin(null); return; }
     const top = $('scroller').getBoundingClientRect().top;
     const rows = [...$('rows').children];
-    const stepOf = (el) => (el.dataset.step === undefined ? null : Number(el.dataset.step));
     const at = rows.findIndex((el) => el.getBoundingClientRect().bottom > top + 1);
     if (at < 0 || (at === 0 && rows[0].getBoundingClientRect().top >= top)) { setPin(null); return; }
     // A row that is no step of its own (a fold, the end of a scene) belongs to the steps before the next one.
     const next = rows.slice(at + 1).map(stepOf).find((x) => x !== null);
-    const height = setPin(promptBefore(stepOf(rows[at]) !== null ? stepOf(rows[at]) + 1 : next ?? Infinity));
-    const coming = rows.slice(at + 1).find((el) => prompts.some((p) => p.step === stepOf(el)));
+    const height = setPin(pinBefore(stepOf(rows[at]) !== null ? stepOf(rows[at]) + 1 : next ?? Infinity));
+    const coming = rows.slice(at + 1).find((el) => pins.some((p) => p.step === stepOf(el)));
     const room = coming ? coming.getBoundingClientRect().top - top - height : 0;
     $('pin').firstElementChild.style.transform = room < 0 ? `translateY(${room}px)` : '';
   }
@@ -1330,9 +1349,8 @@
   window.addEventListener('resize', drawPin);
   // How far below the top of the pane a row has to start to be clear of the prompt that will be pinned over it.
   function pinRoom(el) {
-    let at = el; // a scene's title is no step of its own: the one after it says where it is
-    while (at && at.dataset.step === undefined) at = at.nextElementSibling;
-    return setPin(at ? promptBefore(Number(at.dataset.step)) : null);
+    const step = stepOf(el);
+    return setPin(step === null ? null : pinBefore(step));
   }
   function alignTop(el) {
     const sc = $('scroller');
@@ -1500,7 +1518,7 @@
     if (atEnd) $('spacer').style.height = '0px';
     renderLedgerFoot();
     renderTree();
-    prompts = r.events.filter((ev) => ev.type === 'user' || (ev.type === 'session' && !ev.actor)).map((ev) => ({ step: ev.step, text: ev.type === 'user' ? ev.text : null }));
+    findPins(r.events);
     drawPin();
     if (scroll && !isDemoMode()) {
       const last = newestRow();
