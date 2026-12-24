@@ -181,7 +181,7 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1' }) 
       req.on('end', () => {
         try {
           const body = JSON.parse(raw || '{}');
-          const saved = currentFindings(judgeFinding(absSim, body.ids ?? body.id, body.verdict ?? null, 'owner', body.note));
+          const saved = currentFindings(judgeFinding(absSim, body.ids ?? body.id, body.verdict ?? null, 'owner', body.note, body.hash));
           broadcast('findings', saved);
           answer(200, saved);
         } catch (err) { answer(400, { error: err.message }); }

@@ -415,12 +415,18 @@ export function findingOf(loaded, report, entries, { model = null, author = 'age
   if (!d) return null;
   const { S, def } = loaded;
   const owner = S.nodes(def).find((n) => n.pathKey === d.scene);
+  // What that step is, and which of the scene's equal ones, so the page still finds it when the script has changed around it.
+  const { events } = S.run(def, S.nodes(def).find((n) => n.pathKey === report.scene).id);
+  const what = (e) => (e.type === 'tool' ? `${e.tool}(${JSON.stringify(e.args)})` : e.text);
+  const here = events.find((e) => e.step === d.step && e.type === d.type && !e.actor);
+  const from = here ? events.findLastIndex((e) => e.type === 'scene' && e.step <= d.step) : -1;
+  const at = here && { what: what(here), nth: events.slice(from + 1, events.indexOf(here)).filter((e) => e.type === d.type && !e.actor && what(e) === what(here)).length };
   const first = entries.find((e) => e.at);
   // Values the agent chose for itself up to that point are often why it went another way.
   const differed = report.turns.slice(0, d.turn).flatMap((t) => t.calls).filter((c) => c.argsDiffer).map((c) => `${c.tool}: ${c.argsDiffer.join(', ')}`);
   return {
     id: createHash('sha256').update(JSON.stringify([report.scene, author, model, entries])).digest('hex').slice(0, 12),
-    path: report.scene, scene: d.scene, step: d.step, type: d.type, traceHash: S.analyze(def).hashes[owner.id],
+    path: report.scene, scene: d.scene, step: d.step, type: d.type, ...(at ? { at } : {}), traceHash: S.analyze(def).hashes[owner.id],
     author, model, run: first ? first.at : null, // journals written before calls were timed
     kind: d.kind, title: d.title, message: d.turn, expected: d.expected, actual: d.actual,
     ...(differed.length ? { argsDiffer: [...new Set(differed)].slice(0, 12) } : {}),

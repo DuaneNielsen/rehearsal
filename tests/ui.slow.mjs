@@ -1069,7 +1069,7 @@ test('an agent finding shows on the step it left the script at, apart from the o
   const step = loaded.S.run(loaded.def, root.id).events.find((e) => e.type === 'tool').step;
   const base = { path: 'W::Root > Child', scene: 'W::Root', step, type: 'tool', traceHash: hashes[root.id], author: 'tester', model: 'm1', run: '2026-01-02T03:04:05.000Z', kind: 'missed', title: 'A scripted call was never made', message: 1, expected: 'Calls ping({})', actual: 'Ended its turn without it.', reply: 'All <b>done</b>', distance: { scripted: 2, made: 1, moved: 0, missed: 1, extra: 0, repeats: 0, unscripted: 0 } };
   addFinding(simPath, { ...base, id: 'f1' });
-  addFinding(simPath, { ...base, id: 'f2', author: 'other', step: 999 }); // its step is gone
+  addFinding(simPath, { ...base, id: 'f2', author: 'other', step: 999, expected: 'Calls gone({})' }); // its step is gone
   // The scene is approved, so it would be folded away, with the finding inside it.
   const review = { version: 1, paths: { 'W::Root': { status: 'approved', note: 'fine', traceHash: hashes[root.id], stepRef: null } } };
   writeFileSync(reviewFilePath(simPath), JSON.stringify(review));
@@ -1100,7 +1100,7 @@ test('an agent finding shows on the step it left the script at, apart from the o
     await click('#fixBox [type=submit]');
     await waitFor(() => has('[data-finding~=f1].is-judged'), 'the verdict');
     assert.deepEqual(readFindings(simPath).filter((f) => f.verdict).map((f) => [f.id, f.verdict, f.verdictNote, f.verdictBy]), [['f1', 'script', 'Nobody <b>asked</b>', 'owner']]);
-    assert.match(await evaluate("document.querySelector('[data-finding~=f1] .to-fix').textContent"), /To fix: the script. Nobody <b>asked<\/b>/);
+    assert.match(await evaluate("document.querySelector('[data-finding~=f1] .to-fix').textContent"), /Flagged, the script: Nobody <b>asked<\/b>/);
     await waitFor(() => evaluate("document.querySelector('#tree .fbadge').textContent === 'drift'"), 'one open finding left');
     await click('[data-finding~=f1] [data-verdict=""]');
     await waitFor(() => has('[data-finding~=f1]:not(.is-judged)'), 'the verdict taken back');
@@ -1142,6 +1142,44 @@ test('an agent finding shows on the step it left the script at, apart from the o
     assert.deepEqual(await evaluate("[document.getElementById('flagPopover').hidden, document.getElementById('flagPopText').value]"), [false, 'my note']);
     await evaluate('window.fetch = window.realFetch; 1');
     assert.equal(readFileSync(reviewFilePath(simPath), 'utf8'), before, 'the owner review is untouched');
+    assert.deepEqual(errors, [], 'console errors: ' + errors.join('\n'));
+  } finally {
+    await close();
+    await srv.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a finding stays on the call or prompt it is about when the script changes around it', { skip, timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-place-'));
+  const simPath = join(dir, 'mini-mail.sim.js');
+  cpSync(join(ROOT, 'examples/mini-mail/mini-mail.sim.js'), simPath);
+  const scene = 'No notes yet::A build server leaves a note over HTTP';
+  // The step numbers are from an older script, as the hash says.
+  const base = { path: scene, scene, step: 7, type: 'tool', traceHash: 'older', author: 'tester', model: 'm1', run: '2026-01-02T03:04:05.000Z', kind: 'missed', title: 'A scripted call was never made', message: 1, actual: 'Ended its turn without it.' };
+  addFinding(simPath, { ...base, id: 'f1', expected: 'Calls read_notes({"unread_only":true})' }); // from before findings said what the step is
+  addFinding(simPath, { ...base, id: 'f2', type: 'user', step: 2, expected: 'Makes no more calls in this message', at: { what: 'Any new notes?', nth: 0 } });
+  addFinding(simPath, { ...base, id: 'f3', expected: 'Calls send_note({})', at: { what: 'send_note({})', nth: 0 } }); // not in the script now
+  const srv = await startServer({ simPath, port: 0 });
+  const { send, evaluate, errors, close } = await openChrome();
+  const rowOf = (id) => evaluate(`(() => { const r = document.querySelector('[data-finding~=${id}]').closest('#rows > .row'); return r && r.textContent.replace(/\\s+/g, ' ').trim(); })()`);
+  try {
+    await send('Page.navigate', { url: `${srv.url}/#replay` });
+    await waitFor(() => evaluate("document.querySelectorAll('#tree .node').length > 0"), 'the scenario tree');
+    await evaluate("[...document.querySelectorAll('#tree .node:not(.goto-stub)')].find((n) => n.textContent.includes('A build server')).click()");
+    await waitFor(() => evaluate("document.querySelectorAll('[data-finding]').length === 3"), 'the three findings');
+    assert.match(await rowOf('f1'), /^tool call.*read_notes/i);
+    assert.match(await rowOf('f2'), /^prompt.*Any new notes\?/i);
+    assert.equal(await rowOf('f3'), null, 'one the script no longer has is under the scene title');
+    // The owner's words about a run are feedback: flagged until the scene changes, then fixed.
+    const said = () => evaluate("(() => { const el = document.querySelector('[data-finding~=f1] .to-fix'); return el && [el.classList.contains('is-fixed'), el.querySelector('.note-text').textContent]; })()");
+    await evaluate("document.querySelector('[data-finding~=f1] [data-verdict=design]').click()");
+    await evaluate("document.getElementById('fixText').value = 'add a hook'; document.querySelector('#fixBox [type=submit]').click()");
+    await waitFor(said, 'the feedback');
+    assert.deepEqual(await said(), [false, 'Flagged, the tool design: add a hook']);
+    writeFileSync(simPath, readFileSync(simPath, 'utf8').replace("say('No new notes.')", "say('Nothing new.')"));
+    await waitFor(async () => ((await said()) || [])[0] === true, 'fixed once the scene has changed');
+    assert.deepEqual(await said(), [true, '✓ Fixed, the tool design: add a hook']);
     assert.deepEqual(errors, [], 'console errors: ' + errors.join('\n'));
   } finally {
     await close();
@@ -1224,13 +1262,13 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     // A verdict given here is the one the scenario shows.
     await click('#testLedger [data-judge-run=design]');
     await click('#fixBox [type=submit]');
-    await waitFor(() => evaluate("document.querySelector('.divnote').textContent.includes('To fix: the tool design')"), 'the verdict');
+    await waitFor(() => evaluate("document.querySelector('.divnote').textContent.includes('Flagged, the tool design')"), 'the verdict');
     assert.deepEqual(readFindings(simPath).map((f) => f.verdict), ['design']);
     await click('#testLedger [data-judge-run=""]');
     await waitFor(() => has('#testLedger [data-judge-run=fixtures]'), 'the choice again');
     await click('#testLedger [data-judge-run=fixtures]');
     await click('#fixBox [type=submit]');
-    await waitFor(() => evaluate("document.querySelector('.divnote').textContent.includes('To fix: the fixtures')"), 'the other verdict');
+    await waitFor(() => evaluate("document.querySelector('.divnote').textContent.includes('Flagged, the fixtures')"), 'the other verdict');
     assert.deepEqual(readFindings(simPath).map((f) => f.verdict), ['fixtures']);
     assert.deepEqual(errors, [], 'console errors: ' + errors.join('\n'));
   } finally {
