@@ -473,7 +473,10 @@
   .test-view[hidden], .test-view [hidden] { display: none !important; }
   .t-page { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-bottom: 24px; }
   .t-page > * { flex: 0 0 auto; }
-  .t-bar input { width: 170px; }
+  .t-bar label { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+  .t-bar .t-model { flex: 0 1 230px; min-width: 150px; }
+  .t-bar input { width: 100%; }
+  .t-go { display: flex; gap: 8px; margin-left: auto; white-space: nowrap; }
   .t-debrief { margin-top: 8px; }
   #claudeOpen.unset { border-color: var(--hook); }
   #claudeBox { width: min(560px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--fg); padding: 18px 20px; }
@@ -513,7 +516,19 @@
   .tally button{display:inline-flex;gap:6px;align-items:baseline;font-size:13px}
   .tally button b{font-variant-numeric:tabular-nums}
   .tally button.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--panel))}
-  .t-wrap{border:1px solid var(--line);border-radius:6px;background:var(--panel);overflow:hidden}
+  /* Too narrow for nine columns: the name and Run on one line, the rest below it, each number with its label. */
+  @media (max-width: 1100px) {
+    .t-table, .t-table tbody, .t-table tr.grp, .t-table tr.grp td { display: block; }
+    .t-table thead { display: none; }
+    .t-table tr.test { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; padding: 9px 12px; border-top: 1px solid var(--line); }
+    .t-table tr.test td { padding: 0; border: 0; white-space: nowrap; }
+    .t-table tr.test td:empty { display: none; }
+    .t-table tr.test td:first-child { order: -2; flex: 1 1 calc(100% - 90px); white-space: normal; }
+    .t-table tr.test td:last-child { order: -1; }
+    .t-table tr.test td.where { flex: 1 1 100%; white-space: normal; }
+    .t-table tr.test td[data-l]::after { content: ' ' attr(data-l); }
+  }
+  .t-wrap{border:1px solid var(--line);border-radius:6px;background:var(--panel);overflow-x:auto}
   .t-table th,.t-table td{padding:7px 12px}
   .t-table thead th{background:var(--bg);white-space:nowrap}
   .t-table .n{text-align:right;font-variant-numeric:tabular-nums;font-family:var(--mono);font-size:12.5px;white-space:nowrap}
@@ -564,7 +579,6 @@
     <select id="modeSelect" class="chip" aria-label="Harness mode"></select>
     <select id="surfaceSelect" class="chip" aria-label="Harness surface"></select>
     <input id="versionInput" class="chip ver-input" type="text" placeholder="version" aria-label="Harness version">
-    <span class="sub" id="toolCost"></span>
     <span class="sub" id="reviewSum"></span>
     <span class="live-pill" id="liveBadge" hidden>live</span>
     <nav class="tabs" aria-label="Views"><a class="tab" id="tabIntent" href="#intent">Intent</a><a class="tab" id="tabDemo" href="#demo">Demo</a><a class="tab on" id="tabReplay" href="#replay">Replay</a><a class="tab" id="tabTest" href="#test" hidden>Test</a><a class="tab" id="tabTools" href="#tools">Tools &amp; skills</a><a class="tab" id="tabApi" href="#api" hidden>API</a><a class="tab" id="tabProtocol" href="#protocol">Protocol</a></nav>
@@ -591,7 +605,6 @@
   <div class="shell" id="viewReplay">
     <nav class="rail" aria-label="Scenario tree">
       <h2>Scenarios</h2>
-      <div class="sub">Select a scene to jump to it. Scroll up for what led there, down for what follows.</div>
       <div class="tree-filter">
         <input id="treeSearch" type="search" placeholder="Search scenes, worlds, requirements" aria-label="Search scenes" autocomplete="off">
         <select id="scenarioFilter" aria-label="Filter by scenario"></select>
@@ -705,21 +718,21 @@
 
   <div id="viewTest" class="test-view" hidden>
     <div id="testTable" class="t-page">
-      <div class="t-bar"><div class="tally" id="testTally"></div><span class="t-gap"></span>
-        <label class="sub">Model <input id="testModel" type="text" list="testModels" spellcheck="false" autocomplete="off"></label>
+      <div class="t-bar">
+        <label class="sub t-model">Model <input id="testModel" type="text" list="testModels" spellcheck="false" autocomplete="off"></label>
         <datalist id="testModels"><option value="claude-sonnet-5"></option><option value="claude-opus-5-6"></option><option value="claude-haiku-5-5"></option></datalist>
         <label class="sub">Runs each <select id="testRuns"><option>1</option><option selected>3</option><option>5</option></select></label>
-        <button type="button" id="claudeOpen" aria-haspopup="dialog" hidden></button>
+        <span class="t-go"><button type="button" id="claudeOpen" aria-haspopup="dialog" hidden></button>
         <button type="button" id="testStop" hidden>Stop</button>
-        <button type="button" id="testAll" class="primary">Run all</button></div>
+        <button type="button" id="testAll" class="primary">Run all</button></span></div>
       <div id="testNote" class="t-note" role="status" hidden></div>
-      <div class="sub">On script: nothing missed and at most 3 extra calls. Wandered: nothing missed, but more extra calls than that. Diverged: a scripted call was missed or refused, or a check failed. With several runs, the row shows the worst one. A test cannot run until its fixture spec is written and every fixture in it is built.</div>
+      <div class="tally" id="testTally"></div>
       <div class="t-wrap"><table class="t-table"><thead><tr><th>Scenario</th><th>Fixtures</th><th>Result</th><th class="n">Runs on script</th><th class="n">Made</th><th class="n">Missed</th><th class="n">Extra</th><th>Where it left the script</th><th></th></tr></thead><tbody id="testRows"></tbody></table></div>
     </div>
     <div id="testFlow" class="shell" hidden>
-      <nav class="rail tests-rail" aria-label="Tests"><h2>Tests</h2><div class="sub">Tests with results, then those that require fixtures.</div><div id="testRail"></div></nav>
+      <nav class="rail tests-rail" aria-label="Tests"><h2>Tests</h2><div id="testRail"></div></nav>
       <div class="main">
-        <div class="bar"><div class="crumb" id="testPath"></div><button type="button" id="testBack">← All tests</button><span class="seg" id="testRunPick"></span><span id="testState"></span><span class="sub" id="testDistance"></span><span class="t-gap"></span><button type="button" id="testRun1">Run</button><button type="button" id="testToDiv">Go to divergence</button><button type="button" id="testToScene" class="primary">Show in scenario →</button></div>
+        <div class="bar"><button type="button" id="testBack">← All tests</button><span class="seg" id="testRunPick"></span><span id="testState"></span><span class="t-gap"></span><button type="button" id="testRun1">Run</button><button type="button" id="testToDiv">Go to divergence</button><button type="button" id="testToScene" class="primary">Show in scenario →</button></div>
         <div id="testNeeds" class="fxspec t-box"></div>
         <div id="testError" class="err-banner" role="alert" hidden></div>
         <div class="fcols" id="testCols"><div></div><div><h2>The script</h2></div><div><h2>What the agent did</h2></div></div>

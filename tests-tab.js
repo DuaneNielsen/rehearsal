@@ -5,6 +5,9 @@
   const { esc } = replay;
   const LABEL = { 'on script': '✓ on script', wandered: '! wandered', diverged: '✕ diverged', error: 'could not run', 'not run': 'not run', 'requires fixtures': 'requires fixtures', 'needs a spec': 'needs a spec' };
   const CLASS = { 'on script': 'ok', wandered: 'wandered', diverged: 'diverged', error: 'error', 'not run': 'none', 'requires fixtures': 'reqfix', 'needs a spec': 'nospec' };
+  // What the words mean, on hover.
+  const MEANS = { 'on script': 'Every scripted call was made, with at most 3 extra', wandered: 'Every scripted call was made, with more than 3 extra', diverged: 'A scripted call was missed or refused, or a check failed', error: 'The run could not finish, so it says nothing about the script', 'requires fixtures': 'Its spec is written; some of the fixtures are still to build', 'needs a spec': 'Nobody has written what this scene needs yet' };
+  const tip = (state) => (MEANS[state] ? ` title="${MEANS[state]}"` : '');
   const ORDER = ['error', 'diverged', 'wandered', 'on script'];
   const FILTERS = [['results', 'Has results'], ['all', 'All'], ['on script', 'On script'], ['wandered', 'Wandered'], ['diverged', 'Diverged'], ['error', 'Could not run'], ['not run', 'Not run'], ['requires fixtures', 'Requires fixtures'], ['needs a spec', 'Needs a spec']];
   let data = null;
@@ -18,11 +21,11 @@
   const has = (t) => t.runs.length > 0;
   const rank = (r) => [ORDER.indexOf(r.result), -(r.distance ? r.distance.missed : 0), -(r.distance ? r.distance.extra : 0)];
   const worst = (t) => [...t.runs].sort((a, b) => { const [x, y] = [rank(a), rank(b)]; return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; })[0];
-  const badge = (state, active) => (active ? `<span class="t-st running">running, ${active.done} of ${active.of} done</span>` : `<span class="t-st ${CLASS[state]}">${LABEL[state]}</span>`);
+  const badge = (state, active) => (active ? `<span class="t-st running">running, ${active.done} of ${active.of} done</span>` : `<span class="t-st ${CLASS[state]}"${tip(state)}>${LABEL[state]}</span>`);
   const fixtures = (t) => (t.state === 'needs a spec' ? '<span class="sub">no spec yet</span>'
     : !t.needs.length ? '<span class="fx yes">✓ none needed</span>'
       : `<span class="fx ${t.missing.length ? '' : 'yes'}">${t.missing.length ? '' : '✓ '}${t.needs.length - t.missing.length} of ${t.needs.length} built</span>`);
-  const crumb = (scene) => scene.replace('::', ' › ').replaceAll(' > ', ' › ');
+  const about = (r) => [LABEL[r.result], r.model, `${r.started.slice(0, 16).replace('T', ' ')} UTC`, r.costUsd && `$${r.costUsd.toFixed(2)}`, r.distance && `${r.distance.made} of ${r.distance.scripted} calls made, ${r.distance.missed} missed, ${r.distance.extra} extra`].filter(Boolean).join(' · ');
 
   function where(run) {
     if (run.error) return esc(run.error.split('\n')[0]);
@@ -37,7 +40,7 @@
   function drawTable() {
     const count = (f) => data.tests.filter((t) => (f === 'all' ? true : f === 'results' ? has(t) || t.active : t.state === f)).length;
     if (filter === null) filter = count('results') ? 'results' : 'all';
-    $('testTally').innerHTML = FILTERS.filter(([k]) => k === 'all' || k === filter || count(k)).map(([k, label]) => `<button type="button" data-filter="${k}" class="${filter === k ? 'on' : ''}">${label} <b>${count(k)}</b></button>`).join('');
+    $('testTally').innerHTML = FILTERS.filter(([k]) => k === 'all' || k === filter || count(k)).map(([k, label]) => `<button type="button" data-filter="${k}"${tip(k)} class="${filter === k ? 'on' : ''}">${label} <b>${count(k)}</b></button>`).join('');
     let group = null;
     $('testRows').innerHTML = data.tests.filter((t) => filter === 'all' || (filter === 'results' ? has(t) || t.active : t.state === filter)).map((t) => {
       const head = t.group === group ? '' : `<tr class="grp"><td colspan="9">${esc(t.group)}</td></tr>`;
@@ -45,7 +48,7 @@
       const w = has(t) && worst(t);
       const d = w && w.distance;
       const numbers = w
-        ? `<td class="n">${t.runs.filter((r) => r.result === 'on script').length} of ${t.runs.length}</td>${d ? `<td class="n">${d.made} of ${d.scripted}</td><td class="n ${d.missed ? 'is-bad' : ''}">${d.missed}</td><td class="n ${w.result === 'wandered' ? 'is-warn' : ''}">${d.extra}</td>` : '<td></td><td></td><td></td>'}<td class="where">${where(w)}</td>`
+        ? `<td class="n" data-l="on script">${t.runs.filter((r) => r.result === 'on script').length} of ${t.runs.length}</td>${d ? `<td class="n" data-l="made">${d.made} of ${d.scripted}</td><td class="n ${d.missed ? 'is-bad' : ''}" data-l="missed">${d.missed}</td><td class="n ${w.result === 'wandered' ? 'is-warn' : ''}" data-l="extra">${d.extra}</td>` : '<td></td><td></td><td></td>'}<td class="where">${where(w)}</td>`
         : `<td></td><td class="n">${t.calls} scripted</td><td></td><td></td><td></td>`;
       const why = t.active ? 'Already running' : t.state === 'needs a spec' ? 'Write its fixture spec first' : t.state === 'requires fixtures' ? 'Build its fixtures first' : (!needsClaude() && data.problem) || '';
       return `${head}<tr class="test has" data-test="${t.key}"><td><button type="button" class="name">${esc(t.title)}</button></td><td>${fixtures(t)}</td><td>${badge(t.state, t.active)}</td>${numbers}<td><button type="button" class="run1" data-run-test="${t.key}" ${why ? `disabled title="${esc(why)}"` : ''}>Run</button></td></tr>`;
@@ -182,11 +185,9 @@
     };
     $('testRail').innerHTML = [...list].sort((a, b) => order(a) - order(b)).map((x) => { const [cls, text] = tag(x); return `<button type="button" class="node ${x === t ? 'on' : ''}" data-test="${x.key}"><span class="ntitle">${esc(x.title)}</span><span class="rbadge ${cls}">${esc(text)}</span></button>`; }).join('');
     $('testNeeds').innerHTML = `<b>What this scene assumes is in place</b> ${fixtures(t)}${replay.needsHTML({ specified: t.state !== 'needs a spec', list: t.needs })}`;
-    $('testRunPick').innerHTML = t.runs.length > 1 ? t.runs.map((r, i) => `<button type="button" data-pick="${r.id}" class="${r === pick ? 'on' : ''}">Run ${i + 1}</button>`).join('') : '';
-    $('testState').innerHTML = badge(pick ? pick.result : t.state, t.active);
-    const d = pick && pick.distance;
-    $('testPath').textContent = crumb(t.scene) + (pick ? ` · ${pick.model}, ${pick.started.slice(0, 16).replace('T', ' ')} UTC${pick.costUsd ? `, $${pick.costUsd.toFixed(2)}` : ''}` : '');
-    $('testDistance').textContent = d ? `${d.made} of ${d.scripted} made · ${d.missed} missed · ${d.extra} extra${d.moved ? ` · ${d.moved} in another place` : ''}` : pick ? '' : `${t.calls} scripted calls`;
+    $('testRunPick').innerHTML = t.runs.length > 1 ? t.runs.map((r, i) => `<button type="button" data-pick="${r.id}" class="${r === pick ? 'on' : ''}" title="${esc(about(r))}">Run ${i + 1}</button>`).join('') : '';
+    $('testState').innerHTML = t.active || (pick && pick.error) ? badge(pick ? pick.result : t.state, t.active) : '';
+    $('testNeeds').hidden = t.state !== 'needs a spec' && !t.needs.length;
     $('testRun1').disabled = !canRun(t) || Boolean(t.active) || Boolean(data.problem && !needsClaude());
     $('testRun1').dataset.runTest = t.key;
     $('testToDiv').hidden = !(pick && pick.firstDivergence);
