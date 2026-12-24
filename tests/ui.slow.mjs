@@ -704,7 +704,7 @@ test('the latest human prompt stays at the top of the replay, and the next one p
   cpSync(join(ROOT, 'examples/mini-mail/mini-mail.sim.js'), simPath);
   const srv = await startServer({ simPath, port: 0 });
   const { send, evaluate, errors, close } = await openChrome();
-  const pin = () => evaluate("(() => { const p = document.getElementById('pin'); const s = document.getElementById('scroller').getBoundingClientRect(); return p.hidden ? null : { text: p.querySelector('.screen').textContent, top: Math.round(p.firstElementChild.getBoundingClientRect().top - s.top), bottom: Math.round(p.firstElementChild.getBoundingClientRect().bottom - s.top) }; })()");
+  const pin = () => evaluate("(() => { const p = document.getElementById('pin'); const s = document.getElementById('scroller').getBoundingClientRect(); return p.hidden ? null : { kind: p.querySelector('.kind').textContent, text: p.querySelector('.cell').textContent, top: Math.round(p.firstElementChild.getBoundingClientRect().top - s.top), bottom: Math.round(p.firstElementChild.getBoundingClientRect().bottom - s.top) }; })()");
   const pick = (title) => evaluate(`[...document.querySelectorAll('#tree .node:not(.goto-stub)')].find((n) => n.textContent.includes('${title}')).click()`);
   // Scrolls until the row of a prompt starts this far below the top of the pane.
   const bring = async (text, px) => {
@@ -730,9 +730,18 @@ test('the latest human prompt stays at the top of the replay, and the next one p
     await bring('Export my inbox to a file.', -10);
     const locked = await pin();
     assert.deepEqual([locked.text, locked.top], ['> Export my inbox to a file.', 0]);
-    // Nothing is pinned before the first prompt, nor in the demo.
+    // Until the first prompt the start of the session holds the place, with its scene, and the prompt pushes it out too.
+    await bring('Check my work and finish up.', 150);
+    const start = await pin();
+    assert.deepEqual([start.kind, start.text, start.top], ['Session start', 'Session starts from AGENT_MAIL_INBOX and receives a note', 0]);
+    await bring('Check my work and finish up.', 20);
+    const leaving = await pin();
+    assert.ok(leaving.kind === 'Session start' && Math.abs(leaving.bottom - 20) <= 1, JSON.stringify(leaving));
+    await bring('Check my work and finish up.', -10);
+    assert.deepEqual([(await pin()).kind, (await pin()).text], ['Prompt', '> Check my work and finish up.']);
+    // At the very top the scene's own title is there to read, and the demo pins nothing.
     await evaluate("document.getElementById('scroller').scrollTop = 0");
-    await waitFor(async () => (await pin()) === null, 'no prompt at the start');
+    await waitFor(async () => (await pin()) === null, 'nothing over the first title');
     await evaluate("location.hash = '#demo'");
     await waitFor(() => evaluate("document.querySelector('.main').classList.contains('is-demo')"), 'the demo');
     assert.equal(await pin(), null);
