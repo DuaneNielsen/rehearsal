@@ -70,7 +70,7 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
           key: sceneKey(c.scene), scene: c.scene, title: c.title, group: c.node.act || c.node.world,
           calls: c.turns.reduce((n, t) => n + t.calls.length, 0), needs: c.needs, missing: c.missing,
           state: c.state !== 'ready' ? c.state : runs.length ? worst(runs) : 'not run',
-          runs: runs.map(brief), active: active.get(c.scene) || null,
+          stale: runs.some((r) => r.stale), runs: runs.map(brief), active: active.get(c.scene) || null,
         };
       }),
     };

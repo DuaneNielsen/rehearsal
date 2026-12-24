@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadSim } from '../build.mjs';
 import { reviewFilePath, startServer } from '../serve.mjs';
 import { DEBRIEF } from '../runner.mjs';
-import { addFinding, readFindings } from '../findings.mjs';
+import { addFinding, findingsFilePath, judgeFinding, readFindings, replaceFindings } from '../findings.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const SIM = join(ROOT, 'examples/mail/mail.sim.js');
@@ -1043,6 +1043,23 @@ test('an agent finding shows on the step it left the script at, apart from the o
     await waitFor(() => evaluate("document.querySelector('[data-finding~=f1]').textContent.includes('Cleared')"), 'cleared, with undo');
     await click('[data-finding~=f1] [data-verdict=""]');
     await waitFor(() => has('[data-finding~=f1] [data-verdict=script]'), 'the finding is back');
+    // A save that fails keeps the words in the box; so does a test that runs again meanwhile, and they are then saved.
+    await click('[data-finding~=f1] [data-verdict=design]');
+    await evaluate("document.getElementById('fixText').value = 'my words'; window.realFetch = window.fetch; window.fetch = async () => new Response(JSON.stringify({ error: 'disk full' }), { status: 400 }); 1");
+    await click('#fixBox [type=submit]');
+    await waitFor(() => evaluate("document.getElementById('fixSays').textContent.includes('disk full')"), 'why it was not saved');
+    assert.deepEqual(await evaluate("[document.getElementById('fixBox').open, document.getElementById('fixText').value]"), [true, 'my words']);
+    await evaluate('window.fetch = window.realFetch; 1');
+    replaceFindings(simPath, (f) => f.id === 'f1', 'next');
+    await waitFor(() => evaluate("document.getElementById('fixSays').textContent.includes('has run again')"), 'word of the new run');
+    assert.equal(await evaluate("document.getElementById('fixText').value"), 'my words');
+    await click('#fixBox [type=submit]');
+    await waitFor(() => evaluate("!document.getElementById('fixBox').open"), 'saved');
+    assert.equal(readFindings(simPath).find((f) => f.id === 'f1').verdictNote, 'my words');
+    // Its test's new run left at the same place.
+    judgeFinding(simPath, 'f1', null, 'owner');
+    writeFileSync(findingsFilePath(simPath), JSON.stringify({ version: 1, findings: readFindings(simPath).map(({ replaced, ...f }) => f) }));
+    await waitFor(() => has('[data-finding~=f1] [data-verdict=script]'), 'the finding is back');
     // A finding written while the page is open appears without a reload.
     addFinding(simPath, { ...base, id: 'f3', author: 'third' });
     await waitFor(() => has('[data-finding~=f3]'), 'a new finding');
@@ -1053,6 +1070,12 @@ test('an agent finding shows on the step it left the script at, apart from the o
     await click('#fixBox [type=submit]'); // with nothing written
     await waitFor(() => has('[data-finding~=f1].is-judged'), 'the verdict on both');
     assert.deepEqual(readFindings(simPath).map((f) => [f.id, f.verdict]), [['f1', 'fixtures'], ['f2', undefined], ['f3', 'fixtures']]);
+    // The owner's own note: a click elsewhere, another step's button or a failed save does not throw it away.
+    const flags = "[...document.querySelectorAll('[data-flag-step]')].filter((b) => b.offsetParent)";
+    await evaluate(`${flags}[0].click(); document.getElementById('flagPopText').value = 'my note'; document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); ${flags}.at(-1).click(); window.fetch = async () => { throw new Error('gone'); }; document.getElementById('flagPopSave').click(); 1`);
+    await waitFor(() => evaluate("document.getElementById('reloadError').textContent.includes('Could not save review')"), 'the failed save');
+    assert.deepEqual(await evaluate("[document.getElementById('flagPopover').hidden, document.getElementById('flagPopText').value]"), [false, 'my note']);
+    await evaluate('window.fetch = window.realFetch; 1');
     assert.equal(readFileSync(reviewFilePath(simPath), 'utf8'), before, 'the owner review is untouched');
     assert.deepEqual(errors, [], 'console errors: ' + errors.join('\n'));
   } finally {

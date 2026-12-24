@@ -158,11 +158,13 @@ test('without smolvm the message says where to get it; bad numbers are refused',
   for (const [flag, v] of [['--runs', '0'], ['--runs', '1.5'], ['--allow-extra', '-1'], ['--budget', 'x']]) assert.match((await run(['--scene', FINISH, flag, v])).err, new RegExp(`${flag} takes a`));
 }));
 
-test('a run of an older sim is kept but does not count', () => bench(agent({ [FIRST]: scripted }), async ({ run, sim }) => {
+test('a result stays when the sim changes, and says so', () => bench(agent({ [FIRST]: scripted }), async ({ run, sim }) => {
   await run(['--scene', FINISH, '--runs', '1']);
   assert.equal(Object.values(readRuns(sim, 'other'))[0][0].stale, true);
   writeFileSync(sim, `${readFileSync(sim, 'utf8')}\n// changed\n`);
-  assert.equal((await run([])).out.match(/^not run /gm).length, 4);
+  const { out } = await run([]);
+  assert.match(out, /^on script .*\(1 run, before the sim last changed\)$/m);
+  assert.equal(out.match(/^not run /gm).length, 3);
 }));
 
 // The mini-mail sim, saying something else about what it needs; nothing at all when onSim is left out.

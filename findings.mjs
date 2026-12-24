@@ -43,12 +43,18 @@ export function addFinding(simPath, finding) {
   return saved;
 }
 
-// A test that runs again replaces what its earlier runs left, judged or not: a verdict is about the run it was given to.
-export function dropFindings(simPath, stale) {
+// A test that runs again replaces what its earlier runs left, judged or not: the page shows the new result alone. by names
+// the new start. What the owner said to fix stays in the file until it is cleared, so a run never throws their words away.
+// One nobody has judged stays until the start after, for an owner who is writing about it now.
+export function replaceFindings(simPath, stale, by) {
   const all = readFindings(simPath);
-  const kept = all.filter((f) => !stale(f));
-  return kept.length === all.length ? all : writeFindings(simPath, kept);
+  if (!all.some((f) => stale(f) && f.replaced !== by)) return all;
+  const said = (f) => f.verdict && f.verdict !== 'cleared';
+  return writeFindings(simPath, all.filter((f) => !stale(f) || !f.replaced || f.replaced === by || said(f)).map((f) => (stale(f) && !f.replaced ? { ...f, replaced: by } : f)));
 }
+
+// What the page shows: the results of each test's last start.
+export const currentFindings = (all) => all.filter((f) => !f.replaced);
 
 // ids: one finding or several, which get the same verdict. note: what exactly is wrong, in the words of whoever says so.
 export function judgeFinding(simPath, ids, verdict, by, note = '') {
@@ -68,6 +74,7 @@ export function judgeFinding(simPath, ids, verdict, by, note = '') {
 export const findingText = (f) => [
   `${f.id}  ${f.title}${f.verdict ? `  [to fix: ${f.verdict}, says the ${f.verdictBy}]` : ''}`,
   ...(f.verdictNote ? [`  WRONG:  ${f.verdictNote}`] : []),
+  ...(f.replaced ? ['  The test has run again since.'] : []),
   `  path:   ${f.path}`,
   ...(f.scene === f.path ? [] : [`  scene:  ${f.scene}`]),
   `  run:    ${f.model || 'model not given'}, ${f.run || 'time not recorded'}, by ${f.author}`,
@@ -85,7 +92,7 @@ function main(argv) {
     if (!id) throw new Error('--id says which finding');
     judgeFinding(sim, id, verdict === 'none' ? null : verdict, value('--author') || 'agent', value('--note'));
   }
-  const shown = readFindings(sim).filter((f) => f.verdict !== 'cleared');
+  const shown = readFindings(sim).filter((f) => (f.replaced ? f.verdict && f.verdict !== 'cleared' : f.verdict !== 'cleared'));
   console.log(value('--format') === 'json' ? JSON.stringify(shown, null, 2) : shown.length ? shown.map(findingText).join('\n\n') : 'No findings.');
 }
 
