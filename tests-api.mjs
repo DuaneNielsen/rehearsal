@@ -1,7 +1,8 @@
 // The live page's Test tab: what can run, what the last runs did, and starting and stopping them.
 import { findScene, promptCases } from './agent.mjs';
 import { loadSim } from './build.mjs';
-import { account, clearAccount, keyFile, setAccount } from './key.mjs';
+import { checkAccount } from './check.mjs';
+import { account, clearAccount, keyFile, readAccount, setAccount } from './key.mjs';
 import { claude, currentRuns, DEFAULT_MODEL, loadSettings, readiness, readRuns, runTests, sceneKey, worst } from './runner.mjs';
 import { removeAll, vmVersion } from './vm.mjs';
 
@@ -19,11 +20,33 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
   let note = null; // what is happening before the first run starts
   let failure = null; // why the last start came to nothing
 
+  // What the last check of the account in use said. Checking a subscription sends a message, so it is done when an account
+  // is set, when asked for, and by an open page once EVERY passes. A run that worked counts as a check.
+  const EVERY = 30 * 60_000;
+  let last = null; // { of, state, why, at }
+  let checking = null;
+  const valueOf = (used) => used.value || process.env[used.env];
+  const checked = (used) => (used && last && last.of === valueOf(used) ? last : null);
+  const due = (used) => Boolean(used) && !checking && !(checked(used) && Date.now() - checked(used).at < EVERY);
+  const remember = (of, result) => { last = { ...result, of, at: Date.now() }; };
+  // beat: an open page's own check, skipped when the last one is recent or a run is under way.
+  async function check({ beat = false } = {}) {
+    const used = account();
+    if (!used) throw refuse(409, 'no account is set');
+    if (beat && (!due(used) || active.size)) return;
+    checking ||= (async () => {
+      onChange();
+      const of = valueOf(used);
+      remember(of, await checkAccount({ kind: used.kind, value: of }));
+    })().finally(() => { checking = null; onChange(); });
+    await checking;
+  }
+
   // Why nothing can run here at all, or null; and the account Claude runs on, never the token or key itself.
   const setup = async (settings) => {
     const configurable = settings.agent.credentials === claude.credentials;
     const used = configurable ? account() : null;
-    const shown = { claude: configurable ? { kind: used && used.kind, from: used && used.from } : null };
+    const shown = { claude: configurable ? { kind: used && used.kind, from: used && used.from, due: due(used), checking: Boolean(checking), check: checked(used) && { state: last.state, why: last.why, at: last.at } } : null };
     try {
       await vmVersion();
       if (settings.agent.credentials) settings.agent.credentials();
@@ -84,6 +107,8 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
           onEvent: (e) => {
             note = e.type === 'image' ? `Building the agent image from ${e.base}. This happens once.` : null;
             if (e.type === 'end') {
+              const used = settings.agent.credentials === claude.credentials && account();
+              if (used && e.run && !e.run.error) remember(valueOf(used), { state: 'ok', why: null });
               const a = active.get(e.scene);
               if (a) { a.done += 1; if (a.done >= a.of) active.delete(e.scene); }
             }
@@ -114,10 +139,15 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
     if (kind === null) clearAccount();
     else {
       if (!['token', 'key'].includes(kind) || typeof value !== 'string') throw refuse(400, 'kind is token or key, with its value');
-      try { setAccount(kind, value); } catch (err) { throw refuse(400, err.message); }
+      let good;
+      try { good = readAccount(kind, value); } catch (err) { throw refuse(400, err.message); }
+      const result = await checkAccount({ kind, value: good });
+      if (result.state === 'refused') throw refuse(400, result.why);
+      setAccount(kind, good);
+      remember(good, result);
     }
     onChange();
   }
 
-  return { list, run, start, stop, configure, busy: () => active.size > 0 };
+  return { list, run, start, stop, configure, check, busy: () => active.size > 0 };
 }

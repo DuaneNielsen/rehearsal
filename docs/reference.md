@@ -93,7 +93,10 @@ new machine, deleted afterwards. The first run builds the agent's image, which t
 - The agent is Claude Code (`claude -p`) with `claude-sonnet-5`; `--model M` changes the model.
 - Press **Configure Claude** on the Test tab and choose your Claude subscription or an API key. The subscription's token, from
   `claude setup-token`, is kept in memory until the server stops; an API key is kept in
-  `~/.config/rehearsal/anthropic-api-key`, readable only by you. **Sign out** forgets either. From a terminal, set
+  `~/.config/rehearsal/anthropic-api-key`, readable only by you. **Sign out** forgets either.
+  The account is checked when you save it, when you press **Test connection**, and every 30 minutes while the page is open and
+  visible. For a subscription a check is one very short message to Haiku, sent by the `claude` on this machine; for an API
+  key it is free. From a terminal, set
   `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` instead. The machine gets a placeholder; smolvm puts the real value on
   requests to `api.anthropic.com`, the only address the machine can reach.
 - A run that leaves the script is asked one more question once it is scored: what it took the request to mean, what was missing

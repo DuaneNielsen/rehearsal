@@ -21,6 +21,7 @@
     "api-spec.mjs",
     "spec.mjs",
     "build.mjs",
+    "check.mjs",
     "serve.mjs",
     "mcp.mjs",
     "record.mjs",
