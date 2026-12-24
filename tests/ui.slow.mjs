@@ -1079,6 +1079,12 @@ test('the Test tab: what can run, a run beside the script at the place it left i
       ['Waiting', '1 of 2 built', 'requires fixtures', true],
       ['Unwritten', 'no spec yet', 'needs a spec', true],
     ]);
+    // Every Run button stays inside its table, however narrow the window.
+    for (const width of [1400, 1010, 850, 600]) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 1, mobile: false });
+      assert.equal(await evaluate("[...document.querySelectorAll('#testRows .run1, #testAll')].every((b) => b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().right <= document.querySelector('.t-wrap').getBoundingClientRect().right)"), true, `at ${width}`);
+    }
+    await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 700, deviceScaleFactor: 1, mobile: false });
     // Run all says what it is about to start, and Cancel starts nothing.
     await click('#testAll');
     assert.match(await text('#testNote'), /starts 3 agent runs \(1 test, 3 each\)/);

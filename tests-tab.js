@@ -45,7 +45,7 @@
       const w = has(t) && worst(t);
       const d = w && w.distance;
       const numbers = w
-        ? `<td class="n">${t.runs.filter((r) => r.result === 'on script').length} of ${t.runs.length}</td>${d ? `<td class="n">${d.made} of ${d.scripted}</td><td class="n ${d.missed ? 'is-bad' : ''}">${d.missed}</td><td class="n ${w.result === 'wandered' ? 'is-warn' : ''}">${d.extra}</td>` : '<td></td><td></td><td></td>'}<td class="where">${where(w)}</td>`
+        ? `<td class="n" data-l="on script">${t.runs.filter((r) => r.result === 'on script').length} of ${t.runs.length}</td>${d ? `<td class="n" data-l="made">${d.made} of ${d.scripted}</td><td class="n ${d.missed ? 'is-bad' : ''}" data-l="missed">${d.missed}</td><td class="n ${w.result === 'wandered' ? 'is-warn' : ''}" data-l="extra">${d.extra}</td>` : '<td></td><td></td><td></td>'}<td class="where">${where(w)}</td>`
         : `<td></td><td class="n">${t.calls} scripted</td><td></td><td></td><td></td>`;
       const why = t.active ? 'Already running' : t.state === 'needs a spec' ? 'Write its fixture spec first' : t.state === 'requires fixtures' ? 'Build its fixtures first' : (!needsClaude() && data.problem) || '';
       return `${head}<tr class="test has" data-test="${t.key}"><td><button type="button" class="name">${esc(t.title)}</button></td><td>${fixtures(t)}</td><td>${badge(t.state, t.active)}</td>${numbers}<td><button type="button" class="run1" data-run-test="${t.key}" ${why ? `disabled title="${esc(why)}"` : ''}>Run</button></td></tr>`;
