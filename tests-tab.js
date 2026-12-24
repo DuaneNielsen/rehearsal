@@ -123,7 +123,7 @@
     $('testStop').hidden = !busy;
     const runs = Number($('testRuns').value);
     const note = trouble ? esc(trouble)
-      : asked ? `<span>This starts ${ready.length * runs} agent runs (${ready.length} test${ready.length === 1 ? '' : 's'}, ${runs} each) with ${esc($('testModel').value)}, on your account. A run that leaves the script is then asked what got in its way, which is one more message.</span><button type="button" class="primary" id="testAllYes">Start them</button><button type="button" id="testAllNo">Cancel</button>`
+      : asked ? `<span>This starts ${ready.length * runs} agent run${ready.length * runs === 1 ? '' : 's'} (${ready.length} test${ready.length === 1 ? '' : 's'}, ${runs} each) with ${esc($('testModel').value)}, on your account. A run that leaves the script is then asked what got in its way, which is one more message.</span><button type="button" class="primary" id="testAllYes">Start them</button><button type="button" id="testAllNo">Cancel</button>`
         : data.note ? esc(data.note) : data.failure ? esc(`The last start failed: ${data.failure}`) : data.problem && !needsClaude() ? esc(`Tests cannot run here: ${data.problem}`) : refusedClaude() ? esc(`Claude is not accepting the account set here. ${data.claude.check.why}`) : '';
     $('testNote').innerHTML = note;
     $('testNote').hidden = !note;
@@ -137,9 +137,7 @@
   function mark() {
     const d = shown.report.firstDivergence;
     const f = shown.finding && replay.finding(shown.finding);
-    const judged = f && { script: 'The script is wrong', instructions: 'The instructions are wrong', fixtures: 'The fixtures are wrong', cleared: 'Cleared' }[f.verdict];
-    const button = (verdict, label) => `<button type="button" class="scene-btn" data-judge-run="${verdict}">${label}</button>`;
-    return `<div class="divnote"><div class="b"><span class="pill">Diverged here</span> <b>${esc(d.title)}</b><div><b>Script:</b> ${esc(d.expected)}</div><div><b>Agent:</b> ${esc(d.actual)}</div>${shown.debrief && shown.debrief.reply ? `<div class="t-debrief"><b>Asked afterwards, the agent said:</b><div class="finding-reply">${esc(shown.debrief.reply)}</div></div>` : ''}</div>${f ? `<div class="acts">${judged ? `<span>${judged}</span>${button('', 'Undo')}` : button('script', 'Script wrong') + button('instructions', 'Instructions wrong') + button('fixtures', 'Fixtures wrong') + button('cleared', 'Clear')}</div>` : ''}</div>`;
+    return `<div class="divnote"><div class="b"><span class="pill">Diverged here</span> <b>${esc(d.title)}</b><div><b>Expected:</b> ${esc(d.expected)}</div><div><b>What happened:</b> ${esc(d.actual)}</div>${shown.debrief && shown.debrief.reply ? `<div class="t-debrief"><b>Asked afterwards, the agent said:</b><div class="finding-reply">${esc(shown.debrief.reply)}</div></div>` : ''}</div>${f ? `<div class="acts">${replay.verdictHTML(f, (v) => `data-judge-run="${v}"`)}</div>` : ''}</div>`;
   }
   const row = (r) => (r.kind === 'hook' ? `<div class="row msg k-hook"><div class="kind">${esc(r.event)} hook</div><div class="cell">${esc(r.text)}</div></div>` : `<div class="row k-${r.kind.replace(' ', '-')} ${r.diverged ? 'div' : ''}"><div class="kind">${KIND[r.kind]}</div><div class="cell">${r.script ? call(r.script) : '<span class="none-here">not here in the script</span>'}</div><div class="cell">${r.agent ? call(r.agent) + (r.argsDiffer ? `<div class="none-here">different ${esc(r.argsDiffer.join(', '))}</div>` : '') : `<span class="none-here">${absent[r.kind]}</span>`}</div>${r.diverged ? mark() : ''}</div>`);
 
@@ -254,7 +252,7 @@
     if (on('#testToDiv')) { toDivergence(); return; }
     if (on('#testToScene')) { if (shown) replay.show(shown.scene, shown.finding, `${route()[1]}/${shown.id}`); return; }
     if ((x = on('[data-pick]'))) { location.hash = `#test/${route()[1]}/${x.dataset.pick}`; return; }
-    if ((x = on('[data-judge-run]'))) { replay.judgeFinding(shown.finding, x.dataset.judgeRun); return; }
+    if ((x = on('[data-judge-run]'))) { replay.chooseVerdict(shown.finding, x.dataset.judgeRun); return; }
     if ((x = on('.call'))) { const d = x.nextElementSibling; d.hidden = !d.hidden; x.setAttribute('aria-expanded', String(!d.hidden)); return; }
     if ((x = on('.foldx'))) { x.nextElementSibling.hidden = false; x.remove(); return; }
     if ((x = on('[data-test]'))) location.hash = `#test/${x.dataset.test}`;

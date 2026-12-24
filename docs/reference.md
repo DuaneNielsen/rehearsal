@@ -28,7 +28,7 @@ Use `npx rehearsal examples` to list examples and `npx rehearsal init <dir> [exa
 | `prompts` | the user turns of every path as test prompts for a real agent, as JSON, with the tools the script calls; `--approved` keeps fully approved paths, `--scene S` one path |
 | `play` | MCP server (stdio) with the sim's own tools, answered by the sim: `--scene S --journal FILE` |
 | `turn`, `path` | start the next user turn of a played path; report whether the agent stayed on it (exit 1 when not); `--findings` puts where it first left it on the review page |
-| `findings` | list where agent runs first left the script; `--id ID` with `--verdict script\|instructions\|none` or `--clear` judges one |
+| `findings` | list where agent runs first left the script; `--id ID` with `--verdict script\|design\|fixtures\|none` or `--clear` judges one |
 | `record` | demo MP4 (needs Chrome and ffmpeg) |
 | `examples`, `init <dir> [example]` | list bundled examples, copy one |
 
@@ -83,7 +83,7 @@ Changes are JSON Patch operations with the old value added as `was`. Its README 
 A sim can stand in for the server it describes, so you can see what a real agent does before the server exists.
 
 `rehearsal test x.sim.js` lists one test per scenario path and its last result, and runs nothing.
-`rehearsal test x.sim.js --scene S` runs one, `--all` runs every one, three times each unless you give `--runs N`.
+`rehearsal test x.sim.js --scene S` runs one, `--all` runs every one, once each unless you give `--runs N`.
 Each run uses your model account; `--budget USD` caps one message.
 
 It needs [smolvm](https://github.com/smol-machines/smolvm) on the PATH, and nothing else in Rehearsal does. Every run gets a
@@ -122,8 +122,8 @@ which says how many agent runs it is about to start. **Stop** ends the machines 
 machine the server is on can start or stop tests.
 
 Open a test to see a run beside the script, at the place it left it. **Show in scenario** goes to that step in Replay, where
-the same finding is marked, and **Back to test** returns. A run's findings replace those of the test's earlier starts, except
-the ones you have judged. A test that requires fixtures shows what they are and which are built.
+the same finding is marked, and **Back to test** returns. A run's findings replace those of the test's earlier starts,
+judged or not. A test that requires fixtures shows what they are and which are built.
 
 ### Fixtures
 
@@ -216,9 +216,10 @@ message. Run it before you edit the sim: a run of an older version is refused. E
 leaves its own finding, so you can see how much runs of one path differ.
 
 Findings are drawn apart from your own notes and never change a note or an approval. The menu marks the path with `drift`;
-click it to go to the step. There, say whether the script, the instructions or the fixtures are wrong, or clear it.
-`rehearsal findings x.sim.js` lists them, and `--id ID --verdict script|instructions|none` or `--clear` does the same from
-the command line. They are kept in `x.findings.json` beside the sim.
+click it to go to the step. There, say what needs fixing: the script, the tool design
+(tools, hooks or skill) or the fixtures, and what is wrong with it; or clear it.
+`rehearsal findings x.sim.js` lists them, and `--id ID --verdict script|design|fixtures|none --note TEXT` or `--clear` does
+the same from the command line. They are kept in `x.findings.json` beside the sim.
 
 `prompts` lists under `unplayed` the steps a tools-only server cannot stand in for, such as skills and elicitation.
 The agent has no files unless you give it some: a scene that has it read a repository needs one in its working directory.

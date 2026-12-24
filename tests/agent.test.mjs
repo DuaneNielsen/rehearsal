@@ -194,8 +194,8 @@ test('a finding names the run, keeps its verdict when the command runs again, an
   eq([first.path, first.scene, first.model, first.author, first.reply, first.message], ['W::Plan it > Save it', 'W::Plan it', 'm1', 'tester', 'Saved it.', 1]);
   eq(first.argsDiffer, ['plan: q']);
   assert.match(first.run, /^\d{4}-/);
-  judgeFinding(at.file, first.id, 'instructions', 'owner');
-  assert.equal(addFinding(at.file, first).verdict, 'instructions');
+  judgeFinding(at.file, first.id, 'design', 'owner', ' the hook is vague ');
+  assert.deepEqual([addFinding(at.file, first)].map((f) => [f.verdict, f.verdictNote]), [['design', 'the hook is vague']]);
   const second = addFinding(at.file, finding([['plan', 'step'], ['look']]));
   const third = addFinding(at.file, finding([['plan', 'step'], ['save']]));
   eq(readFindings(at.file).map((f) => f.id), [first.id, second.id, third.id]);
@@ -224,7 +224,7 @@ test('path --findings writes the finding, leaves the review file alone, and refu
   const [f] = JSON.parse(run('findings', at.file, '--format', 'json').stdout);
   eq([f.kind, f.reply], ['missed', 'Planned.']);
   assert.equal(readFileSync(review, 'utf8'), mine);
-  assert.match(run('findings', at.file, '--id', f.id, '--verdict', 'script').stdout, /\[script wrong, agent\]/);
+  assert.match(run('findings', at.file, '--id', f.id, '--verdict', 'script', '--note', 'nobody asked for it').stdout, /\[to fix: script, says the agent\]\n  WRONG:  nobody asked for it/);
   assert.match(run('findings', at.file, '--id', f.id, '--clear').stdout, /No findings/);
   writeFileSync(at.file, `${readFileSync(at.file, 'utf8')}\n`);
   const stale = run(...path);
