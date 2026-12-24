@@ -1190,7 +1190,7 @@ test('Configure Claude: a subscription token or an API key, set, refused and sig
     assert.equal(await evaluate("document.getElementById('claudeOpen').className"), 'ok');
     assert.deepEqual([await visible('claudeBox'), await evaluate("document.getElementById('claudeTokenText').value + document.getElementById('claudeKeyText').value")], [false, '']);
     await click('#testAll');
-    assert.match(await text('testNote'), /starts 3 agent runs/);
+    assert.match(await text('testNote'), /starts 4 agent runs/);
     await click('#testAllNo');
     await click('#claudeOpen');
     assert.match(await text('claudeNow'), /In use: your Claude subscription\. Working, checked just now\./);

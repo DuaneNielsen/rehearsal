@@ -9,7 +9,6 @@ import { loadSim, cleanApiSpec, renderApiSpecMarkdown, renderPage } from '../bui
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const BIN = join(ROOT, 'bin/rehearsal.mjs');
-const MINI_MAIL_SIM = join(ROOT, 'examples/mini-mail/mini-mail.sim.js');
 
 const REST_SIM = `const { start, user, call, rest, say, stop, expect } = AgentSim.steps;
 AgentSim.define({
@@ -159,7 +158,7 @@ test('def.rest supports declarative + executable endpoints, traceability, apiSpe
 });
 
 test('MCP-only sims have empty rest array and cleanApiSpec capabilities.rest === false', () => {
-  const { S, def } = loadSim(MINI_MAIL_SIM);
+  const { S, def } = loadSim(join(ROOT, 'examples/mail/mail.sim.js'));
   const rawSpec = S.apiSpec(def);
   assert.deepEqual([...rawSpec.rest], []);
   const clean = cleanApiSpec(def, S);
