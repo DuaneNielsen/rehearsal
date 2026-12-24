@@ -1130,7 +1130,7 @@ test('the Test tab: what can run, a run beside the script at the place it left i
   }
 });
 
-test('without an account the Test tab asks for an API key, keeps it, and can forget it', { skip, timeout: 60000 }, async () => {
+test('Configure Claude: a subscription token or an API key, set, refused and signed out from the page', { skip, timeout: 60000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-key-'));
   const env = { REHEARSAL_SMOLVM: join(ROOT, 'tests/helpers/fake-smolvm.mjs'), FAKE_SMOLVM_DIR: dir, REHEARSAL_CONFIG: join(dir, 'config') };
   const logins = Object.fromEntries(['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'].map((k) => [k, process.env[k]]));
@@ -1139,19 +1139,35 @@ test('without an account the Test tab asks for an API key, keeps it, and can for
   const srv = await startServer({ simPath: join(ROOT, 'examples/mini-mail/mini-mail.sim.js'), port: 0 });
   const { send, evaluate, errors, close } = await openChrome();
   const visible = (id) => evaluate(`(document.getElementById('${id}')?.getClientRects().length ?? 0) > 0`);
-  const enter = (key) => evaluate(`document.getElementById('testKey').value = '${key}'; document.querySelector('#testLogin [type=submit]').click()`);
+  const text = (id) => evaluate(`document.getElementById('${id}').textContent`);
+  const click = (sel) => evaluate(`document.querySelector(${JSON.stringify(sel)}).click()`);
+  const save = (box, value) => evaluate(`document.getElementById('${box}').value = '${value}'; document.querySelector('#claudeBox [type=submit]').click()`);
+  const TOKEN = 'sk-ant-oat01-' + 't'.repeat(90);
   try {
     await send('Page.navigate', { url: `${srv.url}/#test` });
-    await waitFor(() => visible('testKeyAsk'), 'the key box');
-    assert.deepEqual([await visible('testKeySaved'), await visible('testNote'), await evaluate("document.getElementById('testAll').disabled")], [false, false, true]);
-    await enter('nonsense');
-    await waitFor(() => visible('testNote'), 'the refusal');
-    assert.match(await evaluate("document.getElementById('testNote').textContent"), /does not look like an Anthropic API key/);
-    await enter('sk-ant-api03-' + 'k'.repeat(40));
-    await waitFor(() => visible('testKeySaved'), 'the key in use');
-    assert.deepEqual([await visible('testKeyAsk'), await visible('testNote'), await evaluate("document.getElementById('testAll').disabled"), await evaluate("document.getElementById('testKey').value")], [false, false, false, '']);
-    await evaluate("document.getElementById('testKeyForget').click()");
-    await waitFor(() => visible('testKeyAsk'), 'the key box again');
+    await waitFor(() => visible('claudeOpen'), 'the button');
+    assert.equal(await text('claudeOpen'), 'Configure Claude');
+    // Without an account, Run opens the box too.
+    await click('#testRows .run1');
+    assert.deepEqual([await visible('claudeToken'), await visible('claudeKey')], [true, false], 'the subscription comes first, with its steps');
+    assert.match(await text('claudeToken'), /claude setup-token/);
+    await click('[name=claudeKind][value=key]');
+    assert.deepEqual([await visible('claudeToken'), await visible('claudeKey')], [false, true]);
+    await save('claudeKeyText', TOKEN);
+    await waitFor(() => visible('claudeError'), 'the refusal');
+    assert.match(await text('claudeError'), /choose Claude subscription above/);
+    await click('[name=claudeKind][value=token]');
+    assert.equal(await visible('claudeError'), false);
+    await save('claudeTokenText', TOKEN);
+    await waitFor(async () => (await text('claudeOpen')) === 'Claude: subscription', 'the account in use');
+    assert.deepEqual([await visible('claudeBox'), await evaluate("document.getElementById('claudeTokenText').value + document.getElementById('claudeKeyText').value")], [false, '']);
+    await click('#testAll');
+    assert.match(await text('testNote'), /starts 9 agent runs/);
+    await click('#testAllNo');
+    await click('#claudeOpen');
+    assert.match(await text('claudeNow'), /In use: your Claude subscription/);
+    await click('#claudeOut');
+    await waitFor(async () => (await text('claudeOpen')) === 'Configure Claude', 'signed out');
     assert.deepEqual(errors.filter((e) => !/400/.test(e)), []);
   } finally {
     await close();

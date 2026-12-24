@@ -47,28 +47,62 @@
       const numbers = w
         ? `<td class="n">${t.runs.filter((r) => r.result === 'on script').length} of ${t.runs.length}</td>${d ? `<td class="n">${d.made} of ${d.scripted}</td><td class="n ${d.missed ? 'is-bad' : ''}">${d.missed}</td><td class="n ${w.result === 'wandered' ? 'is-warn' : ''}">${d.extra}</td>` : '<td></td><td></td><td></td>'}<td class="where">${where(w)}</td>`
         : `<td></td><td class="n">${t.calls} scripted</td><td></td><td></td><td></td>`;
-      const why = t.active ? 'Already running' : t.state === 'needs a spec' ? 'Write its fixture spec first' : t.state === 'requires fixtures' ? 'Build its fixtures first' : data.problem || '';
+      const why = t.active ? 'Already running' : t.state === 'needs a spec' ? 'Write its fixture spec first' : t.state === 'requires fixtures' ? 'Build its fixtures first' : (!needsClaude() && data.problem) || '';
       return `${head}<tr class="test has" data-test="${t.key}"><td><button type="button" class="name">${esc(t.title)}</button></td><td>${fixtures(t)}</td><td>${badge(t.state, t.active)}</td>${numbers}<td><button type="button" class="run1" data-run-test="${t.key}" ${why ? `disabled title="${esc(why)}"` : ''}>Run</button></td></tr>`;
     }).join('') || '<tr><td colspan="9" class="sub">No tests here yet.</td></tr>';
     drawBar();
+  }
+
+  // No account yet: Run and Run all open the box instead of refusing.
+  const needsClaude = () => Boolean(data.problem && data.claude && !data.claude.kind);
+  function drawClaude() {
+    const c = data.claude;
+    const name = c && c.kind && (c.kind === 'token' ? 'subscription' : 'API key');
+    $('claudeOpen').hidden = !c;
+    $('claudeOpen').textContent = name ? `Claude: ${name}` : 'Configure Claude';
+    $('claudeOpen').classList.toggle('unset', !name);
+    $('claudeNow').textContent = !name ? 'Tests run Claude Code on your account. Choose which.' : c.from === 'environment' ? `In use: the ${name === 'subscription' ? 'subscription token' : name} this server was started with. Save another to use it instead.` : `In use: your ${name === 'subscription' ? 'Claude subscription' : name}.`;
+    $('claudeOut').hidden = !name || c.from === 'environment';
+    $('claudeKeyFile').textContent = data.keyFile;
+  }
+  const claudeKind = () => document.querySelector('[name=claudeKind]:checked').value;
+  function drawKind() {
+    $('claudeToken').hidden = claudeKind() !== 'token';
+    $('claudeKey').hidden = claudeKind() !== 'key';
+    $('claudeError').hidden = true;
+  }
+  function openClaude() {
+    if (data.claude.kind) document.querySelector(`[name=claudeKind][value=${data.claude.kind}]`).checked = true;
+    drawKind();
+    $('claudeBox').showModal();
+  }
+  function closeClaude() {
+    $('claudeTokenText').value = '';
+    $('claudeKeyText').value = '';
+    $('claudeBox').close();
+  }
+  async function configure(body) {
+    try {
+      const res = await fetch('/api/tests/configure', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      if (!res.ok) throw new Error((await res.json()).error);
+      trouble = null;
+      closeClaude();
+      await load();
+    } catch (err) { $('claudeError').textContent = `Not saved: ${err.message}`; $('claudeError').hidden = false; }
   }
 
   function drawBar() {
     const ready = data.tests.filter((t) => canRun(t) && !t.active);
     const busy = data.tests.some((t) => t.active);
     if (!$('testModel').value && document.activeElement !== $('testModel')) $('testModel').value = data.model;
-    $('testAll').disabled = !ready.length || Boolean(data.problem);
+    $('testAll').disabled = !ready.length || Boolean(data.problem && !needsClaude());
     $('testStop').hidden = !busy;
     const runs = Number($('testRuns').value);
     const note = trouble ? esc(trouble)
       : asked ? `<span>This starts ${ready.length * runs} agent runs (${ready.length} test${ready.length === 1 ? '' : 's'}, ${runs} each) with ${esc($('testModel').value)}, on your account. A run that leaves the script is then asked what got in its way, which is one more message.</span><button type="button" class="primary" id="testAllYes">Start them</button><button type="button" id="testAllNo">Cancel</button>`
-        : data.note ? esc(data.note) : data.failure ? esc(`The last start failed: ${data.failure}`) : data.problem && data.key !== 'needed' ? esc(`Tests cannot run here: ${data.problem}`) : '';
+        : data.note ? esc(data.note) : data.failure ? esc(`The last start failed: ${data.failure}`) : data.problem && !needsClaude() ? esc(`Tests cannot run here: ${data.problem}`) : '';
     $('testNote').innerHTML = note;
     $('testNote').hidden = !note;
-    $('testLogin').hidden = !data.key;
-    $('testKeyAsk').hidden = data.key !== 'needed';
-    $('testKeySaved').hidden = data.key !== 'saved';
-    $('testKeyFile').textContent = data.keyFile;
   }
 
   const oneLine = (args) => { const s = JSON.stringify(args || {}); return s === '{}' ? '' : s.length > 70 ? `${s.slice(0, 70)}…` : s; };
@@ -132,7 +166,7 @@
     const d = pick && pick.distance;
     $('testPath').textContent = crumb(t.scene) + (pick ? ` · ${pick.model}, ${pick.started.slice(0, 16).replace('T', ' ')} UTC${pick.costUsd ? `, $${pick.costUsd.toFixed(2)}` : ''}` : '');
     $('testDistance').textContent = d ? `${d.made} of ${d.scripted} made · ${d.missed} missed · ${d.extra} extra${d.moved ? ` · ${d.moved} in another place` : ''}` : pick ? '' : `${t.calls} scripted calls`;
-    $('testRun1').disabled = !canRun(t) || Boolean(t.active) || Boolean(data.problem);
+    $('testRun1').disabled = !canRun(t) || Boolean(t.active) || Boolean(data.problem && !needsClaude());
     $('testRun1').dataset.runTest = t.key;
     $('testToDiv').hidden = !(pick && pick.firstDivergence);
     $('testToScene').hidden = !pick;
@@ -155,6 +189,7 @@
   const route = () => location.hash.slice(1).split('/');
   function draw() {
     const [view, key, id] = route();
+    if (data) drawClaude();
     if (view !== 'test' || !data) return;
     $('testTable').hidden = Boolean(key);
     $('testFlow').hidden = !key;
@@ -179,7 +214,7 @@
     try {
       const res = await fetch(`/api/tests/${what}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
       if (!res.ok) throw new Error((await res.json()).error);
-    } catch (err) { trouble = `Could not ${what === 'key' ? 'save the key' : what}: ${err.message}`; }
+    } catch (err) { trouble = `Could not ${what}: ${err.message}`; }
     await load();
   }
   const start = (tests) => send('start', { scenes: tests.map((t) => t.scene), runs: Number($('testRuns').value), model: $('testModel').value.trim() || undefined });
@@ -188,8 +223,8 @@
     const on = (sel) => e.target.closest(sel);
     let x;
     if ((x = on('[data-filter]'))) { filter = x.dataset.filter; drawTable(); return; }
-    if ((x = on('[data-run-test]'))) { if (!x.disabled) start([data.tests.find((t) => t.key === x.dataset.runTest)]); return; }
-    if (on('#testAll')) { asked = true; drawBar(); return; }
+    if ((x = on('[data-run-test]'))) { if (needsClaude()) openClaude(); else if (!x.disabled) start([data.tests.find((t) => t.key === x.dataset.runTest)]); return; }
+    if (on('#testAll')) { if (needsClaude()) { openClaude(); return; } asked = true; drawBar(); return; }
     if (on('#testAllYes')) { start(data.tests.filter((t) => canRun(t) && !t.active)); return; }
     if (on('#testAllNo')) { asked = false; drawBar(); return; }
     if (on('#testStop')) { send('stop'); return; }
@@ -202,13 +237,19 @@
     if ((x = on('.foldx'))) { x.nextElementSibling.hidden = false; x.remove(); return; }
     if ((x = on('[data-test]'))) location.hash = `#test/${x.dataset.test}`;
   });
-  $('testLogin').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const key = $('testKey').value;
-    $('testKey').value = '';
-    if (key.trim()) send('key', { key });
+  $('claudeOpen').addEventListener('click', openClaude);
+  $('claudeCancel').addEventListener('click', closeClaude);
+  $('claudeBox').addEventListener('close', closeClaude);
+  $('claudeOut').addEventListener('click', () => configure({ kind: null }));
+  $('claudeCopy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText('claude setup-token'); $('claudeCopy').textContent = 'Copied'; setTimeout(() => { $('claudeCopy').textContent = 'Copy'; }, 1500); } catch { /* the command is there to select */ }
   });
-  $('testKeyForget').addEventListener('click', () => send('key', { key: '' }));
+  for (const r of document.querySelectorAll('[name=claudeKind]')) r.addEventListener('change', drawKind);
+  $('claudeBox').querySelector('form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const kind = claudeKind();
+    configure({ kind, value: $(kind === 'token' ? 'claudeTokenText' : 'claudeKeyText').value });
+  });
   $('testRuns').addEventListener('change', () => { if (data) drawBar(); });
   window.addEventListener('hashchange', draw);
   window.rehearsalTests = { load, redraw: () => { if (shown && drawn) draw(); }, needsOf: (scene) => { const t = data && data.tests.find((x) => x.scene === scene); return t && t.needs.length ? t.needs : null; } };

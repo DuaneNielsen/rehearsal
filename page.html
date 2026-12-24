@@ -475,9 +475,23 @@
   .t-page > * { flex: 0 0 auto; }
   .t-bar input { width: 170px; }
   .t-debrief { margin-top: 8px; }
-  .t-login { display: grid; gap: 6px; justify-items: start; }
-  .t-login[hidden] { display: none; }
-  .t-login input { background: var(--bg); color: inherit; border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; font: inherit; width: 24em; max-width: 100%; }
+  #claudeOpen.unset { border-color: var(--hook); }
+  #claudeBox { width: min(560px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--fg); padding: 18px 20px; }
+  #claudeBox::backdrop { background: rgba(0, 0, 0, .5); }
+  #claudeBox h2 { font-size: 17px; margin: 0 0 12px; }
+  #claudeBox form { display: grid; gap: 12px; }
+  #claudeBox [hidden] { display: none; }
+  #claudeBox .pick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  #claudeBox .pick label { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; cursor: pointer; display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; }
+  #claudeBox .pick label:has(:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  #claudeBox .pick .sub { grid-column: 2; }
+  #claudeBox ol { margin: 0; padding-left: 20px; display: grid; gap: 8px; }
+  #claudeBox .cmd { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
+  #claudeBox .cmd code { flex: 1; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 5px 9px; }
+  #claudeBox input[type=password] { width: 100%; box-sizing: border-box; margin-top: 4px; background: var(--bg); color: inherit; border: 1px solid var(--line); border-radius: 4px; padding: 7px 9px; font: inherit; }
+  #claudeBox .acts { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+  #claudeBox .acts .sub { margin-right: auto; }
+  #claudeError { color: var(--bad); }
   .t-note[hidden] { display: none; }
   .t-note { border: 1px solid var(--line); border-left: 4px solid var(--hook); border-radius: 4px; background: var(--panel); padding: 8px 12px; font-size: 13px; overflow-wrap: anywhere; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .t-box { border: 1px solid var(--line); border-radius: 6px; flex: 0 0 auto; max-height: 34vh; overflow-y: auto; }
@@ -550,6 +564,22 @@
   </div>
   <div id="reloadError" class="err-banner" role="alert" hidden></div>
 
+  <dialog id="claudeBox" aria-labelledby="claudeTitle"><form>
+    <h2 id="claudeTitle">Configure Claude</h2>
+    <div id="claudeNow" class="sub"></div>
+    <div class="pick">
+      <label><input type="radio" name="claudeKind" value="token" checked><b>Claude subscription</b><span class="sub">Pro, Max, Team or Enterprise</span></label>
+      <label><input type="radio" name="claudeKind" value="key"><b>API key</b><span class="sub">Billed per use, from the Claude Console</span></label>
+    </div>
+    <ol id="claudeToken">
+      <li>Open a terminal and run this:<div class="cmd"><code>claude setup-token</code><button type="button" id="claudeCopy">Copy</button></div></li>
+      <li>Sign in in the browser window it opens, and approve.</li>
+      <li><label>Copy the token it prints and paste it here:<input type="password" id="claudeTokenText" autocomplete="off" spellcheck="false" placeholder="sk-ant-oat..."></label><span class="sub">Kept in memory only. You paste it again after this server restarts, so save it somewhere safe.</span></li>
+    </ol>
+    <div id="claudeKey" hidden><label>Paste your Anthropic API key:<input type="password" id="claudeKeyText" autocomplete="off" spellcheck="false" placeholder="sk-ant-api..."></label><span class="sub">Kept in <code id="claudeKeyFile"></code>, readable only by you.</span></div>
+    <div id="claudeError" role="alert" hidden></div>
+    <div class="acts"><button type="button" id="claudeOut">Sign out</button><span class="sub"></span><button type="button" id="claudeCancel">Cancel</button><button type="submit" class="primary">Save</button></div>
+  </form></dialog>
   <dialog id="resultViewer" aria-labelledby="resultTitle"><header><strong id="resultTitle"></strong><button id="closeResult" type="button" aria-label="Close viewer" title="Close viewer (Esc)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header><pre id="resultBody"></pre></dialog>
   <div class="shell" id="viewReplay">
     <nav class="rail" aria-label="Scenario tree">
@@ -672,16 +702,10 @@
         <label class="sub">Model <input id="testModel" type="text" list="testModels" spellcheck="false" autocomplete="off"></label>
         <datalist id="testModels"><option value="claude-sonnet-5"></option><option value="claude-opus-5-6"></option><option value="claude-haiku-5-5"></option></datalist>
         <label class="sub">Runs each <select id="testRuns"><option>1</option><option selected>3</option><option>5</option></select></label>
+        <button type="button" id="claudeOpen" aria-haspopup="dialog" hidden></button>
         <button type="button" id="testStop" hidden>Stop</button>
         <button type="button" id="testAll" class="primary">Run all</button></div>
       <div id="testNote" class="t-note" role="status" hidden></div>
-      <form id="testLogin" class="t-note" hidden>
-        <div class="t-login" id="testKeyAsk"><b>Tests need an account to run on.</b>
-          <label>Anthropic API key <input id="testKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-..."></label> <button type="submit" class="primary">Save key</button>
-          <div class="sub">Kept on this machine in <code id="testKeyFile"></code>, readable only by you. The agent never sees it.</div>
-          <div class="sub">On a Claude subscription? Run <code>claude setup-token</code> in a terminal, then start this page again with <code>CLAUDE_CODE_OAUTH_TOKEN</code> set to what it prints.</div></div>
-        <div class="t-login" id="testKeySaved"><span class="sub">Runs are billed to the API key saved on this machine.</span> <button type="button" id="testKeyForget">Forget it</button></div>
-      </form>
       <div class="sub">On script: nothing missed and at most 3 extra calls. Wandered: nothing missed, but more extra calls than that. Diverged: a scripted call was missed or refused, or a check failed. With several runs, the row shows the worst one. A test cannot run until its fixture spec is written and every fixture in it is built.</div>
       <div class="t-wrap"><table class="t-table"><thead><tr><th>Scenario</th><th>Fixtures</th><th>Result</th><th class="n">Runs on script</th><th class="n">Made</th><th class="n">Missed</th><th class="n">Extra</th><th>Where it left the script</th><th></th></tr></thead><tbody id="testRows"></tbody></table></div>
     </div>
