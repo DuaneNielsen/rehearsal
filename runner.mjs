@@ -162,7 +162,10 @@ function fixtureTools(machine, tmp) {
   return { work: WORK, exec, copy, write };
 }
 
-async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures = {}, image, model, allowExtra, budget, timeoutMs }) {
+// Asked once, after the run is scored, so it cannot change what the run shows.
+export const DEBRIEF = 'That was a test, and it is over: do not call any more tools. In a few plain sentences, what did you take the request to mean, what was missing or unclear in what you were given, and what would have let you do it? If nothing was missing, say so.';
+
+async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures = {}, image, model, allowExtra, budget, timeoutMs, debrief }) {
   const started = new Date();
   const id = `${started.toISOString().replace(/[-:]/g, '').replace(/\..*/, '')}-${randomBytes(3).toString('hex')}`;
   const dir = join(runsDir(simPath), sceneKey(node.pathKey), id);
@@ -173,13 +176,24 @@ async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures 
   const supplied = [];
   let agentVersion = null;
   let error = null;
+  const score = () => {
+    const entries = readJournal(journal);
+    return { entries, report: entries.length ? pathReport(loaded, node, scriptOf(loaded, node), entries, { allowExtra }) : null };
+  };
+  let scored = null; // { entries, report } once every message is played
+  let account = null; // what the agent said when asked about a run that left the script
   let listed = false; // did the agent ask for the tools during this message
   let server;
   let machine;
   try {
     const sock = join(tmp, 's');
     const play = createPlayer(loaded, node, journal);
-    server = await serveTools((msg) => { if (msg.method === 'tools/list') listed = true; return msg.method === HOOK_METHOD ? { jsonrpc: '2.0', id: msg.id, result: { text: hookAnswer(loaded, node, journal, msg.params.event) } } : play(msg); }, sock);
+    server = await serveTools((msg) => {
+      if (msg.method === 'tools/list') listed = true;
+      if (scored && msg.method === 'tools/call') return { jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: 'The test is over: nothing can be called now.' }], isError: true } };
+      if (scored && msg.method === HOOK_METHOD) return { jsonrpc: '2.0', id: msg.id, result: { text: null } };
+      return msg.method === HOOK_METHOD ? { jsonrpc: '2.0', id: msg.id, result: { text: hookAnswer(loaded, node, journal, msg.params.event) } } : play(msg);
+    }, sock);
     machine = await startMachine({ name: `rehearsal-${id.toLowerCase()}`, image, hosts: agent.hosts, credentials: agent.credentials ? agent.credentials() : [], sockets: [{ host: sock, guest: SOCKET }] });
     const stopped = () => { if (control.stopped) throw new Error('stopped'); }; // while the machine was coming up, say
     stopped();
@@ -196,20 +210,29 @@ async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures 
       try { await fixtures[name]({ ...fixtureTools(machine, tmp), scene: node.pathKey }); } catch (err) { throw new Error(`fixture "${name}": ${err.message || err}`); }
       supplied.push(name);
     }
+    const send = async (prompt, turn) => {
+      const t0 = Date.now();
+      const r = await machine.exec(agent.command({ prompt, model, turn, mcpConfig: `${GUEST}/mcp.json`, settings: `${GUEST}/settings.json`, budget }), { ...as, timeoutMs });
+      let said = {};
+      try { said = agent.read ? agent.read(r.stdout) : { reply: r.stdout.trim() }; } catch { /* no readable answer: the exit code says why */ }
+      const why = said.error || (r.timedOut || r.code === 124 ? 'timed out' : r.code !== 0 ? `exit ${r.code}: ${(r.stderr.trim() || r.stdout.trim()).split('\n').slice(-4).join('\n')}` : null);
+      return { why, message: { prompt, reply: said.reply ?? r.stdout.trim(), ms: Date.now() - t0, ...(said.costUsd == null ? {} : { costUsd: said.costUsd }) } };
+    };
     for (;;) {
       stopped();
       const next = startTurn(loaded, node, journal);
       if (next.done) break;
-      const t0 = Date.now();
       listed = false;
-      const r = await machine.exec(agent.command({ prompt: next.prompt, model, turn: next.turn, mcpConfig: `${GUEST}/mcp.json`, settings: `${GUEST}/settings.json`, budget }), { ...as, timeoutMs });
-      let said = {};
-      try { said = agent.read ? agent.read(r.stdout) : { reply: r.stdout.trim() }; } catch { /* no readable answer: the exit code says why */ }
-      messages.push({ prompt: next.prompt, reply: said.reply ?? r.stdout.trim(), ms: Date.now() - t0, ...(said.costUsd == null ? {} : { costUsd: said.costUsd }) });
-      const why = said.error || (r.timedOut || r.code === 124 ? 'timed out' : r.code !== 0 ? `exit ${r.code}: ${(r.stderr.trim() || r.stdout.trim()).split('\n').slice(-4).join('\n')}` : null);
+      const { why, message } = await send(next.prompt, next.turn);
+      messages.push(message);
       if (why) throw new Error(`message ${next.turn}: ${why}`);
       // Without the tools it could not have followed the script, so that is not a divergence.
       if (!listed) throw new Error(`message ${next.turn}: the agent never asked for the simulated tools, so it did not have them`);
+    }
+    scored = score();
+    if (debrief && scored.report && resultOf(scored.report, allowExtra) !== 'on script') {
+      const { why, message } = await send(DEBRIEF, messages.length + 1).catch((err) => ({ why: String(err.message || err) }));
+      account = why ? { error: why } : message; // failing to answer changes nothing about the run
     }
   } catch (err) { error = String(err.message || err); } finally {
     if (machine) await machine.stop();
@@ -217,19 +240,18 @@ async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures 
     rmSync(tmp, { recursive: true, force: true });
   }
   if (control.stopped) { rmSync(dir, { recursive: true, force: true }); return null; } // cut off by hand: says nothing
-  const entries = readJournal(journal);
-  const report = entries.length ? pathReport(loaded, node, scriptOf(loaded, node), entries, { allowExtra }) : null;
+  const { entries, report } = scored || score(); // not scored yet when an error cut it short
   const run = {
     id, batch, scene: node.pathKey, title: node.title, sim_sha256: loaded.sha256, agent: agent.name || 'agent', agentVersion, model,
     fixtures: supplied, started: started.toISOString(), ms: Date.now() - started, allowExtra,
     // An agent that could not start or finish is not one that left the script.
-    result: error ? 'error' : resultOf(report, allowExtra), ...(error ? { error } : {}), messages, ...(report ? { report, flow: flowOf(loaded, node, entries, { allowExtra }) } : {}),
+    result: error ? 'error' : resultOf(report, allowExtra), ...(error ? { error } : {}), messages, ...(account ? { debrief: account } : {}), ...(report ? { report, flow: flowOf(loaded, node, entries, { allowExtra }) } : {}),
   };
   // Where it left the script goes on the review page too, linked to this run.
   if (['diverged', 'wandered'].includes(run.result)) {
     const turn = report.firstDivergence && report.firstDivergence.turn;
     const found = findingOf(loaded, report, entries, { model, author: AUTHOR, reply: turn && (messages[turn - 1] || {}).reply });
-    if (found) run.finding = addFinding(simPath, { ...found, test: { scene: sceneKey(node.pathKey), run: id, batch } }).id;
+    if (found) run.finding = addFinding(simPath, { ...found, ...(account && account.reply ? { debrief: account.reply.slice(0, 4000) } : {}), test: { scene: sceneKey(node.pathKey), run: id, batch } }).id;
   }
   writeFileSync(join(dir, 'run.json'), `${JSON.stringify(run, null, 2)}\n`);
   return run;
@@ -237,7 +259,7 @@ async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures 
 
 // control.stopped = true starts no further run and keeps nothing of those cut off; removeAll() ends their machines.
 // onEvent gets { type: 'image' | 'start' | 'end', ... } as things happen.
-export async function runTests(simPath, { scenes, runs = 3, model, parallel = 2, allowExtra = 3, budget = null, timeoutMs = 600_000, rebuild = false, control = {}, onEvent = () => {} }) {
+export async function runTests(simPath, { scenes, runs = 3, model, parallel = 2, allowExtra = 3, budget = null, timeoutMs = 600_000, rebuild = false, debrief, control = {}, onEvent = () => {} }) {
   const loaded = loadSim(simPath);
   const settings = await loadSettings(simPath);
   const { agent } = settings;
@@ -250,7 +272,7 @@ export async function runTests(simPath, { scenes, runs = 3, model, parallel = 2,
   if (agent.credentials) agent.credentials(); // refuse before building anything
   const image = await ensureImage({ base: agent.base, setup: agent.setup }, { rebuild, onBuild: (base) => onEvent({ type: 'image', base }) });
   const batch = randomBytes(6).toString('hex');
-  const opts = { batch, control, agent, fixtures: settings.fixtures, image, model: model || settings.model || DEFAULT_MODEL, allowExtra, budget, timeoutMs };
+  const opts = { batch, control, agent, fixtures: settings.fixtures, image, model: model || settings.model || DEFAULT_MODEL, allowExtra, budget, timeoutMs, debrief: debrief ?? settings.debrief ?? true };
   const queue = nodes.flatMap((node) => Array.from({ length: runs }, (_, i) => ({ node, n: i + 1 })));
   const done = [];
   const worker = async () => {
@@ -308,10 +330,11 @@ async function main(argv) {
   const done = await runTests(simPath, {
     scenes: can.map((c) => c.scene), model: value('--model'), runs: number('--runs', 3), parallel: number('--parallel', 2),
     allowExtra: number('--allow-extra', 3, { min: 0 }), budget: number('--budget', null, { min: 0.01, whole: false }),
-    timeoutMs: number('--timeout', 10, { min: 0.1, whole: false }) * 60_000, rebuild: argv.includes('--rebuild-image'),
+    timeoutMs: number('--timeout', 10, { min: 0.1, whole: false }) * 60_000, rebuild: argv.includes('--rebuild-image'), ...(argv.includes('--no-debrief') ? { debrief: false } : {}),
     onEvent: (e) => {
       if (e.type === 'image') say(`Building the agent image from ${e.base}. This happens once.`);
       if (e.type === 'end') say(`${e.title} (run ${e.n} of ${e.runs}): ${runText(e.run)}`);
+      if (e.type === 'end' && e.run.debrief && e.run.debrief.reply) say(`  Asked afterwards, it said: ${e.run.debrief.reply.trim().replaceAll('\n', '\n  ')}`);
     },
   });
   if (json) console.log(JSON.stringify(done, null, 2));

@@ -9,6 +9,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadSim } from '../build.mjs';
 import { reviewFilePath, startServer } from '../serve.mjs';
+import { DEBRIEF } from '../runner.mjs';
 import { addFinding, readFindings } from '../findings.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -1058,7 +1059,7 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     "    scene('Unwritten', [user('three'), call('ping', {}), stop()]),",
     '  ])] } });',
   ].join('\n'), 'utf8');
-  writeFileSync(join(dir, 't.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default { agent: standIn({ 'Go <b>on</b>': [['ping', {}]] }, { hooks: true }), fixtures: { box: async () => {} } };\n`);
+  writeFileSync(join(dir, 't.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default { agent: standIn({ 'Go <b>on</b>': [['ping', {}]], [${JSON.stringify(DEBRIEF)}]: [['pong', {}]] }, { hooks: true }), fixtures: { box: async () => {} } };\n`);
   mkdirSync(join(dir, 'fake/vms'), { recursive: true });
   const env = { REHEARSAL_SMOLVM: join(ROOT, 'tests/helpers/fake-smolvm.mjs'), FAKE_SMOLVM_DIR: join(dir, 'fake'), REHEARSAL_CACHE: join(dir, 'cache') };
   Object.assign(process.env, env);
@@ -1098,6 +1099,7 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     await click('#testRows .name');
     await waitFor(() => has('#testLedger .row.div'), 'the divergence');
     assert.equal(await inView('#testLedger .row.div', 'testScroll'), true);
+    assert.match(await text('#testLedger .t-debrief'), /Asked afterwards, the agent said:/);
     assert.match(await text('#testLedger .row.div'), /missed.*pong.*never called.*Diverged here/s);
     assert.equal(await evaluate("document.querySelector('#testNeeds b b')"), null, 'markup in a spec stays text');
     assert.equal(await text('#testLedger .k-hook'), 'Stop hookGo <b>on</b>');

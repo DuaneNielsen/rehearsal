@@ -6,9 +6,9 @@ import { claude, currentRuns, DEFAULT_MODEL, loadSettings, readiness, readRuns, 
 import { removeAll, vmVersion } from './vm.mjs';
 
 const refuse = (status, message) => Object.assign(new Error(message), { status });
-const brief = ({ id, model, agentVersion, started, ms, result, error, finding, messages, report }) => ({
+const brief = ({ id, model, agentVersion, started, ms, result, error, finding, messages, debrief, report }) => ({
   id, model, agentVersion, started, ms, result, error, finding,
-  costUsd: messages.reduce((n, m) => n + (m.costUsd || 0), 0),
+  costUsd: [...messages, debrief || {}].reduce((n, m) => n + (m.costUsd || 0), 0),
   distance: report && report.distance, firstDivergence: report && report.firstDivergence,
 });
 

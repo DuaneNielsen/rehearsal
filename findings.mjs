@@ -2,7 +2,7 @@
 // Findings of agent runs: where a real agent first left a path's script. They live beside the sim in
 // <name>.findings.json, apart from the owner's review file, which nothing here reads or writes.
 //   node findings.mjs <file.sim.js> [--format json]                               list them
-//   node findings.mjs <file.sim.js> --id ID --verdict script|instructions|none    say what was wrong
+//   node findings.mjs <file.sim.js> --id ID --verdict script|instructions|fixtures|none    say what was wrong
 //   node findings.mjs <file.sim.js> --id ID --clear                               take one off the page
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';

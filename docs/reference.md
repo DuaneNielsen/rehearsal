@@ -94,6 +94,9 @@ new machine, deleted afterwards. The first run builds the agent's image, which t
 - Set `ANTHROPIC_API_KEY`, or `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`), or enter an API key on the Test tab, which
   keeps it in `~/.config/rehearsal/anthropic-api-key`, readable only by you, until you press **Forget it**. The machine gets a placeholder; smolvm
   puts the real value on requests to `api.anthropic.com`, the only address the machine can reach.
+- A run that leaves the script is asked one more question once it is scored: what it took the request to mean, what was missing
+  and what would have helped. The answer is shown where it left the script. It is the agent's own account, so treat it as a lead.
+  `--no-debrief`, or `debrief: false` in `x.tests.mjs`, turns it off.
 - The sim stays outside. The agent sees the simulated tools, an empty folder and a shell, not the script.
 
 | result | means |

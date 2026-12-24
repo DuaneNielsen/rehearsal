@@ -150,6 +150,7 @@
       <div><strong>Script:</strong> <span>${esc(f.expected)}</span></div>
       <div><strong>Agent:</strong> <span>${esc(f.actual)}</span></div>
       ${f.reply ? `<details><summary>What the agent replied</summary><div class="finding-reply">${esc(f.reply)}</div></details>` : ''}
+      ${f.debrief ? `<details><summary>What it said when asked afterwards</summary><div class="finding-reply">${esc(f.debrief)}</div></details>` : ''}
       ${facts.map((x) => `<div class="finding-meta">${esc(x)}</div>`).join('')}
     </div><span class="note-actions">${isLive && f.test ? `<button type="button" class="scene-btn" data-open-test="${esc(`${f.test.scene}/${f.test.run}`)}">Open the test →</button>` : ''}${judged
       ? `<span>${judged}</span>${judge('', 'Undo', 'Take back this verdict')}`
