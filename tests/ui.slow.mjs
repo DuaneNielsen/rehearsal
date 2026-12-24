@@ -698,6 +698,52 @@ AgentSim.define({ name: 'nested-start', server: 'x', requirements: { A: 'a' }, w
   }
 });
 
+test('the latest human prompt stays at the top of the replay, and the next one pushes it out', { skip, timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-pin-'));
+  const simPath = join(dir, 'mini-mail.sim.js');
+  cpSync(join(ROOT, 'examples/mini-mail/mini-mail.sim.js'), simPath);
+  const srv = await startServer({ simPath, port: 0 });
+  const { send, evaluate, errors, close } = await openChrome();
+  const pin = () => evaluate("(() => { const p = document.getElementById('pin'); const s = document.getElementById('scroller').getBoundingClientRect(); return p.hidden ? null : { text: p.querySelector('.screen').textContent, top: Math.round(p.firstElementChild.getBoundingClientRect().top - s.top), bottom: Math.round(p.firstElementChild.getBoundingClientRect().bottom - s.top) }; })()");
+  const pick = (title) => evaluate(`[...document.querySelectorAll('#tree .node:not(.goto-stub)')].find((n) => n.textContent.includes('${title}')).click()`);
+  // Scrolls until the row of a prompt starts this far below the top of the pane.
+  const bring = async (text, px) => {
+    await evaluate(`(() => { const s = document.getElementById('scroller'); const r = [...document.querySelectorAll('#rows > .row')].find((x) => (x.querySelector('.cell > .screen') || x).textContent.trim() === '> ${text}'); s.scrollTop += r.getBoundingClientRect().top - s.getBoundingClientRect().top - (${px}); })()`);
+    await evaluate('new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok(1))))');
+  };
+  try {
+    await send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false });
+    await send('Page.navigate', { url: `${srv.url}/#replay` });
+    await waitFor(() => evaluate("document.querySelectorAll('#tree .node').length > 0"), 'the scenario tree');
+    // This scene has no prompt of its own: the one from the scene before is what its steps are for.
+    await pick('Read note, reply, and finish cleanly');
+    const at = await pin();
+    assert.deepEqual([at.text, at.top], ['> Check my work and finish up.', 0]);
+    const clear = await evaluate("(() => { const s = document.getElementById('scroller').getBoundingClientRect(); return Math.round([...document.querySelectorAll('#rows .band.scene')].pop().getBoundingClientRect().top - s.top); })()");
+    assert.ok(clear >= at.bottom - 1, `the scene title starts under it: ${clear} against ${at.bottom}`);
+    // The next prompt pushes the last one up by as much as it has come in, then takes its place.
+    await pick('Export notes via async MCP Task');
+    await bring('Export my inbox to a file.', 20);
+    const pushed = await pin();
+    assert.equal(pushed.text, '> Check my work and finish up.');
+    assert.ok(Math.abs(pushed.bottom - 20) <= 1 && pushed.top < 0, JSON.stringify(pushed));
+    await bring('Export my inbox to a file.', -10);
+    const locked = await pin();
+    assert.deepEqual([locked.text, locked.top], ['> Export my inbox to a file.', 0]);
+    // Nothing is pinned before the first prompt, nor in the demo.
+    await evaluate("document.getElementById('scroller').scrollTop = 0");
+    await waitFor(async () => (await pin()) === null, 'no prompt at the start');
+    await evaluate("location.hash = '#demo'");
+    await waitFor(() => evaluate("document.querySelector('.main').classList.contains('is-demo')"), 'the demo');
+    assert.equal(await pin(), null);
+    assert.deepEqual(errors, [], 'console errors: ' + errors.join('\n'));
+  } finally {
+    await close();
+    await srv.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('Review next starts playing; Space pauses and resumes; arrows step; typing fields ignore the keys (#11273)', { skip, timeout: 60000 }, async () => {
   const built = spawnSync(process.execPath, ['bin/rehearsal.mjs', 'build', SIM], { cwd: ROOT, encoding: 'utf8' });
   assert.equal(built.status, 0, built.stderr);
