@@ -22,12 +22,16 @@ export function account() {
   return value ? { kind: 'key', env: ENV.key, from: 'page', value } : null;
 }
 
-export function setAccount(kind, text) {
+// The value to keep, or an error saying what is wrong with the text.
+export function readAccount(kind, text) {
   const value = String(text).replace(/\s+/g, ''); // a terminal breaks a long token over lines
   const token = /^sk-ant-oat/.test(value);
   if (kind === 'token' && !token) throw new Error(/^sk-ant-/.test(value) ? 'that is an API key, not a subscription token: choose API key above' : 'that is not a token from "claude setup-token": they start with sk-ant-oat');
   if (kind === 'key' && token) throw new Error('that is a subscription token, not an API key: choose Claude subscription above');
   if (!/^sk-ant-[\w-]{20,300}$/.test(value)) throw new Error(kind === 'key' ? 'that does not look like an Anthropic API key: they start with sk-ant-' : 'that token looks cut off: copy all of it');
+  return value;
+}
+export function setAccount(kind, value) {
   if (kind === 'key') {
     const file = keyFile();
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });

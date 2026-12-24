@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,7 +23,7 @@ async function live(settings, fn, { needs } = {}) {
   const write = (text) => writeFileSync(tests, `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default ${text};\n`);
   write(settings);
   mkdirSync(join(dir, 'fake/vms'), { recursive: true });
-  const env = { REHEARSAL_SMOLVM: join(ROOT, 'tests/helpers/fake-smolvm.mjs'), FAKE_SMOLVM_DIR: join(dir, 'fake'), REHEARSAL_CACHE: join(dir, 'cache'), REHEARSAL_CONFIG: join(dir, 'config') };
+  const env = { REHEARSAL_SMOLVM: join(ROOT, 'tests/helpers/fake-smolvm.mjs'), FAKE_SMOLVM_DIR: join(dir, 'fake'), REHEARSAL_CACHE: join(dir, 'cache'), REHEARSAL_CONFIG: join(dir, 'config'), REHEARSAL_CLAUDE: join(ROOT, 'tests/helpers/fake-claude.mjs'), FAKE_CLAUDE_LOG: join(dir, 'claude.jsonl'), REHEARSAL_API: 'http://127.0.0.1:9' };
   const before = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
   Object.assign(process.env, env);
   const srv = await startServer({ simPath: sim, port: 0 });
@@ -140,11 +141,12 @@ test('the account set on the page: a token stays in memory, a key goes to its ow
   const TOKEN = 'sk-ant-oat01-' + 't'.repeat(90);
   return live("{ agent: { base: 'x', setup: [], version: null, command: () => ['true'], read: null } }", async ({ dir, get, post, test: one, idle }) => {
     const { scene } = await one(FINISH);
-    const claude = async () => (await get('/api/tests')).claude;
+    const claude = async () => { const { kind, from } = (await get('/api/tests')).claude; return { kind, from }; };
     const file = join(dir, 'config/anthropic-api-key');
     const go = async () => { assert.equal((await post('start', { scenes: [scene], runs: 1 })).status, 200); await idle(); };
     const given = () => readFileSync(join(dir, 'fake/given.txt'), 'utf8').trim().split('\n').at(-1);
     assert.deepEqual(await claude(), { kind: null, from: null });
+    assert.equal((await post('check')).status, 409);
     assert.equal((await post('start', { scenes: [scene], runs: 1 })).status, 409);
     assert.match((await post('configure', { kind: 'key', value: TOKEN })).error, /choose Claude subscription/);
     assert.match((await post('configure', { kind: 'token', value: KEY })).error, /choose API key/);
@@ -171,5 +173,53 @@ test('the account set on the page: a token stays in memory, a key goes to its ow
     delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
     assert.deepEqual(await claude(), { kind: null, from: null });
     for (const text of [readFileSync(join(dir, 'fake/calls.jsonl'), 'utf8'), JSON.stringify(await get('/api/tests'))]) assert.equal(text.includes(KEY) || text.includes(TOKEN), false);
+  }).finally(() => names.forEach((k, i) => { if (before[i] === undefined) delete process.env[k]; else process.env[k] = before[i]; }));
+});
+
+test('an account is checked when it is set, on request, and by an open page only when the last check is old', () => {
+  const names = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'];
+  const before = names.map((k) => process.env[k]);
+  for (const k of names) delete process.env[k];
+  const token = (word) => `sk-ant-oat01-${word}-${'t'.repeat(60)}`;
+  return live("{ agent: { base: 'x', setup: [], version: null, command: () => ['true'], read: () => ({ reply: '' }) } }", async ({ dir, get, post }) => {
+    const claude = async () => (await get('/api/tests')).claude;
+    const asked = () => (existsSync(join(dir, 'claude.jsonl')) ? readFileSync(join(dir, 'claude.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+    const bad = await post('configure', { kind: 'token', value: token('bad') });
+    assert.deepEqual([bad.status, bad.error], [400, 'Failed to authenticate. API Error: 401 OAuth access token is invalid.']);
+    assert.equal((await claude()).kind, null, 'a refused token is not kept');
+    process.env.ANTHROPIC_API_KEY = 'not-this-one';
+    await post('configure', { kind: 'token', value: token('good') });
+    const now = await claude();
+    assert.deepEqual([now.kind, now.check.state, now.due, now.checking], ['token', 'ok', false, false]);
+    assert.deepEqual([asked().length, asked()[1].token, asked()[1].key], [2, token('good'), undefined], 'only the token being checked');
+    assert.equal(existsSync(asked()[1].config), false, 'its configuration is its own, and gone');
+    await post('check', { beat: true });
+    assert.equal(asked().length, 2, 'just checked');
+    await post('check');
+    assert.equal(asked().length, 3);
+    const real = Date.now;
+    try {
+      Date.now = () => real() + 31 * 60_000;
+      assert.equal((await claude()).due, true);
+      await post('check', { beat: true });
+    } finally { Date.now = real; }
+    assert.equal(asked().length, 4);
+    // Not being able to tell is not a refusal.
+    await post('configure', { kind: 'token', value: token('busy') });
+    assert.deepEqual([(await claude()).kind, (await claude()).check.state, (await claude()).check.why], ['token', 'unknown', 'You have hit your limit']);
+    process.env.REHEARSAL_CLAUDE = join(dir, 'no-such-program');
+    await post('check');
+    assert.match((await claude()).check.why, /claude is not installed/);
+    // An API key is looked up instead.
+    const api = createServer((req, res) => { res.writeHead(req.headers['x-api-key'].includes('bad') ? 401 : 200); res.end('{}'); });
+    await new Promise((r) => api.listen(0, '127.0.0.1', r));
+    process.env.REHEARSAL_API = `http://127.0.0.1:${api.address().port}`;
+    try {
+      assert.match((await post('configure', { kind: 'key', value: 'sk-ant-api03-bad-' + 'k'.repeat(40) })).error, /refused the key \(401\)/);
+      assert.equal((await claude()).kind, 'token', 'the one that was there stays');
+      await post('configure', { kind: 'key', value: 'sk-ant-api03-' + 'k'.repeat(40) });
+      assert.deepEqual([(await claude()).kind, (await claude()).check.state], ['key', 'ok']);
+    } finally { api.close(); }
+    await post('configure', { kind: null });
   }).finally(() => names.forEach((k, i) => { if (before[i] === undefined) delete process.env[k]; else process.env[k] = before[i]; }));
 });

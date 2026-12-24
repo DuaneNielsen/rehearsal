@@ -477,6 +477,13 @@
   .t-debrief { margin-top: 8px; }
   #claudeOpen.unset { border-color: var(--hook); }
   #claudeBox { width: min(560px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--fg); padding: 18px 20px; }
+  #claudeOpen::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; background: var(--muted); }
+  #claudeOpen.unset::before { display: none; }
+  #claudeOpen.ok::before { background: var(--good); }
+  #claudeOpen.refused::before { background: var(--bad); }
+  #claudeOpen.unknown::before { background: var(--hook); }
+  #claudeBox .now { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+  #claudeBox .now button { white-space: nowrap; }
   #claudeBox::backdrop { background: rgba(0, 0, 0, .5); }
   #claudeBox h2 { font-size: 17px; margin: 0 0 12px; }
   #claudeBox form { display: grid; gap: 12px; }
@@ -566,7 +573,7 @@
 
   <dialog id="claudeBox" aria-labelledby="claudeTitle"><form>
     <h2 id="claudeTitle">Configure Claude</h2>
-    <div id="claudeNow" class="sub"></div>
+    <div class="now"><span id="claudeNow" class="sub"></span><button type="button" id="claudeCheck">Test connection</button></div>
     <div class="pick">
       <label><input type="radio" name="claudeKind" value="token" checked><b>Claude subscription</b><span class="sub">Pro, Max, Team or Enterprise</span></label>
       <label><input type="radio" name="claudeKind" value="key"><b>API key</b><span class="sub">Billed per use, from the Claude Console</span></label>
@@ -574,11 +581,11 @@
     <ol id="claudeToken">
       <li>Open a terminal and run this:<div class="cmd"><code>claude setup-token</code><button type="button" id="claudeCopy">Copy</button></div></li>
       <li>Sign in in the browser window it opens, and approve.</li>
-      <li><label>Copy the token it prints and paste it here:<input type="password" id="claudeTokenText" autocomplete="off" spellcheck="false" placeholder="sk-ant-oat..."></label><span class="sub">Kept in memory only. You paste it again after this server restarts, so save it somewhere safe.</span></li>
+      <li><label>Copy the token it prints and paste it here:<input type="password" id="claudeTokenText" autocomplete="off" spellcheck="false" placeholder="sk-ant-oat..."></label><span class="sub">Saving sends one very short message to check it works. Kept in memory only: you paste it again after this server restarts.</span></li>
     </ol>
     <div id="claudeKey" hidden><label>Paste your Anthropic API key:<input type="password" id="claudeKeyText" autocomplete="off" spellcheck="false" placeholder="sk-ant-api..."></label><span class="sub">Kept in <code id="claudeKeyFile"></code>, readable only by you.</span></div>
     <div id="claudeError" role="alert" hidden></div>
-    <div class="acts"><button type="button" id="claudeOut">Sign out</button><span class="sub"></span><button type="button" id="claudeCancel">Cancel</button><button type="submit" class="primary">Save</button></div>
+    <div class="acts"><button type="button" id="claudeOut">Sign out</button><span class="sub"></span><button type="button" id="claudeCancel">Cancel</button><button type="submit" class="primary" id="claudeSave">Save</button></div>
   </form></dialog>
   <dialog id="resultViewer" aria-labelledby="resultTitle"><header><strong id="resultTitle"></strong><button id="closeResult" type="button" aria-label="Close viewer" title="Close viewer (Esc)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header><pre id="resultBody"></pre></dialog>
   <div class="shell" id="viewReplay">

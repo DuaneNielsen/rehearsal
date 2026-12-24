@@ -54,14 +54,27 @@
   }
 
   // No account yet: Run and Run all open the box instead of refusing.
-  const needsClaude = () => Boolean(data.problem && data.claude && !data.claude.kind);
+  const refusedClaude = () => Boolean(data.claude && data.claude.check && data.claude.check.state === 'refused');
+  const needsClaude = () => Boolean(data.problem && data.claude && !data.claude.kind) || (!data.problem && refusedClaude());
+  function checkText(c) {
+    if (c.checking) return 'Checking the connection…';
+    if (!c.check) return 'Not checked yet.';
+    const min = Math.round((Date.now() - c.check.at) / 60_000);
+    const when = min < 1 ? 'just now' : `${min} minute${min === 1 ? '' : 's'} ago`;
+    return c.check.state === 'ok' ? `Working, checked ${when}.` : c.check.state === 'refused' ? `Not working, checked ${when}: ${c.check.why}` : `Could not check ${when}: ${c.check.why}`;
+  }
   function drawClaude() {
     const c = data.claude;
     const name = c && c.kind && (c.kind === 'token' ? 'subscription' : 'API key');
     $('claudeOpen').hidden = !c;
-    $('claudeOpen').textContent = name ? `Claude: ${name}` : 'Configure Claude';
-    $('claudeOpen').classList.toggle('unset', !name);
+    const state = name && !c.checking && c.check ? c.check.state : '';
+    $('claudeOpen').className = name ? state : 'unset';
+    $('claudeOpen').textContent = !name ? 'Configure Claude' : `Claude: ${name}${{ ok: ' connected', refused: ' not working' }[state] || ''}${c.checking ? ', checking…' : ''}`;
+    $('claudeOpen').title = name ? checkText(c) : '';
+    $('claudeCheck').hidden = !name;
+    if (c) $('claudeCheck').disabled = c.checking;
     $('claudeNow').textContent = !name ? 'Tests run Claude Code on your account. Choose which.' : c.from === 'environment' ? `In use: the ${name === 'subscription' ? 'subscription token' : name} this server was started with. Save another to use it instead.` : `In use: your ${name === 'subscription' ? 'Claude subscription' : name}.`;
+    if (name) $('claudeNow').textContent += ` ${checkText(c)}`;
     $('claudeOut').hidden = !name || c.from === 'environment';
     $('claudeKeyFile').textContent = data.keyFile;
   }
@@ -82,14 +95,22 @@
     $('claudeBox').close();
   }
   async function configure(body) {
+    const save = $('claudeSave');
+    save.disabled = true;
+    save.textContent = body.kind ? 'Checking…' : 'Save';
+    $('claudeError').hidden = true;
     try {
       const res = await fetch('/api/tests/configure', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
       if (!res.ok) throw new Error((await res.json()).error);
       trouble = null;
       closeClaude();
       await load();
-    } catch (err) { $('claudeError').textContent = `Not saved: ${err.message}`; $('claudeError').hidden = false; }
+    } catch (err) { $('claudeError').textContent = `Not saved: ${err.message}`; $('claudeError').hidden = false; } finally { save.disabled = false; save.textContent = 'Save'; }
   }
+  // The page keeps an eye on the account while somebody can see it; the server says when a check is due.
+  const beat = () => {
+    if (data && data.claude && data.claude.kind && data.claude.due && !document.hidden) fetch('/api/tests/check', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"beat":true}' }).catch(() => {});
+  };
 
   function drawBar() {
     const ready = data.tests.filter((t) => canRun(t) && !t.active);
@@ -100,7 +121,7 @@
     const runs = Number($('testRuns').value);
     const note = trouble ? esc(trouble)
       : asked ? `<span>This starts ${ready.length * runs} agent runs (${ready.length} test${ready.length === 1 ? '' : 's'}, ${runs} each) with ${esc($('testModel').value)}, on your account. A run that leaves the script is then asked what got in its way, which is one more message.</span><button type="button" class="primary" id="testAllYes">Start them</button><button type="button" id="testAllNo">Cancel</button>`
-        : data.note ? esc(data.note) : data.failure ? esc(`The last start failed: ${data.failure}`) : data.problem && !needsClaude() ? esc(`Tests cannot run here: ${data.problem}`) : '';
+        : data.note ? esc(data.note) : data.failure ? esc(`The last start failed: ${data.failure}`) : data.problem && !needsClaude() ? esc(`Tests cannot run here: ${data.problem}`) : refusedClaude() ? esc(`Claude is not accepting the account set here. ${data.claude.check.why}`) : '';
     $('testNote').innerHTML = note;
     $('testNote').hidden = !note;
   }
@@ -241,6 +262,9 @@
   $('claudeCancel').addEventListener('click', closeClaude);
   $('claudeBox').addEventListener('close', closeClaude);
   $('claudeOut').addEventListener('click', () => configure({ kind: null }));
+  $('claudeCheck').addEventListener('click', () => send('check'));
+  setInterval(() => { load().then(beat); }, 5 * 60_000);
+  document.addEventListener('visibilitychange', beat);
   $('claudeCopy').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText('claude setup-token'); $('claudeCopy').textContent = 'Copied'; setTimeout(() => { $('claudeCopy').textContent = 'Copy'; }, 1500); } catch { /* the command is there to select */ }
   });
@@ -253,5 +277,5 @@
   $('testRuns').addEventListener('change', () => { if (data) drawBar(); });
   window.addEventListener('hashchange', draw);
   window.rehearsalTests = { load, redraw: () => { if (shown && drawn) draw(); }, needsOf: (scene) => { const t = data && data.tests.find((x) => x.scene === scene); return t && t.needs.length ? t.needs : null; } };
-  load();
+  load().then(beat);
 })();

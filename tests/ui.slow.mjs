@@ -1132,7 +1132,7 @@ test('the Test tab: what can run, a run beside the script at the place it left i
 
 test('Configure Claude: a subscription token or an API key, set, refused and signed out from the page', { skip, timeout: 60000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-key-'));
-  const env = { REHEARSAL_SMOLVM: join(ROOT, 'tests/helpers/fake-smolvm.mjs'), FAKE_SMOLVM_DIR: dir, REHEARSAL_CONFIG: join(dir, 'config') };
+  const env = { REHEARSAL_SMOLVM: join(ROOT, 'tests/helpers/fake-smolvm.mjs'), FAKE_SMOLVM_DIR: dir, REHEARSAL_CONFIG: join(dir, 'config'), REHEARSAL_CLAUDE: join(ROOT, 'tests/helpers/fake-claude.mjs') };
   const logins = Object.fromEntries(['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'].map((k) => [k, process.env[k]]));
   for (const k of Object.keys(logins)) delete process.env[k];
   Object.assign(process.env, env);
@@ -1158,14 +1158,21 @@ test('Configure Claude: a subscription token or an API key, set, refused and sig
     assert.match(await text('claudeError'), /choose Claude subscription above/);
     await click('[name=claudeKind][value=token]');
     assert.equal(await visible('claudeError'), false);
+    await save('claudeTokenText', 'sk-ant-oat01-bad-' + 't'.repeat(60));
+    await waitFor(() => visible('claudeError'), 'Claude refusing it');
+    assert.match(await text('claudeError'), /401 OAuth access token is invalid/);
+    assert.equal(await text('claudeOpen'), 'Configure Claude');
     await save('claudeTokenText', TOKEN);
-    await waitFor(async () => (await text('claudeOpen')) === 'Claude: subscription', 'the account in use');
+    await waitFor(async () => (await text('claudeOpen')) === 'Claude: subscription connected', 'the account in use');
+    assert.equal(await evaluate("document.getElementById('claudeOpen').className"), 'ok');
     assert.deepEqual([await visible('claudeBox'), await evaluate("document.getElementById('claudeTokenText').value + document.getElementById('claudeKeyText').value")], [false, '']);
     await click('#testAll');
     assert.match(await text('testNote'), /starts 9 agent runs/);
     await click('#testAllNo');
     await click('#claudeOpen');
-    assert.match(await text('claudeNow'), /In use: your Claude subscription/);
+    assert.match(await text('claudeNow'), /In use: your Claude subscription\. Working, checked just now\./);
+    await click('#claudeCheck');
+    await waitFor(() => evaluate("!document.getElementById('claudeCheck').disabled && document.getElementById('claudeOpen').className === 'ok'"), 'the check again');
     await click('#claudeOut');
     await waitFor(async () => (await text('claudeOpen')) === 'Configure Claude', 'signed out');
     assert.deepEqual(errors.filter((e) => !/400/.test(e)), []);
