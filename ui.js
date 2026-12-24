@@ -991,7 +991,7 @@
     const next = leaf.chain.slice(leaf.chain.indexOf(target) + 1).find((n) => reviewStatusOf(n) !== 'approved');
     const el = next && $('rows').querySelector(`[data-scene="${next.id}"]`);
     const sc = $('scroller');
-    if (el) sc.scrollTop += el.getBoundingClientRect().top - sc.getBoundingClientRect().top;
+    if (el) alignTop(el);
     else sc.scrollTop = sc.scrollHeight;
   }
 
@@ -1302,6 +1302,44 @@
   }
   const sceneAt = (p) => (ranges().filter((r) => r.from < p).pop() || ranges()[0]).n;
 
+  // The latest human prompt stays at the top of the replay while the steps it led to scroll under it, so it is always
+  // clear what they are for. The next prompt pushes it out and takes its place; a new session starts with none.
+  let prompts = []; // { step, text } in order; text is null where a session starts
+  const promptBefore = (step) => (prompts.filter((p) => p.step < step).pop() || {}).text || null;
+  function setPin(text) {
+    const screen = $('pin').querySelector('.screen');
+    $('pin').hidden = !text;
+    if (text && screen.textContent !== `> ${text}`) screen.textContent = `> ${text}`;
+    return text ? $('pin').firstElementChild.offsetHeight : 0;
+  }
+  function drawPin() {
+    if (isDemoMode()) { setPin(null); return; }
+    const top = $('scroller').getBoundingClientRect().top;
+    const rows = [...$('rows').children];
+    const stepOf = (el) => (el.dataset.step === undefined ? null : Number(el.dataset.step));
+    const at = rows.findIndex((el) => el.getBoundingClientRect().bottom > top + 1);
+    if (at < 0 || (at === 0 && rows[0].getBoundingClientRect().top >= top)) { setPin(null); return; }
+    // A row that is no step of its own (a fold, the end of a scene) belongs to the steps before the next one.
+    const next = rows.slice(at + 1).map(stepOf).find((x) => x !== null);
+    const height = setPin(promptBefore(stepOf(rows[at]) !== null ? stepOf(rows[at]) + 1 : next ?? Infinity));
+    const coming = rows.slice(at + 1).find((el) => prompts.some((p) => p.step === stepOf(el)));
+    const room = coming ? coming.getBoundingClientRect().top - top - height : 0;
+    $('pin').firstElementChild.style.transform = room < 0 ? `translateY(${room}px)` : '';
+  }
+  $('scroller').addEventListener('scroll', drawPin, { passive: true });
+  window.addEventListener('resize', drawPin);
+  // How far below the top of the pane a row has to start to be clear of the prompt that will be pinned over it.
+  function pinRoom(el) {
+    let at = el; // a scene's title is no step of its own: the one after it says where it is
+    while (at && at.dataset.step === undefined) at = at.nextElementSibling;
+    return setPin(at ? promptBefore(Number(at.dataset.step)) : null);
+  }
+  function alignTop(el) {
+    const sc = $('scroller');
+    sc.scrollTop += el.getBoundingClientRect().top - sc.getBoundingClientRect().top - pinRoom(el);
+    drawPin();
+  }
+
   function snap() {
     const sc = $('scroller');
     const el = sc.querySelector(`[data-scene="${node.id}"]`);
@@ -1310,8 +1348,8 @@
     const spacer = $('spacer');
     spacer.style.height = '0px';
     const below = sc.scrollHeight - sc.scrollTop - (el.getBoundingClientRect().top - sc.getBoundingClientRect().top);
-    if (!sc.classList.contains('at-end')) spacer.style.height = `${Math.max(0, sc.clientHeight - below)}px`;
-    sc.scrollTop += el.getBoundingClientRect().top - sc.getBoundingClientRect().top;
+    if (!sc.classList.contains('at-end')) spacer.style.height = `${Math.max(0, sc.clientHeight - below - pinRoom(el))}px`;
+    alignTop(el);
   }
 
   function demoEntryHTML(ev) {
@@ -1442,7 +1480,6 @@
     $('counter').textContent = `step ${pos} of ${r.total}${live.length ? ` + ${live.length} live` : ''}`;
     window.__REHEARSAL_DEMO_POS__ = pos;
     window.__REHEARSAL_DEMO_TOTAL__ = r.total;
-    $('ctxTotal').textContent = `≈ ${r.events.reduce((n, e) => n + e.tokens, 0)} tokens added to context so far`;
     $('play').textContent = (timer || typeTimer) ? 'Pause' : 'Play';
     const text = S.pretty(r.state);
     $('state').textContent = text.length > 20000 ? `${text.slice(0, 20000)}\n… ${text.length - 20000} more characters` : text;
@@ -1463,6 +1500,8 @@
     if (atEnd) $('spacer').style.height = '0px';
     renderLedgerFoot();
     renderTree();
+    prompts = r.events.filter((ev) => ev.type === 'user' || (ev.type === 'session' && !ev.actor)).map((ev) => ({ step: ev.step, text: ev.type === 'user' ? ev.text : null }));
+    drawPin();
     if (scroll && !isDemoMode()) {
       const last = newestRow();
       if (last) {
@@ -1796,8 +1835,7 @@
     if (!leaf.chain.includes(first)) return select(first.id);
     render(false);
     const el = $('rows').querySelector(`[data-scene="${first.id}"]`);
-    const sc = $('scroller');
-    if (el) sc.scrollTop += el.getBoundingClientRect().top - sc.getBoundingClientRect().top;
+    if (el) alignTop(el);
   }
   function undoLast() {
     const entry = lastUndo();

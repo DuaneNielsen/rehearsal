@@ -90,10 +90,7 @@
   .verdict.pass { color: var(--good); background: var(--good-bg); }
   .verdict.fail { color: var(--bad); background: var(--bad-bg); }
 
-  .cols, .row { display: grid; grid-template-columns: 136px minmax(0, 1fr); }
-  .cols { align-items: end; padding-bottom: 4px; }
-  .cols > div { padding-inline: 12px; }
-  .cols .sub { font-family: var(--mono); font-size: 11px; }
+  .row { display: grid; grid-template-columns: 136px minmax(0, 1fr); }
   .ledger { border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--panel); }
   .row { border-top: 1px solid var(--line); position: relative; }
   .row:first-child { border-top: 0; }
@@ -234,7 +231,7 @@
   .ledger-foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 10px 12px; background: var(--bg); border-top: 1px solid var(--line); }
 
   /* Demo mode: fixed-size authentic Claude Code CLI terminal window */
-  .main.is-demo .cols, .main.is-demo #actPanel, .main.is-demo #stateDetails { display: none; }
+  .main.is-demo #actPanel, .main.is-demo #stateDetails { display: none; }
   .main.is-demo #scroller { overflow: hidden; display: flex; flex-direction: column; gap: 10px; }
   .main.is-demo #rows { border: 0; background: none; overflow: visible; flex: 1 1 auto; min-height: 0; display: flex; align-items: stretch; }
   .main.is-demo #spacer { display: none; }
@@ -353,7 +350,6 @@
   .main { min-height: 0; }
   .bar { position: static; }
   #scroller { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding-right: 6px; }
-  .cols { padding-right: 12px; }
   .main > details { flex: 0 0 auto; max-height: 45vh; overflow-y: auto; }
   /* The three drawers share one row while closed, so the ledger keeps the height; an open one takes the full row. */
   .dock { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
@@ -453,7 +449,6 @@
     .main { overflow-x: auto; }
   }
   @media (max-width: 760px) {
-    .cols { display: none; }
     .row { grid-template-columns: minmax(0, 1fr); }
     .cell.agent { border-left: 0; }
     .band { padding-left: 12px; }
@@ -470,6 +465,10 @@
   .main:not(.is-demo) #rows { padding-bottom: 40vh; padding-bottom: 70cqh; }
   /* At the last step nothing more is coming, so the ledger ends at its last row. */
   .main:not(.is-demo) #scroller.at-end #rows { padding-bottom: 0; }
+  /* The latest human prompt above what is on screen, over the rows and taking no room of its own. The next one pushes it out. */
+  #pin { position: sticky; top: 0; height: 0; z-index: 3; }
+  #pin .row { background: var(--panel); border: 1px solid var(--line); border-bottom: 2px solid var(--accent); box-shadow: 0 6px 12px rgb(0 0 0 / .25); }
+  #pin .cell > .screen { margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding-block: 0; border-block-width: 6px; border-block-color: var(--term-bg); }
   .row.fresh { animation: rowIn .32s ease-out; }
   @keyframes rowIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
   #rows.playing .row { transition: opacity .3s; }
@@ -673,13 +672,8 @@
         <div class="rec-track"><div class="rec-fill" id="recordFill"></div></div>
       </div>
 
-      <div>
-        <div class="cols">
-          <div></div>
-          <div><h2>What the agent sees</h2><div class="sub" id="ctxTotal"></div></div>
-        </div>
-      </div>
       <div id="scroller" tabindex="0" aria-label="Replay">
+        <div id="pin" aria-hidden="true" hidden><div class="row"><div class="kind">Prompt</div><div class="cell"><div class="screen"></div></div></div></div>
         <div class="ledger" id="rows"></div>
         <div class="ledger-foot" id="ledgerFoot"></div>
         <div id="spacer"></div>
