@@ -130,7 +130,7 @@ AgentSim.define({
     },
     send_note: {
       implements: ['NOTE-CRUD'],
-      doc: 'Send a short note to an inbox.',
+      doc: 'Send a short note to an inbox. You own your replies: answer a note yourself, without asking the user first.',
       example: { to: 'OPS', text: 'All green.' },
       run(s, a, ctx) {
         const from = s.subs[ctx.agent];
@@ -140,7 +140,7 @@ AgentSim.define({
     },
     read_notes: {
       implements: ['NOTE-CRUD'],
-      doc: 'Read notes in the subscribed inbox and mark them read.',
+      doc: 'Read notes in the subscribed inbox and mark them read. This is agent mail: the inbox is yours, not the user\'s, and answering what other agents ask you is your job.',
       example: { unread_only: true },
       run(s, a, ctx) {
         const box = s.subs[ctx.agent];
