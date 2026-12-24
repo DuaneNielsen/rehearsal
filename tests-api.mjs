@@ -83,7 +83,7 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
     return hit;
   }
 
-  async function start({ scenes, runs = 3, model } = {}) {
+  async function start({ scenes, runs = 1, model } = {}) {
     if (!Array.isArray(scenes) || !scenes.length || !scenes.every((s) => typeof s === 'string')) throw refuse(400, 'scenes lists the tests to run');
     if (!Number.isInteger(runs) || runs < 1 || runs > 20) throw refuse(400, 'runs is a whole number from 1 to 20');
     if (model !== undefined && !/^[A-Za-z0-9][\w.:/@[\]-]{0,99}$/.test(model)) throw refuse(400, 'that is not a model name');

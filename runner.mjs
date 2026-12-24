@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Runs a real agent through the paths of a sim, each run in a fresh small VM, and keeps what it did.
 //   node runner.mjs <file.sim.js>                                        list the tests and their last results; runs nothing
-//   node runner.mjs <file.sim.js> --scene S | --all [--runs 3] [--model M] [--parallel 2] [--allow-extra 3]
+//   node runner.mjs <file.sim.js> --scene S | --all [--runs 1] [--model M] [--parallel 2] [--allow-extra 3]
 //        [--budget USD] [--timeout MINUTES] [--rebuild-image] [--format json]
 // The sim, and so the script, stays on this side: the agent reaches the simulated tools through a socket. Runs are kept
 // in <name>.runs/ beside the sim. Settings, such as another agent, go in <name>.tests.mjs beside it.
@@ -258,7 +258,7 @@ async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures 
 
 // control.stopped = true starts no further run and keeps nothing of those cut off; removeAll() ends their machines.
 // onEvent gets { type: 'image' | 'start' | 'end', ... } as things happen.
-export async function runTests(simPath, { scenes, runs = 3, model, parallel = 2, allowExtra = 3, budget = null, timeoutMs = 600_000, rebuild = false, debrief, control = {}, onEvent = () => {} }) {
+export async function runTests(simPath, { scenes, runs = 1, model, parallel = 2, allowExtra = 3, budget = null, timeoutMs = 600_000, rebuild = false, debrief, control = {}, onEvent = () => {} }) {
   const loaded = loadSim(simPath);
   const settings = await loadSettings(simPath);
   const { agent } = settings;
@@ -327,7 +327,7 @@ async function main(argv) {
   if (can.length < cases.length) say(`${cases.length - can.length} of ${cases.length} tests cannot run yet: they need a spec or require fixtures.`);
   if (!can.length) throw new Error('no test can run yet; without --all, the list says why');
   const done = await runTests(simPath, {
-    scenes: can.map((c) => c.scene), model: value('--model'), runs: number('--runs', 3), parallel: number('--parallel', 2),
+    scenes: can.map((c) => c.scene), model: value('--model'), runs: number('--runs', 1), parallel: number('--parallel', 2),
     allowExtra: number('--allow-extra', 3, { min: 0 }), budget: number('--budget', null, { min: 0.01, whole: false }),
     timeoutMs: number('--timeout', 10, { min: 0.1, whole: false }) * 60_000, rebuild: argv.includes('--rebuild-image'), ...(argv.includes('--no-debrief') ? { debrief: false } : {}),
     onEvent: (e) => {

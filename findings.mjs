@@ -2,14 +2,14 @@
 // Findings of agent runs: where a real agent first left a path's script. They live beside the sim in
 // <name>.findings.json, apart from the owner's review file, which nothing here reads or writes.
 //   node findings.mjs <file.sim.js> [--format json]                               list them
-//   node findings.mjs <file.sim.js> --id ID --verdict script|instructions|fixtures|none    say what was wrong
+//   node findings.mjs <file.sim.js> --id ID --verdict script|design|fixtures|none [--note TEXT]    say what to fix
 //   node findings.mjs <file.sim.js> --id ID --clear                               take one off the page
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// script: the script asks for the wrong thing. instructions: the agent was not told well enough. cleared: off the page.
-export const VERDICTS = ['script', 'instructions', 'fixtures', 'cleared'];
+// What has to change. script: it expects the wrong thing. design: the tools, hooks or skill did not lead the agent there. fixtures: what was set up around it did not match. cleared: nothing, off the page.
+export const VERDICTS = ['script', 'design', 'fixtures', 'cleared'];
 
 export function findingsFilePath(simPath) {
   return `${resolve(simPath).replace(/\.sim\.js$/, '')}.findings.json`;
@@ -21,7 +21,8 @@ export function readFindings(simPath) {
   if (!existsSync(p)) return [];
   let data;
   try { data = JSON.parse(readFileSync(p, 'utf8')); } catch (err) { throw new Error(`${p} is not JSON: ${err.message}`); }
-  return Array.isArray(data.findings) ? data.findings : [];
+  // Tool design was called instructions once.
+  return (Array.isArray(data.findings) ? data.findings : []).map((f) => (f.verdict === 'instructions' ? { ...f, verdict: 'design' } : f));
 }
 
 function writeFindings(simPath, findings) {
@@ -37,31 +38,36 @@ export function addFinding(simPath, finding) {
   const all = readFindings(simPath);
   const same = all.find((f) => f.id === finding.id);
   const rest = all.filter((f) => f.id !== finding.id);
-  const saved = { ...finding, ...(same && same.verdict ? { verdict: same.verdict, verdictBy: same.verdictBy, verdictAt: same.verdictAt } : {}) };
+  const saved = { ...finding, ...(same && same.verdict ? { verdict: same.verdict, verdictNote: same.verdictNote, verdictBy: same.verdictBy, verdictAt: same.verdictAt } : {}) };
   writeFindings(simPath, [...rest, saved]);
   return saved;
 }
 
-// A test that runs again replaces what its earlier runs left, except what somebody has already judged.
+// A test that runs again replaces what its earlier runs left, judged or not: a verdict is about the run it was given to.
 export function dropFindings(simPath, stale) {
   const all = readFindings(simPath);
-  const kept = all.filter((f) => f.verdict || !stale(f));
+  const kept = all.filter((f) => !stale(f));
   return kept.length === all.length ? all : writeFindings(simPath, kept);
 }
 
-export function judgeFinding(simPath, id, verdict, by) {
+// ids: one finding or several, which get the same verdict. note: what exactly is wrong, in the words of whoever says so.
+export function judgeFinding(simPath, ids, verdict, by, note = '') {
   if (verdict !== null && !VERDICTS.includes(verdict)) throw new Error(`verdict must be one of ${VERDICTS.join(', ')}, or null to take it back`);
   const all = readFindings(simPath);
-  if (!all.some((f) => f.id === id)) throw new Error(`no finding ${JSON.stringify(id)}`);
+  const wanted = [ids].flat();
+  const missing = wanted.find((id) => !all.some((f) => f.id === id));
+  if (missing !== undefined || !wanted.length) throw new Error(`no finding ${JSON.stringify(missing)}`);
+  if (typeof note !== 'string' || note.length > 4000) throw new Error('a note is text of at most 4000 characters');
   return writeFindings(simPath, all.map((f) => {
-    if (f.id !== id) return f;
-    const { verdict: _v, verdictBy: _b, verdictAt: _a, ...bare } = f;
-    return verdict === null ? bare : { ...bare, verdict, verdictBy: by, verdictAt: new Date().toISOString() };
+    if (!wanted.includes(f.id)) return f;
+    const { verdict: _v, verdictNote: _n, verdictBy: _b, verdictAt: _a, ...bare } = f;
+    return verdict === null ? bare : { ...bare, verdict, ...(note.trim() ? { verdictNote: note.trim() } : {}), verdictBy: by, verdictAt: new Date().toISOString() };
   }));
 }
 
 export const findingText = (f) => [
-  `${f.id}  ${f.title}${f.verdict ? `  [${f.verdict} wrong, ${f.verdictBy}]` : ''}`,
+  `${f.id}  ${f.title}${f.verdict ? `  [to fix: ${f.verdict}, says the ${f.verdictBy}]` : ''}`,
+  ...(f.verdictNote ? [`  WRONG:  ${f.verdictNote}`] : []),
   `  path:   ${f.path}`,
   ...(f.scene === f.path ? [] : [`  scene:  ${f.scene}`]),
   `  run:    ${f.model || 'model not given'}, ${f.run || 'time not recorded'}, by ${f.author}`,
@@ -77,7 +83,7 @@ function main(argv) {
   const verdict = argv.includes('--clear') ? 'cleared' : value('--verdict');
   if (verdict !== undefined) {
     if (!id) throw new Error('--id says which finding');
-    judgeFinding(sim, id, verdict === 'none' ? null : verdict, value('--author') || 'agent');
+    judgeFinding(sim, id, verdict === 'none' ? null : verdict, value('--author') || 'agent', value('--note'));
   }
   const shown = readFindings(sim).filter((f) => f.verdict !== 'cleared');
   console.log(value('--format') === 'json' ? JSON.stringify(shown, null, 2) : shown.length ? shown.map(findingText).join('\n\n') : 'No findings.');

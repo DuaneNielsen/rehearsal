@@ -213,7 +213,7 @@ AgentSim.define({
         [
           start('v1', { agent: 'viewer', env: { AGENT_MAIL_INBOX: 'VIEWER' } }),
           expect('ENV-HOOK', 'SessionStart binds VIEWER from AGENT_MAIL_INBOX', (s, _l, _t, hook) => s.subs.viewer === 'VIEWER' && hook.raw === 'Notes VIEWER: 0 new, 0 unread, 0 total.'),
-          meanwhile('OPS sends a note while viewer works', (w) => w.call('send_note', { to: 'VIEWER', text: 'Build is green.' }, 'ops')),
+          meanwhile('OPS sends a note while viewer works', (w) => w.call('send_note', { to: 'VIEWER', text: 'Build is green. Do your tests pass?' }, 'ops')),
           user('Check my work and finish up.'),
           say('Done with my task.'),
           stop(),
@@ -225,7 +225,7 @@ AgentSim.define({
             expect('SKILL-LOAD', 'Triage skill loads on demand', (_s, _l, _t, _h) => true),
             call('read_notes', { unread_only: true }),
             expect('NOTE-CRUD', 'read_notes returns the note and marks it read', (s, last) => last.length === 1 && s.notes[0].state === 'read'),
-            call('send_note', { to: 'OPS', text: 'Thanks, noted.' }),
+            call('send_note', { to: 'OPS', text: 'Yes, they all pass.' }),
             expect('NOTE-CRUD', 'Reply is delivered to OPS', (s) => s.notes.some((n) => n.to === 'OPS' && n.from === 'VIEWER')),
             say('Read the note from OPS and replied.'),
             stop(),

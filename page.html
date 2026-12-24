@@ -192,6 +192,25 @@
   .row-flag-note.is-finding { background: var(--panel); color: var(--fg); border-top: 1px solid var(--line); border-left: 4px solid var(--hook); align-items: flex-start; padding-block: 10px; }
   .row-flag-note.is-finding .pill { color: var(--hook); }
   .row-flag-note.is-finding.is-judged { border-left-color: var(--line); color: var(--muted); }
+  #fixBox { width: min(480px, 92vw); background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
+  #fixBox::backdrop { background: rgb(0 0 0 / .5); }
+  #fixBox form { display: grid; gap: 10px; }
+  #fixBox label { font-weight: 600; }
+  #fixBox textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; background: var(--bg); color: inherit; border: 1px solid var(--line); border-radius: 4px; }
+  #fixBox .acts { display: flex; gap: 8px; justify-content: flex-end; }
+  .to-fix { overflow-wrap: anywhere; }
+  .to-fix b { color: var(--fg); }
+  .is-finding dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 14px; margin: 4px 0; font-size: 13.5px; }
+  .is-finding dt { color: var(--muted); }
+  .is-finding dd { margin: 0; font-weight: 600; }
+  .is-finding:not(.is-judged) dd.got { color: var(--bad); }
+  .is-finding details { border: 0; padding: 0; background: none; }
+  .is-finding summary { cursor: pointer; color: var(--muted); }
+  .finding-run { padding-block: 8px; }
+  .finding-run + .finding-run { border-top: 1px solid var(--line); }
+  .row-flag-note.is-finding { flex-wrap: wrap; }
+  .row-flag-note.is-finding .qa-body { flex: 1 1 100%; }
+  .row-flag-note.is-finding .note-actions { margin-left: 0; flex-wrap: wrap; flex-shrink: 1; }
   .finding-meta { color: var(--muted); font-size: 11.5px; }
   .finding-reply { white-space: pre-wrap; margin-top: 4px; padding: 8px; background: var(--bg); border-radius: 4px; max-height: 240px; overflow: auto; }
   .fbadge { flex: 0 0 auto; margin-left: auto; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding: 0 5px; border-radius: 3px; color: var(--hook); border: 1px dashed currentColor; white-space: nowrap; }
@@ -601,6 +620,11 @@
     <div id="claudeError" role="alert" hidden></div>
     <div class="acts"><button type="button" id="claudeOut">Sign out</button><span class="sub"></span><button type="button" id="claudeCancel">Cancel</button><button type="submit" class="primary" id="claudeSave">Save</button></div>
   </form></dialog>
+  <dialog id="fixBox" aria-labelledby="fixTitle"><form>
+    <label id="fixTitle" for="fixText"></label>
+    <textarea id="fixText" rows="4" autofocus maxlength="4000" placeholder="Leave empty if it is obvious"></textarea>
+    <div class="acts"><button type="button" id="fixCancel">Cancel</button><button type="submit" class="primary">Save</button></div>
+  </form></dialog>
   <dialog id="resultViewer" aria-labelledby="resultTitle"><header><strong id="resultTitle"></strong><button id="closeResult" type="button" aria-label="Close viewer" title="Close viewer (Esc)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header><pre id="resultBody"></pre></dialog>
   <div class="shell" id="viewReplay">
     <nav class="rail" aria-label="Scenario tree">
@@ -721,7 +745,7 @@
       <div class="t-bar">
         <label class="sub t-model">Model <input id="testModel" type="text" list="testModels" spellcheck="false" autocomplete="off"></label>
         <datalist id="testModels"><option value="claude-sonnet-5"></option><option value="claude-opus-5-6"></option><option value="claude-haiku-5-5"></option></datalist>
-        <label class="sub">Runs each <select id="testRuns"><option>1</option><option selected>3</option><option>5</option></select></label>
+        <label class="sub">Runs each <select id="testRuns"><option selected>1</option><option>3</option><option>5</option></select></label>
         <span class="t-go"><button type="button" id="claudeOpen" aria-haspopup="dialog" hidden></button>
         <button type="button" id="testStop" hidden>Stop</button>
         <button type="button" id="testAll" class="primary">Run all</button></span></div>

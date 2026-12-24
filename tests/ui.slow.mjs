@@ -1019,25 +1019,40 @@ test('an agent finding shows on the step it left the script at, apart from the o
     await waitFor(() => has('#tree .fbadge'), 'the drift badge on the path that was run');
     assert.equal(await evaluate("document.querySelector('#tree .fbadge').textContent"), '2 drift');
     await click('#tree .fbadge');
-    assert.equal(await evaluate(`Number(document.querySelector('[data-finding=f1]').closest('[data-step]').dataset.step)`), step);
-    assert.equal(await evaluate("(() => { const r = document.querySelector('[data-finding=f1]').getBoundingClientRect(); const s = document.getElementById('scroller').getBoundingClientRect(); return r.top >= s.top && r.bottom <= s.bottom; })()"), true, 'the finding is in view');
-    const text = await evaluate("document.querySelector('[data-finding=f1]').textContent");
+    assert.equal(await evaluate(`Number(document.querySelector('[data-finding~=f1]').closest('[data-step]').dataset.step)`), step);
+    assert.equal(await evaluate("(() => { const r = document.querySelector('[data-finding~=f1]').getBoundingClientRect(); const s = document.getElementById('scroller').getBoundingClientRect(); return r.top >= s.top && r.bottom <= s.bottom; })()"), true, 'the finding is in view');
+    const text = await evaluate("document.querySelector('[data-finding~=f1]').textContent");
     for (const part of ['m1', '2026-01-02 03:04', 'by tester', 'Calls ping({})', 'Ended its turn without it.', '1 of 2 scripted calls made', 'All <b>done</b>']) assert.ok(text.includes(part), `${part} in ${text}`);
-    assert.equal(await evaluate("document.querySelector('[data-finding=f2]').closest('[data-step]') === null"), true, 'one without a step is under the scene title');
+    assert.equal(await evaluate("document.querySelector('[data-finding~=f2]').closest('[data-step]') === null"), true, 'one without a step is under the scene title');
     // Judged, taken back, cleared, brought back.
-    await click('[data-finding=f1] [data-verdict=script]');
-    await waitFor(() => has('[data-finding=f1].is-judged'), 'the verdict');
-    assert.deepEqual(readFindings(simPath).filter((f) => f.verdict).map((f) => [f.id, f.verdict, f.verdictBy]), [['f1', 'script', 'owner']]);
+    // It asks what is wrong; Cancel changes nothing.
+    await click('[data-finding~=f1] [data-verdict=script]');
+    assert.equal(await evaluate("document.getElementById('fixTitle').textContent"), 'What is wrong with the script?');
+    await click('#fixCancel');
+    assert.equal(readFindings(simPath).some((f) => f.verdict), false);
+    await click('[data-finding~=f1] [data-verdict=script]');
+    await evaluate("document.getElementById('fixText').value = 'Nobody <b>asked</b>'");
+    await click('#fixBox [type=submit]');
+    await waitFor(() => has('[data-finding~=f1].is-judged'), 'the verdict');
+    assert.deepEqual(readFindings(simPath).filter((f) => f.verdict).map((f) => [f.id, f.verdict, f.verdictNote, f.verdictBy]), [['f1', 'script', 'Nobody <b>asked</b>', 'owner']]);
+    assert.match(await evaluate("document.querySelector('[data-finding~=f1] .to-fix').textContent"), /To fix: the script. Nobody <b>asked<\/b>/);
     await waitFor(() => evaluate("document.querySelector('#tree .fbadge').textContent === 'drift'"), 'one open finding left');
-    await click('[data-finding=f1] [data-verdict=""]');
-    await waitFor(() => has('[data-finding=f1]:not(.is-judged)'), 'the verdict taken back');
-    await click('[data-finding=f1] [data-verdict=cleared]');
-    await waitFor(() => evaluate("document.querySelector('[data-finding=f1]').textContent.includes('cleared')"), 'cleared, with undo');
-    await click('[data-finding=f1] [data-verdict=""]');
-    await waitFor(() => has('[data-finding=f1] [data-verdict=script]'), 'the finding is back');
+    await click('[data-finding~=f1] [data-verdict=""]');
+    await waitFor(() => has('[data-finding~=f1]:not(.is-judged)'), 'the verdict taken back');
+    await click('[data-finding~=f1] [data-verdict=cleared]');
+    await waitFor(() => evaluate("document.querySelector('[data-finding~=f1]').textContent.includes('Cleared')"), 'cleared, with undo');
+    await click('[data-finding~=f1] [data-verdict=""]');
+    await waitFor(() => has('[data-finding~=f1] [data-verdict=script]'), 'the finding is back');
     // A finding written while the page is open appears without a reload.
     addFinding(simPath, { ...base, id: 'f3', author: 'third' });
-    await waitFor(() => has('[data-finding=f3]'), 'a new finding');
+    await waitFor(() => has('[data-finding~=f3]'), 'a new finding');
+    // It left at the same place as f1, so they are one card, saying once what was expected, and are judged together.
+    assert.equal(await evaluate("document.querySelector('[data-finding~=f3]').dataset.finding"), 'f1 f3');
+    assert.equal(await evaluate("document.querySelector('[data-finding~=f1] dl').textContent"), 'ExpectedCalls ping({})What happenedEnded its turn without it.');
+    await click('[data-finding~=f1] [data-verdict=fixtures]');
+    await click('#fixBox [type=submit]'); // with nothing written
+    await waitFor(() => has('[data-finding~=f1].is-judged'), 'the verdict on both');
+    assert.deepEqual(readFindings(simPath).map((f) => [f.id, f.verdict]), [['f1', 'fixtures'], ['f2', undefined], ['f3', 'fixtures']]);
     assert.equal(readFileSync(reviewFilePath(simPath), 'utf8'), before, 'the owner review is untouched');
     assert.deepEqual(errors, [], 'console errors: ' + errors.join('\n'));
   } finally {
@@ -1087,7 +1102,7 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 700, deviceScaleFactor: 1, mobile: false });
     // Run all says what it is about to start, and Cancel starts nothing.
     await click('#testAll');
-    assert.match(await text('#testNote'), /starts 3 agent runs \(1 test, 3 each\)/);
+    assert.match(await text('#testNote'), /starts 1 agent run \(1 test, 1 each\)/);
     await click('#testAllNo');
     assert.deepEqual(readdirSync(join(dir, 'fake/vms')), []);
     // What a scene needs, and what is still to build.
@@ -1119,13 +1134,15 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     await click('#backToTest');
     await waitFor(() => evaluate("!document.getElementById('testFlow').hidden && !!document.querySelector('#testLedger .row.div')"), 'the run again');
     // A verdict given here is the one the scenario shows.
-    await click('#testLedger [data-judge-run=instructions]');
-    await waitFor(() => evaluate("document.querySelector('.divnote').textContent.includes('The instructions are wrong')"), 'the verdict');
-    assert.deepEqual(readFindings(simPath).map((f) => f.verdict), ['instructions']);
+    await click('#testLedger [data-judge-run=design]');
+    await click('#fixBox [type=submit]');
+    await waitFor(() => evaluate("document.querySelector('.divnote').textContent.includes('To fix: the tool design')"), 'the verdict');
+    assert.deepEqual(readFindings(simPath).map((f) => f.verdict), ['design']);
     await click('#testLedger [data-judge-run=""]');
     await waitFor(() => has('#testLedger [data-judge-run=fixtures]'), 'the choice again');
     await click('#testLedger [data-judge-run=fixtures]');
-    await waitFor(() => evaluate("document.querySelector('.divnote').textContent.includes('The fixtures are wrong')"), 'the other verdict');
+    await click('#fixBox [type=submit]');
+    await waitFor(() => evaluate("document.querySelector('.divnote').textContent.includes('To fix: the fixtures')"), 'the other verdict');
     assert.deepEqual(readFindings(simPath).map((f) => f.verdict), ['fixtures']);
     assert.deepEqual(errors, [], 'console errors: ' + errors.join('\n'));
   } finally {
@@ -1173,7 +1190,7 @@ test('Configure Claude: a subscription token or an API key, set, refused and sig
     assert.equal(await evaluate("document.getElementById('claudeOpen').className"), 'ok');
     assert.deepEqual([await visible('claudeBox'), await evaluate("document.getElementById('claudeTokenText').value + document.getElementById('claudeKeyText').value")], [false, '']);
     await click('#testAll');
-    assert.match(await text('testNote'), /starts 9 agent runs/);
+    assert.match(await text('testNote'), /starts 3 agent runs/);
     await click('#testAllNo');
     await click('#claudeOpen');
     assert.match(await text('claudeNow'), /In use: your Claude subscription\. Working, checked just now\./);

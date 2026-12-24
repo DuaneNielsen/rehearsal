@@ -67,13 +67,13 @@ test('started from the page, a test leaves its runs beside the script, and a fin
   assert.match(run.flow[0].rows[0].script.result, /Build is green/, 'what the script says it is told');
   const found = readFindings(sim);
   assert.deepEqual(found.map((f) => [f.path, f.author, f.test.run]).sort(), t.runs.map((r) => [t.scene, 'rehearsal test', r.id]).sort());
-  // The next start replaces what the last one left, but not what somebody judged.
+  // The next start replaces what the last one left, judged or not.
   judgeFinding(sim, found[0].id, 'script', 'owner');
   await post('start', { scenes: [t.scene], runs: 1 });
   await idle();
   assert.equal((await one(FINISH)).runs.length, 1, 'only the last start counts');
-  assert.equal(readFindings(sim).length, 2);
-  assert.ok(readFindings(sim).some((f) => f.id === found[0].id && f.verdict === 'script'));
+  assert.equal(readFindings(sim).length, 1);
+  assert.equal(readFindings(sim).some((f) => f.id === found[0].id), false);
 }));
 
 test('one extra call too many is marked where it happened', () => live(agent({ [FIRST]: [['read_notes', { unread_only: true }], ...Array(5).fill(['read_notes', {}]), ['send_note', { to: 'OPS', text: 'ok' }]] }), async ({ get, post, test: one, idle }) => {

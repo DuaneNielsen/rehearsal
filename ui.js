@@ -123,38 +123,79 @@
   // feedback: they never change a scene's status and never stop an approval.
   let findings = [];
   const justCleared = new Set(); // cleared while this page is open: still shown, so it can be undone
-  const FINDING_VERDICTS = { script: 'The script is wrong', instructions: 'The instructions are wrong', fixtures: 'The fixtures are wrong' };
+  // What has to change. attr(verdict) makes a button's data attributes; '' takes a verdict back.
+  const FIXES = {
+    script: ['The script', 'It expects the wrong thing; what the agent did was reasonable'],
+    design: ['The tool design', 'The script is right, but the tools, hooks or skill did not lead the agent there'],
+    fixtures: ['The fixtures', 'The files or set-up around the agent did not match the script'],
+  };
+  function verdictHTML(f, attr) {
+    const button = (v, label, title) => `<button type="button" class="scene-btn" ${attr(v)} title="${title}">${label}</button>`;
+    if (f.verdict === 'cleared') return `<span>Cleared</span>${button('', 'Undo', 'Bring it back')}`;
+    if (f.verdict) return `<span class="to-fix">To fix: ${FIXES[f.verdict][0].toLowerCase()}${f.verdictNote ? `. <b>${esc(f.verdictNote)}</b>` : ''}</span>${button(f.verdict, 'Edit', 'Change what is wrong')}${button('', 'Undo', 'Take this back')}${button('cleared', 'Clear', 'Take this off the page')}`;
+    return `<span>What needs fixing?</span>${Object.entries(FIXES).map(([v, [label, title]]) => button(v, label, title)).join('')}${button('cleared', 'Clear', 'Nothing: take this off the page')}`;
+  }
+  // Choosing what to fix asks what is wrong with it; taking a verdict back or clearing does not.
+  function chooseVerdict(ids, verdict) {
+    if (!FIXES[verdict]) { judgeFinding(ids, verdict); return; }
+    const f = findings.find((x) => ids.split(' ').includes(x.id));
+    $('fixTitle').textContent = `What is wrong with ${FIXES[verdict][0].toLowerCase()}?`;
+    $('fixText').value = (f && f.verdictNote) || '';
+    $('fixBox').dataset.ids = ids;
+    $('fixBox').dataset.verdict = verdict;
+    $('fixBox').showModal();
+  }
+  $('fixBox').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const { ids, verdict } = $('fixBox').dataset;
+    $('fixBox').close();
+    judgeFinding(ids, verdict, $('fixText').value);
+  });
+  $('fixCancel').addEventListener('click', () => $('fixBox').close());
+  $('fixText').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.target.form.requestSubmit(); } });
   const isOpenFinding = (f) => !f.verdict;
   const findingScene = (f) => ns.find((n) => n.pathKey === f.scene);
   const findingsOn = (n) => (n ? findings.filter((f) => f.scene === n.pathKey && (f.verdict !== 'cleared' || justCleared.has(f.id))) : []);
   const findingsOf = (n) => findings.filter((f) => f.path === n.pathKey && isOpenFinding(f)); // runs of this path
 
-  function findingHTML(f) {
+  // Runs that left the script at the same place in the same way are one card: what was expected, what happened instead,
+  // and each run's own words inside. A verdict on the card is given to all of them.
+  function findingsHTML(list) {
+    const groups = new Map();
+    for (const f of list) {
+      const key = JSON.stringify([f.path, f.step, f.type, f.message, f.title, f.expected, f.actual, f.verdict || null, f.verdictNote || null]);
+      groups.set(key, [...(groups.get(key) || []), f]);
+    }
+    return [...groups.values()].map(findingHTML).join('');
+  }
+  function findingHTML(runs) {
+    const [f] = runs;
+    const ids = esc(runs.map((x) => x.id).join(' '));
+    const verdict = verdictHTML(f, (v) => `data-judge="${ids}" data-verdict="${v}"`);
     if (f.verdict === 'cleared') {
-      return `<div class="row-flag-note is-finding is-judged" data-finding="${esc(f.id)}"><div class="qa-body">Agent finding cleared</div><span class="note-actions"><button type="button" class="scene-btn" data-judge="${esc(f.id)}" data-verdict="">Undo</button></span></div>`;
+      return `<div class="row-flag-note is-finding is-judged" data-finding="${ids}"><span class="note-actions">Agent run: ${verdict}</span></div>`;
     }
     const owner = findingScene(f);
-    const run = ns.find((n) => n.pathKey === f.path);
-    const d = f.distance;
-    const judged = FINDING_VERDICTS[f.verdict];
-    const facts = [
-      d && `${d.made} of ${d.scripted} scripted calls made${d.moved ? ` (${d.moved} in another place)` : ''} · ${d.missed} missed · ${d.extra} extra${d.extra ? `: ${d.repeats} to tools the script uses, ${d.unscripted} to tools it never uses` : ''}`,
-      f.argsDiffer && `Other values than the script up to here: ${f.argsDiffer.join('; ')}`,
-      f.hooksNotRun && `This agent did not get what these hooks add: ${f.hooksNotRun.join(', ')}`,
-      owner && f.traceHash !== A.hashes[owner.id] && 'This scene changed since the run',
-    ].filter(Boolean);
-    const judge = (verdict, label, title) => `<button type="button" class="scene-btn" data-judge="${esc(f.id)}" data-verdict="${verdict}" title="${title}">${label}</button>`;
-    return `<div class="row-flag-note is-finding ${judged ? 'is-judged' : ''}" data-finding="${esc(f.id)}"><div class="qa-body">
-      <div><span class="pill">Agent run</span><strong>${esc(f.title)}</strong></div>
-      <div class="finding-meta">${esc([f.model, String(f.run || '').slice(0, 16).replace('T', ' '), `message ${f.message} of “${run ? run.title : f.path}”`, `by ${f.author}`].filter(Boolean).join(' · '))}</div>
-      <div><strong>Script:</strong> <span>${esc(f.expected)}</span></div>
-      <div><strong>Agent:</strong> <span>${esc(f.actual)}</span></div>
-      ${f.reply ? `<details><summary>What the agent replied</summary><div class="finding-reply">${esc(f.reply)}</div></details>` : ''}
-      ${f.debrief ? `<details><summary>What it said when asked afterwards</summary><div class="finding-reply">${esc(f.debrief)}</div></details>` : ''}
-      ${facts.map((x) => `<div class="finding-meta">${esc(x)}</div>`).join('')}
-    </div><span class="note-actions">${isLive && f.test ? `<button type="button" class="scene-btn" data-open-test="${esc(`${f.test.scene}/${f.test.run}`)}">Open the test →</button>` : ''}${judged
-      ? `<span>${judged}</span>${judge('', 'Undo', 'Take back this verdict')}`
-      : judge('script', 'Script wrong', 'The agent was right to go another way: the script needs changing') + judge('instructions', 'Instructions wrong', 'The agent got lost: the tool descriptions or skill need changing') + judge('fixtures', 'Fixtures wrong', 'What was set up around the agent did not match the scene: the fixtures or their spec need changing')}${judge('cleared', 'Clear', 'Take this finding off the page')}</span></div>`;
+    const path = ns.find((n) => n.pathKey === f.path);
+    const judged = Boolean(f.verdict);
+    const open = (x, label) => (isLive && x.test ? `<button type="button" class="scene-btn" data-open-test="${esc(`${x.test.scene}/${x.test.run}`)}">${label}</button>` : '');
+    const one = (x) => {
+      const d = x.distance;
+      const facts = [
+        [x.model, String(x.run || '').slice(0, 16).replace('T', ' '), `message ${x.message} of “${path ? path.title : x.path}”`, `by ${x.author}`].filter(Boolean).join(' · '),
+        d && `${d.made} of ${d.scripted} scripted calls made${d.moved ? ` (${d.moved} in another place)` : ''} · ${d.missed} missed · ${d.extra} extra${d.extra ? `: ${d.repeats} to tools the script uses, ${d.unscripted} to tools it never uses` : ''}`,
+        x.argsDiffer && `Other values than the script up to here: ${x.argsDiffer.join('; ')}`,
+        x.hooksNotRun && `This agent did not get what these hooks add: ${x.hooksNotRun.join(', ')}`,
+      ].filter(Boolean);
+      return `<div class="finding-run">${facts.map((t) => `<div class="finding-meta">${esc(t)}</div>`).join('')}
+        ${x.reply ? `<div class="finding-reply">${esc(x.reply)}</div>` : ''}${x.debrief ? `<div class="finding-meta">Asked afterwards, it said:</div><div class="finding-reply">${esc(x.debrief)}</div>` : ''}${runs.length > 1 ? open(x, 'Open this run →') : ''}</div>`;
+    };
+    return `<div class="row-flag-note is-finding ${judged ? 'is-judged' : ''}" data-finding="${ids}"><div class="qa-body">
+      <div><span class="pill">${runs.length > 1 ? `${runs.length} agent runs left the script here` : 'An agent run left the script here'}</span></div>
+      <dl><dt>Expected</dt><dd>${esc(f.expected)}</dd><dt>What happened</dt><dd class="got">${esc(f.actual)}</dd></dl>
+      ${owner && f.traceHash !== A.hashes[owner.id] ? '<div class="finding-meta">This scene changed since the run</div>' : ''}
+      <details><summary>${runs.length > 1 ? 'What each run said' : 'What the agent said'}</summary>${runs.map(one).join('')}</details>
+    </div><span class="note-actions">${open(f, 'Open the test →')}${verdict}</span></div>`;
   }
   // What a scene needs around a real agent, as the test page and the replay both show it. built: which of them have
   // set-up code; only the live server knows that.
@@ -169,23 +210,24 @@
     return [...groups].map(([title, ns]) => `<h4>${esc(title)}</h4><ul>${ns.map((n) => `<li><code>${esc(n.name)}</code>${n.built === undefined ? '' : n.built ? ' <span class="fx yes">✓ built</span>' : ' <span class="fx no">to build</span>'}<div>${esc(n.text)}</div></li>`).join('')}</ul>`).join('');
   }
 
-  const findingBanners = (ownerScene, ev) => (ev.live ? '' : findingsOn(ownerScene).filter((f) => f.step === ev.step && f.type === ev.type).map(findingHTML).join(''));
+  const findingBanners = (ownerScene, ev) => (ev.live ? '' : findingsHTML(findingsOn(ownerScene).filter((f) => f.step === ev.step && f.type === ev.type)));
 
   // One whose step is no longer on the path shows under its scene's title, so none is ever invisible.
   function strayFindingsHTML(n) {
     const mine = findingsOn(n);
     if (!mine.length) return '';
     const { events } = S.run(def, leaf.id, total(), undefined, runOpts());
-    return mine.filter((f) => !events.some((e) => e.step === f.step && e.type === f.type && !e.actor)).map(findingHTML).join('');
+    return findingsHTML(mine.filter((f) => !events.some((e) => e.step === f.step && e.type === f.type && !e.actor)));
   }
 
-  async function judgeFinding(id, verdict) {
+  // ids: one run's finding, or several with a space between.
+  async function judgeFinding(ids, verdict, note = '') {
     // Before the save: the server tells every page, this one included, before it answers.
-    const target = findings.find((f) => f.id === id);
-    if (target) foldChoice.set(target.scene, false); // stay open, so the verdict can be taken back
-    if (verdict === 'cleared') justCleared.add(id);
+    const all = ids.split(' ');
+    for (const f of findings.filter((x) => all.includes(x.id))) foldChoice.set(f.scene, false); // stay open, so the verdict can be taken back
+    if (verdict === 'cleared') all.forEach((id) => justCleared.add(id));
     try {
-      const res = await fetch('/api/findings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, verdict: verdict || null }) });
+      const res = await fetch('/api/findings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: all, verdict: verdict || null, note }) });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error);
       findings = body;
@@ -1528,7 +1570,7 @@
   }
 
   function showFinding(n) {
-    const row = !isDemoMode() && findingsOf(n).map((f) => $('rows').querySelector(`[data-finding="${f.id}"]`)).find(Boolean);
+    const row = !isDemoMode() && findingsOf(n).map((f) => $('rows').querySelector(`[data-finding~="${f.id}"]`)).find(Boolean);
     return row ? showNote(row) : false;
   }
 
@@ -2057,7 +2099,7 @@
     }
     const verdict = e.target.closest('[data-judge]');
     if (verdict) {
-      judgeFinding(verdict.dataset.judge, verdict.dataset.verdict);
+      chooseVerdict(verdict.dataset.judge, verdict.dataset.verdict);
       return;
     }
     const fl = e.target.closest('[data-flag-step]');
@@ -2227,7 +2269,8 @@
   window.rehearsalReplay = {
     esc,
     needsHTML,
-    judgeFinding,
+    chooseVerdict,
+    verdictHTML,
     finding: (id) => findings.find((f) => f.id === id),
     show(scene, id, back) {
       const n = ns.find((x) => x.pathKey === scene);
@@ -2241,7 +2284,7 @@
       if (f) { foldChoice.set(f.scene, false); render(false); }
       $('backToTest').hidden = false;
       $('backToTest').dataset.to = back;
-      const row = $('rows').querySelector(`[data-finding="${id}"]`);
+      const row = $('rows').querySelector(`[data-finding~="${id}"]`);
       if (row) showNote(row);
     },
   };
