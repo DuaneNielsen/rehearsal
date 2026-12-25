@@ -571,7 +571,7 @@ export function placesOf({ flow, report, result }) {
     return place('left', u, t, {
       cause: 'missed', why: n > 1 ? `${n} scripted calls were never made` : DIVERGED.missed,
       expected: `Calls ${first}${more.length ? `, then ${namedCalls(more)}` : ''}`,
-      actual: did(next ? `went on to ${next.agent.tool} without ${them}.` : rows.some((r) => r.agent) ? `ended its turn without ${them}.` : 'made no calls and ended its turn.'),
+      actual: did(next ? `went on to ${next.agent.tool} without ${them}.` : rows.some((r) => r.agent) ? `ended its turn without ${them}.` : 'called none of the server\'s tools and ended its turn.'),
     });
   });
 }
