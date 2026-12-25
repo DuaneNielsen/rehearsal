@@ -1333,17 +1333,18 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     assert.equal((await text('#testLedger .hit-now')).trim(), 'pong');
     // Scrolled past its prompt, the prompt stays in view under the run's own path.
     await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 420, deviceScaleFactor: 1, mobile: false });
-    // A run that was not asked says nothing about it.
+    // A run with no answer says so, and offers the run that would get one.
     const kept = globSync(join(dir, 't.runs/*/*/run.json'))[0];
     const whole = readFileSync(kept, 'utf8');
     const reopen = async () => {
       await evaluate('window.stale = true; location.reload()');
       await waitFor(() => evaluate("!window.stale && !!document.querySelector('#testLedger [data-place=left]')"), 'the run after a reload');
     };
-    for (const [debrief, seen] of [[undefined, false], [{ error: 'timed out' }, true]]) {
+    for (const [debrief, seen] of [[undefined, /Asked afterwards\s*This run was never asked why\.\s*Run again and ask/], [{ error: 'timed out' }, /Asked afterwards\s*It did not answer: timed out\s*Run again and ask/]]) {
       writeFileSync(kept, JSON.stringify({ ...JSON.parse(whole), debrief }));
       await reopen();
-      assert.equal((await text('#testLedger [data-place=left]')).includes('Asked afterwards'), seen);
+      assert.match(await text('#testLedger [data-place=left]'), seen);
+      assert.equal(await evaluate("document.querySelector('#testLedger .unasked [data-run-test]').disabled"), false);
     }
     writeFileSync(kept, whole);
     await reopen();
