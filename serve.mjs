@@ -377,7 +377,8 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1' }) 
         'cache-control': 'no-cache',
         connection: 'keep-alive',
       });
-      res.write(': connected\n\n');
+      // A page that comes back may be of the sim this address served before, so say which one it is now.
+      res.write(`event: reload\ndata: ${JSON.stringify(snapshot())}\n\n`);
       clients.add(res);
       const ping = setInterval(() => {
         try { res.write(': ping\n\n'); } catch { clearInterval(ping); clients.delete(res); }
@@ -415,6 +416,7 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1' }) 
       for (const res of clients) { try { res.end(); } catch {} }
       clients.clear();
       server.close(() => done());
+      server.closeAllConnections(); // a browser keeps spare ones open, and close waits for them
     }),
   };
 }
