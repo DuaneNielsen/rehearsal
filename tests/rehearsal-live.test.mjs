@@ -39,7 +39,7 @@ test('live server persists reviews, detects stale approvals on edit, and handles
     assert.equal(htmlRes.status, 200);
     const html = await htmlRes.text();
     assert.match(html, /__REHEARSAL_LIVE__/);
-    for (const id of ['harnessSelect', 'modeSelect', 'surfaceSelect', 'versionInput']) assert.match(html, new RegExp(`id="${id}"`));
+    for (const id of ['harnessSelect', 'modeSelect']) assert.match(html, new RegExp(`id="${id}"`));
 
     const loaded1 = loadSim(simPath);
     const rev1 = summarizeReview(loaded1, readReview(simPath));

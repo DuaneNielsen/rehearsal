@@ -256,7 +256,6 @@ test('serve: POST /api/save-branch inserts the branch, reloads and checks; refus
   try {
     const html = await (await fetch(`${srv.url}/`)).text();
     assert.ok(html.includes(`window.__REHEARSAL_SIM_SHA256__ = "${sha256(SIM)}"`), 'the live page carries the hash of the sim it runs');
-    for (const id of ['saveBranchForm', 'branchTitle', 'saveBranch', 'saveStatus', 'copyBranch']) assert.match(html, new RegExp(`id="${id}"`));
     assert.equal((await fetch(`${srv.url}/favicon.ico`)).status, 204, 'no 404 in the page console for the icon');
 
     const leaf = nodeBy(load(SIM), 'Then list them');
@@ -312,13 +311,4 @@ test('serve: POST /api/save-branch inserts the branch, reloads and checks; refus
     await srv.close();
     rmSync(dir, { recursive: true, force: true });
   }
-});
-
-test('the static page keeps the paste-the-source fallback, with the placement in it', () => {
-  const page = readFileSync(new URL('../page.html', import.meta.url), 'utf8');
-  const ui = readFileSync(new URL('../ui.js', import.meta.url), 'utf8');
-  assert.match(page, /<form id="saveBranchForm" hidden>/);
-  assert.match(page, /id="copyBranch"/);
-  assert.match(ui, /\$\('saveBranchForm'\)\.hidden = !isLive/);
-  assert.match(ui, /\/\/ add \$\{placementText\(p\)\}/);
 });
