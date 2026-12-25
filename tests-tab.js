@@ -14,6 +14,7 @@
   let filter = 'all'; // every test, so one that has not run is never hidden without anyone asking
   let shown = null; // the run on screen, in full
   let drawn = ''; // which run the ledger holds, so a refresh does not scroll it
+  let want = null; // where on the run to go once it is drawn: a call by its number, or 'left' or 'stopped'
   let asked = false; // Run all was pressed once: say what it starts
   let trouble = null; // a request that failed
 
@@ -26,7 +27,7 @@
   const badge = (state, active, old) => (active ? `<span class="t-st running">running, ${active.done} of ${active.of} done</span>` : `<span class="t-st ${CLASS[state]} ${old ? 'old' : ''}"${old ? ` title="${OLD}"` : tip(state)}>${LABEL[state]}</span>`);
   // Why a test cannot run yet, or nothing.
   const notReady = (t) => (t.state === 'needs a spec' ? 'Nobody has written down what this scene needs' : t.state === 'requires fixtures' ? `No set-up code yet for ${t.missing.join(', ')}` : '');
-  const about = (r) => [LABEL[r.result], r.model, `${r.started.slice(0, 16).replace('T', ' ')} UTC`, r.costUsd && `$${r.costUsd.toFixed(2)}`, r.distance && `${r.distance.made} of ${r.distance.scripted} calls made, ${r.distance.missed} missed, ${r.distance.extra} extra`].filter(Boolean).join(' · ');
+  const about = (r) => [LABEL[r.result], r.model, `${r.started.slice(0, 16).replace('T', ' ')} UTC`, r.costUsd && `$${r.costUsd.toFixed(2)}`, r.distance && `${r.distance.made} of ${r.distance.scripted} on script, ${r.distance.missed} never called, ${r.distance.extra} extra`].filter(Boolean).join(' · ');
 
   function where(run) {
     if (run.error) return esc(run.error.split('\n')[0]);
@@ -43,27 +44,28 @@
   function legsOf(track) {
     const legs = [];
     let quest = null;
-    let firstExtra = 0; // how many extra calls came before this detour: finds its calls in the run
     let left = false;
+    let u = 0; // the number of the call, counted as the track does
     for (const [kind, n] of track) {
       if (kind === 'left') { if (quest) quest.left = true; else left = true; continue; }
       if (kind === 'extra' || kind === 'missed' || kind === 'not reached') {
-        quest ||= { extra: 0, missed: 0, 'not reached': 0, first: firstExtra, left };
+        quest ||= { extra: 0, missed: 0, 'not reached': 0, left, u, gap: null };
         left = false;
+        if (kind !== 'extra') quest.gap ??= u;
         quest[kind] += n;
-        if (kind === 'extra') firstExtra += n;
+        u += n;
         continue;
       }
       if (quest) legs.push({ ...quest, back: true });
       quest = null;
-      for (let i = 0; i < n; i++) { legs.push({ on: kind, left }); left = false; }
+      for (let i = 0; i < n; i++) { legs.push({ on: kind, left, u: u++ }); left = false; }
     }
     if (quest) legs.push({ ...quest, back: !quest.missed && !quest['not reached'] });
     return legs;
   }
   const spanOf = (l) => (l.on ? 1 : l.back ? l.extra + 1 : l.extra + l.missed + l['not reached']);
   const lengthOf = (track) => legsOf(track).reduce((sum, l) => sum + spanOf(l), 0);
-  function pathHTML(run, { width, length = lengthOf(run.track), label }) {
+  function pathHTML(run, { width, length = lengthOf(run.track), label, names }) {
     const legs = legsOf(run.track);
     const r1 = (x) => Math.round(x * 10) / 10;
     const unit = Math.min(28, (width - 32) / Math.max(1, length)); // one call
@@ -72,18 +74,33 @@
     let out = '';
     const line = (cls, a, b) => (b > a ? `<path class="${cls}" d="M${r1(a)} ${top}H${r1(b)}"/>` : '');
     const gone = (cx, cy) => `<circle class="gone" cx="${r1(cx)}" cy="${cy}" r="3.5"/>`;
-    for (const l of legs) {
-      if (l.left && run.result !== 'on script') out += `<path class="mark" d="M${r1(x)} ${top - 5}l-4 -7h8z"><title>Left the script here</title></path>`;
+    // Every part of the path goes to its calls. Runs of calls on the script count as one part when pointed at.
+    let hits = '';
+    let part = 0;
+    const said = (from, n) => { const list = (names || []).slice(from, from + n); return list.length ? `: ${list.slice(0, 8).join(', ')}${n > 8 ? ` and ${n - 8} more` : ''}` : ''; };
+    const hit = (a, b, u, title, y = 0, h = low + 14) => { hits += `<rect class="hit" data-u="${u}" data-part="${part}" x="${r1(a)}" y="${y}" width="${r1(Math.max(b - a, 4))}" height="${h}"><title>${esc(title)}</title></rect>`; };
+    for (const [i, l] of legs.entries()) {
+      if (l.on && !(i && legs[i - 1].on)) part += 1;
+      if (!l.on) part += 1;
+      if (l.left && run.result !== 'on script') out += `<path class="mark" data-go="left" d="M${r1(x)} ${top - 5}l-4 -7h8z"><title>Left the script here</title></path>`;
       const end = x + unit * spanOf(l);
-      if (l.on) out += line(l.on, x, end);
-      else {
+      if (l.on) {
+        out += line(l.on, x, end);
+        let [a, b] = [i, i];
+        while (a && legs[a - 1].on) a -= 1;
+        while (legs[b + 1] && legs[b + 1].on) b += 1;
+        hit(x, end, l.u, `On script, ${b - a + 1} call${b === a ? '' : 's'}${said(legs[a].u, b - a + 1)}`);
+      } else {
         const down = x + (l.extra ? unit * (l.back ? l.extra + 1 : l.extra) : 0);
         if (l.extra) {
           const c = Math.min(6, (down - x) / 3);
           const dots = Array.from({ length: l.extra }, (_, i) => `<circle cx="${r1(x + ((i + (l.back ? 1 : 0.7)) * unit))}" cy="${low}" r="${r1(Math.min(2.4, unit * 0.32))}"/>`).join('');
-          out += `<g class="quest" data-quest="${l.first}"><title>${l.extra} extra call${l.extra === 1 ? '' : 's'}</title><path d="M${r1(x)} ${top}C${r1(x + c)} ${top} ${r1(x)} ${low} ${r1(x + c)} ${low}H${r1(down - c)}${l.back ? `C${r1(down)} ${low} ${r1(down - c)} ${top} ${r1(down)} ${top}` : ''}"/>${dots}<text x="${r1((x + down) / 2)}" y="${low + 13}">${l.extra}</text></g>`;
+          out += `<g class="quest"><path d="M${r1(x)} ${top}C${r1(x + c)} ${top} ${r1(x)} ${low} ${r1(x + c)} ${low}H${r1(down - c)}${l.back ? `C${r1(down)} ${low} ${r1(down - c)} ${top} ${r1(down)} ${top}` : ''}"/>${dots}<text x="${r1((x + down) / 2)}" y="${low + 13}">${l.extra}</text></g>`;
         }
-        if (l.back) out += l.missed || l['not reached'] ? line('skipped', x, end) : '';
+        const gap = l.missed + l['not reached'];
+        if (l.extra) hit(x, down, l.u, `${l.extra} extra call${l.extra === 1 ? '' : 's'}${l.gap === null ? said(l.u, l.extra) : ''}`, gap ? top + 6 : 0);
+        if (gap) hit(l.back ? x : l.extra ? down : x, end, l.gap, `${gap} never called${l.extra ? '' : said(l.gap, gap)}`, 0, l.extra && l.back ? top + 6 : undefined);
+        if (l.back) out += gap ? line('skipped', x, end) : '';
         else {
           out += l.extra ? gone(down - 2, low) : gone(x + 4, top);
           const missed = down + unit * l.missed;
@@ -93,8 +110,8 @@
       x = end;
     }
     const there = !legs.length || Boolean(legs.at(-1).on || legs.at(-1).back);
-    out += `<circle class="goal ${there ? 'on' : 'off'}" cx="${r1(x + 9)}" cy="${top}" r="6.5"><title>${there ? 'Got to the end' : 'Never got to the end'}</title></circle><path class="tick" d="M${there ? `${r1(x + 6)} ${top}l2.2 2.4 3.8 -4.8` : `${r1(x + 6.4)} ${top - 2.6}l5.2 5.2m0-5.2l-5.2 5.2`}"/>`;
-    return `<svg class="path" viewBox="0 0 ${width} ${legs.some((l) => l.extra) ? low + 16 : top + 10}" style="max-width:${width}px" role="img" aria-label="${esc(label)}"><circle class="from" cx="8" cy="${top}" r="3.5"/>${out}</svg>`;
+    out += `<circle data-go="${there ? 'end' : 'stopped'}" class="goal ${there ? 'on' : 'off'}" cx="${r1(x + 9)}" cy="${top}" r="6.5"><title>${there ? 'Got to the end' : 'Never got to the end'}</title></circle><path class="tick" d="M${there ? `${r1(x + 6)} ${top}l2.2 2.4 3.8 -4.8` : `${r1(x + 6.4)} ${top - 2.6}l5.2 5.2m0-5.2l-5.2 5.2`}"/>`;
+    return `<svg class="path" viewBox="0 0 ${width} ${legs.some((l) => l.extra) ? low + 16 : top + 10}" style="max-width:${width}px" role="img" aria-label="${esc(label)}"><circle class="from" cx="8" cy="${top}" r="3.5"/>${out}${hits}</svg>`;
   }
 
   // How a run went: its path, where it left the script, and what it adds up to.
@@ -106,8 +123,9 @@
     if (where(w)) parts.push(`<span class="where">${where(w)}</span>`);
     if (w.track) {
       const n = (kind) => w.track.reduce((sum, [k, x]) => sum + (k === kind ? x : 0), 0);
+      const never = n('missed') + n('not reached');
       const calls = n('made') + n('missed') + n('failed') + n('not reached');
-      const counts = [['made', `${n('made')} of ${calls} calls made`], ['missed', n('missed') && `${n('missed')} missed`], ['failed', n('failed') && `${n('failed')} refused`], ['later', n('not reached') && `${n('not reached')} not reached`], ['extra', n('extra') && `${n('extra')} extra`]].filter((x) => x[1]);
+      const counts = [['made', `${n('made')} of ${calls} on script`], ['missed', never && `${never} never called`], ['failed', n('failed') && `${n('failed')} refused`], ['extra', n('extra') && `${n('extra')} extra`]].filter((x) => x[1]);
       path = `<div class="${t.stale ? 'old' : ''}">${pathHTML(w, { width: 560, label: counts.map((x) => x[1]).join(', ') })}</div>`;
       parts.push(...counts.map(([kind, text]) => `<span class="k ${kind}">${text}</span>`));
     }
@@ -195,88 +213,146 @@
     $('testStop').hidden = !busy;
     const runs = Number($('testRuns').value);
     const note = trouble ? esc(trouble)
-      : asked ? `<span>This starts ${ready.length * runs} agent run${ready.length * runs === 1 ? '' : 's'} (${ready.length} test${ready.length === 1 ? '' : 's'}, ${runs} each) with ${esc($('testModel').value)}, on your account. A run that leaves the script is then asked what got in its way, which is one more message.</span><button type="button" class="primary" id="testAllYes">Start them</button><button type="button" id="testAllNo">Cancel</button>`
+      : asked ? `<span>This starts ${ready.length * runs} agent run${ready.length * runs === 1 ? '' : 's'} (${ready.length} test${ready.length === 1 ? '' : 's'}, ${runs} each) with ${esc($('testModel').value)}, on your account. A run that leaves the script is then asked what got in its way, which is two more messages.</span><button type="button" class="primary" id="testAllYes">Start them</button><button type="button" id="testAllNo">Cancel</button>`
         : data.note ? esc(data.note) : data.failure ? esc(`The last start failed: ${data.failure}`) : data.problem && !needsClaude() ? esc(`Tests cannot run here: ${data.problem}`) : refusedClaude() ? esc(`Claude is not accepting the account set here. ${data.claude.check.why}`) : '';
     $('testNote').innerHTML = note;
     $('testNote').hidden = !note;
   }
 
-  const oneLine = (args) => { const s = JSON.stringify(args || {}); return s === '{}' ? '' : s.length > 70 ? `${s.slice(0, 70)}…` : s; };
-  const call = (c) => `<button type="button" class="call" aria-expanded="false">${esc(c.tool)} <small>${esc(oneLine(c.args))}</small></button><div class="det" hidden><pre class="part-pre">${esc(JSON.stringify(c.args || {}, null, 2))}</pre><pre class="part-pre console ${c.error ? 't-err' : ''}">${esc(c.result)}</pre></div>`;
-  const KIND = { made: '✓ match', missed: '✕ missed', failed: '✕ refused', extra: '+ extra', moved: '↔ other place', 'not reached': 'not reached' };
-  const absent = { missed: 'never called', moved: 'called in another place', 'not reached': 'the run ended before this' };
-
-  function mark() {
-    const d = shown.report.firstDivergence;
-    const f = shown.finding && replay.finding(shown.finding);
-    return `<div class="divnote"><div class="b"><span class="pill">Diverged here</span> <span class="t-why">${esc(d.title)}</span>${replay.outcomeHTML(d)}${shown.debrief && shown.debrief.reply ? `<div class="t-debrief"><b>Asked afterwards, the agent said:</b><div class="finding-reply">${esc(shown.debrief.reply)}</div></div>` : ''}</div>${f ? `<div class="acts">${replay.verdictHTML(f, (v) => `data-judge-run="${v}"`)}</div>` : ''}</div>`;
+  // Agents write light markdown; bold and code are all that is drawn.
+  const rich = (s) => esc(String(s).trim()).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  const argsOf = (c) => { const s = JSON.stringify(c.args || {}); return s === '{}' ? '' : s; };
+  // The written parts of an answer, which is what an agent goes by; anything else as it came.
+  function answerHTML(text) {
+    const parts = [];
+    const walk = (v, key) => {
+      if (typeof v === 'string') { if (v.length > 200) parts.push(`${key ? `<i>${esc(key)}</i>` : ''}${rich(v)}`); } else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, Array.isArray(v) ? key : k);
+    };
+    try { walk(JSON.parse(text), ''); } catch { /* not JSON, or cut short */ }
+    return parts.length ? `<div class="quote">${parts.join('\n\n')}</div>` : `<div class="quote raw">${esc(text) || '<span class="none-here">nothing</span>'}</div>`;
   }
-  const row = (r) => (r.kind === 'hook' ? `<div class="row msg k-hook"><div class="kind">${esc(r.event)} hook</div><div class="cell">${esc(r.text)}</div></div>` : `<div class="row k-${r.kind.replace(' ', '-')} ${r.diverged ? 'div' : ''}"><div class="kind">${KIND[r.kind]}</div><div class="cell">${r.script ? call(r.script) : '<span class="none-here">not here in the script</span>'}</div><div class="cell">${r.agent ? call(r.agent) + (r.argsDiffer ? `<div class="none-here">different ${esc(r.argsDiffer.join(', '))}</div>` : '') : `<span class="none-here">${absent[r.kind]}</span>`}</div>${r.diverged ? mark() : ''}</div>`);
+  // A call is one of three things, all drawn alike. Refused, or made in another place, is a note on a call the script has.
+  const KIND = { made: '✓ on script', extra: '+ extra', never: '✕ never called' };
+  const kindOf = (r) => (r.kind === 'extra' ? 'extra' : r.kind === 'missed' || r.kind === 'not reached' ? 'never' : 'made');
+  const GLASS = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>';
 
+  // One place the run went another way: what it had last been told, what was due, what it did, and what it would change.
+  function placeHTML(p, i) {
+    const f = shown.finding && replay.finding(shown.finding);
+    const d = shown.debrief;
+    const reply = (shown.messages[p.turn] || {}).reply;
+    const lastHere = !shown.places.some((x, k) => k > i && x.turn === p.turn);
+    const second = d && d.then && d.then.reply;
+    const advice = d && (second || d.reply) ? `<div class="advice"><h4>Asked afterwards, the agent says</h4><div class="said">${rich(second || d.reply)}${second && d.reply ? `<div class="first"><b>Before it saw the script:</b> ${rich(d.reply)}</div>` : ''}</div></div>` : `<h4>Asked afterwards</h4><span class="none-here">${d && d.error ? `It did not answer: ${esc(d.error)}` : 'This run was not asked.'}</span>`;
+    const asked = d ? `<details class="asked"><summary>What it was asked</summary><div class="quote">${esc([d.prompt, d.then && d.then.prompt].filter(Boolean).join('\n\n'))}</div></details>` : '';
+    return `<div class="row place" data-place="${p.kind}"><h3>${p.kind === 'left' ? 'Left the script here' : 'Stopped here'} <span>${esc(p.why)}</span></h3>${p.last ? `<h4>Last call on script <button type="button" class="inspect-part" aria-haspopup="dialog" data-look="${i}" title="Inspect the whole call" aria-label="Inspect the whole call">${GLASS}</button></h4><div class="io"><b>in</b><code>${esc(p.last.tool)} ${esc(argsOf(p.last))}</code></div><div class="io"><b>out</b>${answerHTML(p.last.result)}</div>` : '<h4>Last call on script</h4><span class="none-here">No calls yet: this was its first move.</span>'}${replay.outcomeHTML(p)}${lastHere && reply ? `<h4>What it said</h4><div class="quote">${rich(reply)}</div>` : ''}${advice}${asked}${f ? `<div class="acts">${replay.verdictHTML(f, (v) => `data-judge-run="${v}"`)}</div>` : ''}</div>`;
+  }
+
+  // The run, message by message: calls of one kind that follow each other share a line, and each opens on a click.
   function drawLedger() {
-    const said = (i) => (shown.messages[i] || {}).reply;
-    const at = shown.report.firstDivergence;
+    let u = 0;
     $('testLedger').innerHTML = shown.flow.map((t, i) => {
-      let html = `<div class="row msg ${t.diverged ? 'div' : ''}"><div class="kind">Message ${i + 1}</div><div class="cell"><div class="screen">&gt; ${esc(t.prompt)}</div></div>${t.diverged ? mark() : ''}</div>`;
-      let extras = [];
+      const here = shown.places.map((p, k) => ({ p, k })).filter(({ p }) => p.turn === i);
+      let html = `<div class="row msg" data-prompt="${i}"><div class="kind">${replay.kind('user')}</div><div class="cell"><div class="screen">&gt; ${esc(t.prompt)}</div></div></div>${here.filter(({ p }) => p.u === null).map(({ p, k }) => placeHTML(p, k)).join('')}`;
+      let group = null; // { kind, calls, places }
       const flush = () => {
-        const rest = extras.length > 4 ? extras.splice(2) : [];
-        html += extras.map(row).join('');
-        if (rest.length) html += `<button type="button" class="foldx">+ ${rest.length} more extra calls: ${esc([...new Set(rest.map((x) => x.agent.tool))].slice(0, 6).join(', '))}</button><div hidden>${rest.map(row).join('')}</div>`;
-        extras = [];
+        if (!group) return;
+        html += `<div class="row k-${group.kind}"><div class="kind">${KIND[group.kind]}</div><div class="cell calls">${group.calls.join('')}<div class="det" hidden></div></div></div>${group.places.map(({ p, k }) => placeHTML(p, k)).join('')}`;
+        group = null;
       };
-      for (const r of t.rows) {
-        if (r.kind === 'extra' && !r.diverged) extras.push(r);
-        else { flush(); html += row(r); }
-      }
+      t.rows.forEach((r, k) => {
+        if (r.kind === 'hook') { flush(); html += `<div class="row msg k-hook"><div class="kind">${esc(r.event)} hook</div><div class="cell">${esc(r.text)}</div></div>`; return; }
+        const counted = r.kind === 'extra' || r.script;
+        const placed = counted ? here.filter(({ p }) => p.u === u) : [];
+        const kind = kindOf(r);
+        const never = kind === 'never';
+        if (group && (group.kind !== kind || (placed.length && never))) flush();
+        if (never) html += placed.map(({ p, k: n }) => placeHTML(p, n)).join(''); // it went another way before the calls it never made
+        group ||= { kind, calls: [], places: [] };
+        const c = r.agent || r.script;
+        const notes = [r.kind === 'failed' && 'refused', r.kind === 'moved' && 'in another place', r.argsDiffer && `other ${r.argsDiffer.join(', ')}`].filter(Boolean).join(', ');
+        group.calls.push(`<button type="button" class="call${r.kind === 'failed' ? ' refused' : ''}" data-t="${i}" data-k="${k}" ${counted ? `data-n="${u}"` : ''} aria-expanded="false" title="${esc(argsOf(c))}">${esc(c.tool)}${notes ? `<small>${esc(notes)}</small>` : ''}</button>`);
+        if (!never) group.places.push(...placed);
+        if (counted) u += 1;
+        if (placed.length && r.kind === 'extra') flush(); // the calls after it are after it
+      });
       flush();
-      if (said(i)) html += `<div class="row msg"><div class="kind">Reply</div><div class="reply"><details ${at && at.turn === i + 1 ? 'open' : ''}><summary>What the agent said</summary><div class="finding-reply">${esc(said(i))}</div></details></div></div>`;
+      const reply = (shown.messages[i] || {}).reply;
+      if (reply && !here.length) html += `<div class="row msg"><div class="kind">${replay.kind('say')}</div><div class="cell"><div class="quote">${rich(reply)}</div></div></div>`;
       return html;
     }).join('');
   }
-  const toDivergence = () => scrollTo($('testLedger').querySelector('.div'));
-  // The nth extra call of the run on screen, opened if it is folded away.
-  function toCall(n) {
-    const el = $('testLedger').querySelectorAll('.k-extra')[n];
-    if (!el) return;
-    const fold = el.parentElement;
-    if (fold.hidden) { fold.hidden = false; fold.previousElementSibling.remove(); }
-    scrollTo(el);
+  function openCall(button) {
+    const box = button.closest('.calls').querySelector('.det');
+    const close = button.getAttribute('aria-expanded') === 'true';
+    for (const b of box.parentElement.querySelectorAll('.call')) b.setAttribute('aria-expanded', 'false');
+    box.hidden = close;
+    if (close) return;
+    button.setAttribute('aria-expanded', 'true');
+    const r = shown.flow[button.dataset.t].rows[button.dataset.k];
+    const part = (label, c) => `<div class="none-here">${label}</div><pre class="part-pre">${esc(c.tool)} ${esc(JSON.stringify(c.args || {}, null, 2))}</pre><pre class="part-pre console ${c.error ? 't-err' : ''}">${esc(c.result)}</pre>`;
+    box.innerHTML = (r.agent ? part('What the agent called, and the answer', r.agent) : '') + (r.script && r.kind !== 'made' ? part('What the script has here', r.script) : '');
+  }
+
+  // Room taken at the top by the run's own path and the prompt under it.
+  const laneHeight = () => { const lane = $('testPaths').querySelector('.lane.on'); return lane ? lane.offsetHeight : 0; };
+  // As in the replay: the prompt the steps on screen belong to stays in view, and the next one pushes it out.
+  function drawPin() {
+    const lane = laneHeight();
+    $('testScroll').style.setProperty('--lane', `${lane}px`);
+    const top = $('testScroll').getBoundingClientRect().top + lane;
+    const prompts = [...$('testLedger').querySelectorAll('[data-prompt]')];
+    const at = prompts.findLastIndex((el) => el.getBoundingClientRect().top < top - 1);
+    $('testPin').hidden = at < 0;
+    if (at < 0) return;
+    $('testPin').querySelector('.kind').textContent = replay.kind('user');
+    $('testPin').querySelector('.screen').textContent = `> ${shown.flow[at].prompt}`;
+    const row = $('testPin').firstElementChild;
+    const room = prompts[at + 1] ? prompts[at + 1].getBoundingClientRect().top - top - row.offsetHeight : 0;
+    row.style.transform = room < 0 ? `translateY(${room}px)` : '';
   }
   function scrollTo(el) {
     const box = $('testScroll');
-    box.scrollTop = el ? box.scrollTop + el.getBoundingClientRect().top - box.getBoundingClientRect().top - 90 : 0;
+    for (let i = 0; i < 2; i += 1) { // the second time for the prompt that is then pinned over it
+      const pin = $('testPin').hidden ? 0 : $('testPin').firstElementChild.offsetHeight;
+      box.scrollTop = el ? box.scrollTop + el.getBoundingClientRect().top - box.getBoundingClientRect().top - laneHeight() - pin - 8 : 0;
+      drawPin();
+    }
+  }
+  // To a call by its number, or to a place the run went another way. A run that stopped where it left has the one place.
+  function goTo(where) {
+    const ledger = $('testLedger');
+    for (const b of ledger.querySelectorAll('.hit-now')) b.classList.remove('hit-now');
+    if (typeof where === 'string') { scrollTo(where === 'end' ? ledger.lastElementChild : ledger.querySelector(`[data-place=${where}]`) || ledger.querySelector('[data-place]')); return; }
+    const call = ledger.querySelector(`[data-n="${where}"]`);
+    if (!call) return;
+    call.classList.add('hit-now');
+    scrollTo(call.closest('.row'));
   }
 
   async function drawFlow(key, id) {
     const t = data.tests.find((x) => x.key === key);
     if (!t) { location.hash = '#test'; return; }
     const pick = t.runs.find((r) => r.id === id) || (has(t) ? worst(t) : null);
-    const list = data.tests.filter((x) => has(x) || x.state === 'requires fixtures' || x === t);
-    const order = (x) => (has(x) ? ORDER.indexOf(worst(x).result) : 9);
-    const tag = (x) => {
-      if (!has(x)) return [x.state === 'requires fixtures' ? 'nb' : '', LABEL[x.state]];
-      const w = worst(x);
-      if (w.result === 'error') return ['needs_change', 'could not run'];
-      if (w.result === 'on script') return ['approved', '✓'];
-      return w.result === 'wandered' ? ['changed', `${w.distance.extra} extra`] : ['needs_change', w.distance.missed ? `${w.distance.missed} missed` : 'diverged'];
-    };
-    $('testRail').innerHTML = [...list].sort((a, b) => order(a) - order(b)).map((x) => { const [cls, text] = tag(x); return `<button type="button" class="node ${x === t ? 'on' : ''}" data-test="${x.key}"><span class="ntitle">${esc(x.title)}</span><span class="rbadge ${cls} ${x.stale ? 'old' : ''}"${x.stale ? ` title="${OLD}"` : ''}>${esc(text)}</span></button>`; }).join('');
-    $('testNeeds').innerHTML = `<b>What this scene assumes is in place</b> ${replay.needsHTML({ specified: t.state !== 'needs a spec', list: t.needs })}`;
-    // Every run of the test, one under the other and to one scale.
-    const length = Math.max(1, ...t.runs.filter((r) => r.track).map((r) => lengthOf(r.track)));
-    $('testPaths').innerHTML = t.runs.map((r, i) => `<div class="lane ${r === pick ? 'on' : ''}" data-pick="${r.id}"><button type="button" title="${esc(about(r))}">Run ${i + 1}</button>${r.track ? pathHTML(r, { width: 1000, length, label: about(r) }) : `<span class="sub">${LABEL[r.result]}</span>`}</div>`).join('');
-    $('testPaths').hidden = !t.runs.length;
-    $('testState').innerHTML = t.active || (pick && pick.error) ? badge(pick ? pick.result : t.state, t.active) : '';
+    $('testTitle').textContent = t.title;
+    $('testTitle').title = t.title;
     $('testNeeds').hidden = t.state !== 'needs a spec' && !t.needs.length;
+    $('testNeeds').querySelector('summary').textContent = `Fixtures${canRun(t) ? ' ✓' : ''}`;
+    $('testNeeds').querySelector('.fxspec').innerHTML = replay.needsHTML({ specified: t.state !== 'needs a spec', list: t.needs });
+    const flat = $('testNeeds').classList.contains('flat');
+    $('testNeeds').classList.toggle('flat', !pick); // nothing else to show yet
+    if (!pick) $('testNeeds').open = true;
+    else if (flat) $('testNeeds').open = false;
+    $('testState').innerHTML = t.active || (pick && !pick.firstDivergence) ? badge(pick ? pick.result : t.state, t.active) : '';
     $('testRun1').disabled = !canRun(t) || Boolean(t.active) || Boolean(data.problem && !needsClaude());
     $('testRun1').dataset.runTest = t.key;
-    $('testToDiv').hidden = !(pick && pick.firstDivergence);
+    $('testToDiv').hidden = !(pick && pick.firstDivergence && pick.result !== 'on script');
+    $('testToDiv').textContent = pick ? LABEL[pick.result] : '';
+    $('testToDiv').className = pick ? CLASS[pick.result] : '';
     $('testToScene').hidden = !pick;
     $('testError').hidden = !(pick && pick.error);
     $('testError').textContent = pick && pick.error ? `This run could not finish, so it says nothing about the script. ${pick.error}` : '';
-    $('testCols').hidden = !pick || Boolean(pick.error && !pick.distance);
-    $('testScroll').hidden = $('testCols').hidden;
+    $('testScroll').hidden = !pick;
     if (!pick) { shown = null; drawn = ''; $('testLedger').innerHTML = ''; return; }
     if (!shown || shown.id !== pick.id) {
       const res = await fetch(`/api/tests/runs/${t.key}/${pick.id}`);
@@ -285,8 +361,14 @@
       if (!res.ok) { $('testError').textContent = full.error; $('testError').hidden = false; return; }
       shown = full;
     }
+    // Every run of the test, one under the other and to one scale.
+    const length = Math.max(1, ...t.runs.filter((r) => r.track).map((r) => lengthOf(r.track)));
+    const names = shown.flow && shown.flow.flatMap((x) => x.rows).filter((r) => r.kind === 'extra' || r.script).map((r) => (r.agent || r.script).tool);
+    $('testPaths').innerHTML = t.runs.map((r, i) => `<div class="lane ${r === pick ? 'on' : ''}" data-pick="${r.id}"><button type="button" title="${esc(about(r))}">Run ${i + 1}</button>${r.track ? pathHTML(r, { width: 1000, length, label: about(r), ...(r === pick ? { names } : {}) }) : `<span class="sub">${LABEL[r.result]}</span>`}</div>`).join('');
     if (shown.flow) drawLedger(); else $('testLedger').innerHTML = '';
-    if (drawn !== shown.id) { drawn = shown.id; toDivergence(); }
+    if (drawn !== shown.id || want !== null) { drawn = shown.id; goTo(want ?? 'left'); }
+    want = null;
+    drawPin();
   }
 
   const route = () => location.hash.slice(1).split('/');
@@ -332,15 +414,29 @@
     if (on('#testAllNo')) { asked = false; drawBar(); return; }
     if (on('#testStop')) { send('stop'); return; }
     if (on('#testBack')) { location.hash = '#test'; return; }
-    if (on('#testToDiv')) { toDivergence(); return; }
+    if (on('#testToDiv')) { goTo('left'); return; }
     if (on('#testToScene')) { if (shown) replay.show(shown.scene, shown.finding, `${route()[1]}/${shown.id}`); return; }
-    if ((x = on('.lane.on [data-quest]'))) { toCall(Number(x.dataset.quest)); return; }
+    if ((x = on('[data-look]'))) { const { last } = shown.places[x.dataset.look]; replay.look(last.tool, `${JSON.stringify(last.args || {}, null, 2)}\n\n${last.result}`); return; }
+    if ((x = on('.path [data-u], .path [data-go]'))) {
+      want = x.dataset.go || Number(x.dataset.u);
+      const run = on('[data-pick]');
+      const t = on('[data-test]');
+      if (run && run.classList.contains('on')) { goTo(want); want = null; } else location.hash = run ? `#test/${route()[1]}/${run.dataset.pick}` : `#test/${t.dataset.test}`;
+      return;
+    }
     if ((x = on('[data-pick]'))) { location.hash = `#test/${route()[1]}/${x.dataset.pick}`; return; }
     if ((x = on('[data-judge-run]'))) { replay.chooseVerdict(shown.finding, x.dataset.judgeRun); return; }
-    if ((x = on('.call'))) { const d = x.nextElementSibling; d.hidden = !d.hidden; x.setAttribute('aria-expanded', String(!d.hidden)); return; }
-    if ((x = on('.foldx'))) { x.nextElementSibling.hidden = false; x.remove(); return; }
+    if ((x = on('.call'))) { openCall(x); return; }
     if ((x = on('[data-test]'))) location.hash = `#test/${x.dataset.test}`;
   });
+  // Pointing at one call on the script lights the whole stretch it is in.
+  $('viewTest').addEventListener('mouseover', (e) => {
+    for (const x of document.querySelectorAll('.path .hit.same')) x.classList.remove('same');
+    const hit = e.target.closest('.path .hit');
+    if (hit) for (const x of hit.parentElement.querySelectorAll(`[data-part="${hit.dataset.part}"]`)) x.classList.add('same');
+  });
+  $('testScroll').addEventListener('scroll', drawPin, { passive: true });
+  window.addEventListener('resize', () => { if (shown) drawPin(); });
   $('claudeOpen').addEventListener('click', openClaude);
   $('claudeCancel').addEventListener('click', closeClaude);
   $('claudeBox').addEventListener('close', closeClaude);

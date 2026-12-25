@@ -2387,6 +2387,14 @@
     outcomeHTML,
     verdictHTML,
     finding: (id) => findings.find((f) => f.id === id),
+    kind: (type) => KIND[type] || type,
+    // The dialog a long result opens in.
+    look(title, text) {
+      $('resultTitle').textContent = title;
+      $('resultBody').textContent = text;
+      $('resultBody').scrollTop = 0;
+      $('resultViewer').showModal();
+    },
     show(scene, id, back) {
       const n = ns.find((x) => x.pathKey === scene);
       if (!n) return;

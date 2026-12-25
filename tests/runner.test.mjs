@@ -99,6 +99,7 @@ test('a run that left the script is asked why once it is scored, and nothing it 
   const [r] = left.json();
   assert.deepEqual([r.result, r.report.distance.made, r.messages.length, r.debrief.prompt], ['diverged', 1, 1, DEBRIEF]);
   assert.match(r.debrief.reply, /The test is over/, 'the call it made then was not played');
+  assert.match(r.debrief.then.prompt, /the script you were tested against[\s\S]*you left the script here[\s\S]*expected next/, 'then it is shown where it left');
   assert.equal(readFindings(sim)[0].debrief, r.debrief.reply);
   assert.equal((await run(['--scene', FINISH, '--runs', '1', '--no-debrief', '--format', 'json'])).json()[0].debrief, undefined);
   const beside = (text) => writeFileSync(join(dir, 'mini-mail.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default ${text};\n`);

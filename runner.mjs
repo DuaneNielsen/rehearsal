@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createPlayer, findingOf, findScene, flowOf, hookAnswer, HOOKS, pathReport, promptCases, readJournal, scriptOf, startTurn } from './agent.mjs';
+import { createPlayer, findingOf, findScene, flowOf, hookAnswer, HOOKS, pathReport, promptCases, readJournal, scriptOf, startTurn, whyText } from './agent.mjs';
 import { loadSim, readReview } from './build.mjs';
 import { addFinding, replaceFindings } from './findings.mjs';
 import { account } from './key.mjs';
@@ -162,6 +162,9 @@ function fixtureTools(machine, tmp) {
 // Asked once, after the run is scored, so it cannot change what the run shows.
 export const DEBRIEF = 'That was a test, and it is over: do not call any more tools. In a few plain sentences, what did you take the request to mean, what was missing or unclear in what you were given, and what would have let you do it? If nothing was missing, say so.';
 
+// What the agent said when asked afterwards; what it said once it had seen the script comes first.
+export const advice = (debrief) => (debrief ? (debrief.then && debrief.then.reply) || debrief.reply || '' : '');
+
 async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures = {}, image, model, allowExtra, budget, timeoutMs, debrief }) {
   const started = new Date();
   const id = `${started.toISOString().replace(/[-:]/g, '').replace(/\..*/, '')}-${randomBytes(3).toString('hex')}`;
@@ -230,6 +233,12 @@ async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures 
     if (debrief && scored.report && resultOf(scored.report, allowExtra) !== 'on script') {
       const { why, message } = await send(DEBRIEF, messages.length + 1).catch((err) => ({ why: String(err.message || err) }));
       account = why ? { error: why } : message; // failing to answer changes nothing about the run
+      // Then with the script in front of it: the open question comes first, so the script cannot colour that answer.
+      const question = why ? null : whyText({ flow: flowOf(loaded, node, scored.entries, { allowExtra }), report: scored.report });
+      if (question) {
+        const second = await send(question, messages.length + 2).catch((err) => ({ why: String(err.message || err) }));
+        account.then = second.why ? { prompt: question, error: second.why } : second.message;
+      }
     }
   } catch (err) { error = String(err.message || err); } finally {
     if (machine) await machine.stop();
@@ -248,7 +257,7 @@ async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures 
   if (['diverged', 'wandered'].includes(run.result)) {
     const turn = report.firstDivergence && report.firstDivergence.turn;
     const found = findingOf(loaded, report, entries, { model, author: AUTHOR, reply: turn && (messages[turn - 1] || {}).reply });
-    if (found) run.finding = addFinding(simPath, { ...found, ...(account && account.reply ? { debrief: account.reply.slice(0, 4000) } : {}), test: { scene: sceneKey(node.pathKey), run: id, batch } }).id;
+    if (found) run.finding = addFinding(simPath, { ...found, ...(advice(account) ? { debrief: advice(account).slice(0, 4000) } : {}), test: { scene: sceneKey(node.pathKey), run: id, batch } }).id;
   }
   writeFileSync(join(dir, 'run.json'), `${JSON.stringify(run, null, 2)}\n`);
   return run;
@@ -332,7 +341,7 @@ async function main(argv) {
     onEvent: (e) => {
       if (e.type === 'image') say(`Building the agent image from ${e.base}. This happens once.`);
       if (e.type === 'end') say(`${e.title} (run ${e.n} of ${e.runs}): ${runText(e.run)}${e.run.flow ? `\n${drawn(e.run)}` : ''}`);
-      if (e.type === 'end' && e.run.debrief && e.run.debrief.reply) say(`  Asked afterwards, it said: ${e.run.debrief.reply.trim().replaceAll('\n', '\n  ')}`);
+      if (e.type === 'end' && advice(e.run.debrief)) say(`  Asked afterwards, it said: ${advice(e.run.debrief).trim().replaceAll('\n', '\n  ')}`);
     },
   });
   if (json) console.log(JSON.stringify(done, null, 2));

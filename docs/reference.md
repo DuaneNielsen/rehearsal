@@ -99,8 +99,9 @@ new machine, deleted afterwards. The first run builds the agent's image, which t
   key it is free. From a terminal, set
   `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` instead. The machine gets a placeholder; smolvm puts the real value on
   requests to `api.anthropic.com`, the only address the machine can reach.
-- A run that leaves the script is asked one more question once it is scored: what it took the request to mean, what was missing
-  and what would have helped. The answer is shown where it left the script. It is the agent's own account, so treat it as a lead.
+- A run that leaves the script is asked two more questions once it is scored. First, openly, what it took the request to mean and
+  what was missing. Then it is shown the script up to where it went another way and two calls past that, and asked what led it
+  there, what that should have said, and whether the script or the fixtures are wrong. Both answers are shown where it left. It is the agent's own account, so treat it as a lead.
   `--no-debrief`, or `debrief: false` in `x.tests.mjs`, turns it off.
 - The sim stays outside. The agent sees the simulated tools, an empty folder and a shell, not the script.
 
@@ -124,8 +125,9 @@ and the end is a green tick when it got there or a red cross when it did not. No
 which says how many agent runs it is about to start. **Stop** ends the machines and drops the runs it cut off. Only the
 machine the server is on can start or stop tests.
 
-Open a test to see its runs one under the other, and the chosen one beside the script, at the place it left it. Click a detour to
-go to its calls. **Show in scenario** goes to that step in Replay, where
+Open a test to see its runs one under the other, and the chosen one call by call: on script, extra, or never called. Where it left
+the script, and where it stopped if it did not reach the end, the page shows the last call on the script with what came back, what was
+expected, what the agent did and said, and what it said when asked afterwards. Click any part of a path, or the red result, to go there. **Show in scenario** goes to that step in Replay, where
 the same finding is marked, and **Back to test** returns. A run's findings replace those of the test's earlier starts,
 judged or not. What you said to fix is kept in the findings file, and `rehearsal findings` lists it until it is cleared. Opening a test that is not ready shows what it needs and which of that is built.
 

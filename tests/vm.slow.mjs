@@ -87,6 +87,7 @@ export default { ...example, agent: { hosts: [], credentials: null, command: (o)
     const [off] = JSON.parse(other.stdout);
     assert.deepEqual([off.result, off.error, off.messages.length], ['diverged', undefined, 2]);
     assert.match(off.debrief.reply, /^heard /);
+    assert.match(off.debrief.then.reply, /^heard /);
     assert.deepEqual(machines(), before);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
