@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync, globSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -1333,6 +1333,20 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     assert.equal((await text('#testLedger .hit-now')).trim(), 'pong');
     // Scrolled past its prompt, the prompt stays in view under the run's own path.
     await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 420, deviceScaleFactor: 1, mobile: false });
+    // A run that was not asked says nothing about it.
+    const kept = globSync(join(dir, 't.runs/*/*/run.json'))[0];
+    const whole = readFileSync(kept, 'utf8');
+    const reopen = async () => {
+      await evaluate('window.stale = true; location.reload()');
+      await waitFor(() => evaluate("!window.stale && !!document.querySelector('#testLedger [data-place=left]')"), 'the run after a reload');
+    };
+    for (const [debrief, seen] of [[undefined, false], [{ error: 'timed out' }, true]]) {
+      writeFileSync(kept, JSON.stringify({ ...JSON.parse(whole), debrief }));
+      await reopen();
+      assert.equal((await text('#testLedger [data-place=left]')).includes('Asked afterwards'), seen);
+    }
+    writeFileSync(kept, whole);
+    await reopen();
     // The call it never made goes to the top of where it left the script, right under the pinned prompt, as the mark does.
     const gap = () => evaluate("Math.round(document.querySelector('#testLedger [data-place=left]').getBoundingClientRect().top - document.querySelector('#testPin .row').getBoundingClientRect().bottom)");
     for (const sel of ['.hit[data-u="1"]', '[data-go=left]']) {
