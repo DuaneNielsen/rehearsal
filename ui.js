@@ -869,14 +869,17 @@
   }
 
   // The description and input the agent has to go on when it decides how to call a tool.
+  // The definition as the agent is given it, at the start of the session: one object, coloured like any JSON.
   function toolDoc(name) {
     const t = def.tools[name];
-    const input = t.inputSchema
-      ? `Input schema\n${JSON.stringify(t.inputSchema, null, 2)}`
-      : `No input schema declared. Example input the agent is shown:\n${JSON.stringify(t.example || {}, null, 2)}`;
-    return `${t.doc || 'This tool has no description.'}\n\n${input}`;
+    return highlightedJson(JSON.stringify({
+      name: S.harnesses[harnessId].toolName(def.server, name),
+      ...(t.async ? { async: true } : {}),
+      description: t.doc || '',
+      ...(t.inputSchema ? { input_schema: t.inputSchema } : { example: t.example || {} }),
+    }));
   }
-  const showToolDoc = (name) => openViewer(`${name} · Tool description`, [document.createTextNode(toolDoc(name))]);
+  const showToolDoc = (name) => openViewer(`${name} · Tool description`, nodesOf(toolDoc(name)));
 
   function openViewer(title, nodes) {
     if (timer || typeTimer) { halt(); $('play').textContent = 'Play'; }
@@ -894,16 +897,15 @@
   // is in full. Each opens in the dialog, which has everything else about the call. script is what the script has where
   // the agent sent other values.
   const useText = (name, input) => JSON.stringify({ name, input: input || {} });
-  function callHTML({ tool, use, args, result, error, script, marked, chip, note, about = '', acts = '', full, at = '' }) {
+  function callHTML({ tool, use, args, result, error, script, marked, chip, note, about = '', acts = '', at = '' }) {
     const part = (io, line, run, other) => {
       const console = io === 'out' ? ` console${error ? ' t-err' : ''}` : '';
       const kept = other === undefined ? '' : `<pre hidden data-side="script">${other}</pre>`;
-      if (full) return `<div class="part"><span class="role">${io === 'in' ? 'agent · tool_use' : 'user · tool_result'}</span><pre class="part-pre short${console}" data-io="${io}" role="button" tabindex="0">${run}</pre>${kept}</div>`;
       return `<div class="part"><button type="button" class="io-line${console}" data-io="${io}" aria-haspopup="dialog" title="${io === 'in' ? 'What went in' : 'What came out'}">${line}</button><pre hidden>${run}</pre>${kept}</div>`;
     };
     const sent = args === undefined ? colorPayload(use.slice(0, 400)) : `<b>${esc(tool)}</b>${note ? ` <i>${esc(note)}</i>` : ''} ${Object.keys(args || {}).length ? colorPayload(JSON.stringify(args).slice(0, 400)) : ''}`;
     const paint = (text) => { try { return highlightedJson(text, marked); } catch { return colorPayload(text); } };
-    return `<div class="pair${full ? '' : ' slim'}" data-call="${esc(tool || '')}"${at}>${part('in', sent, paint(use), script && paint(script.use))}${part('out', colorPayload(String(result || '').slice(0, 400)) || '<span class="nothing">nothing</span>', colorPayload(String(result || '')), script && colorPayload(String(script.result || '')))}<template><span class="chip">${esc(chip || '')}</span><span class="acts">${acts}</span><div class="about">${about}</div></template></div>`;
+    return `<div class="pair slim" data-call="${esc(tool || '')}"${at}>${part('in', sent, paint(use), script && paint(script.use))}${part('out', colorPayload(String(result || '').slice(0, 400)) || '<span class="nothing">nothing</span>', colorPayload(String(result || '')), script && colorPayload(String(script.result || '')))}<template><span class="chip">${esc(chip || '')}</span><span class="acts">${acts}</span><div class="about">${about}</div></template></div>`;
   }
   let viewing = null; // the call in the dialog: { call, io, script }
   function drawCall() {
@@ -918,7 +920,7 @@
     const flag = $('resultActs').querySelector('[data-flag-step]');
     $('resultNote').innerHTML = (flag ? noteOn(flag) : '') + info.querySelector('.about').innerHTML;
     $('resultBody').className = io === 'out' ? 'console' : '';
-    if (io === 'doc') { $('resultBody').textContent = toolDoc(tool); return; }
+    if (io === 'doc') { $('resultBody').innerHTML = toolDoc(tool); return; }
     $('resultBody').innerHTML = [...call.querySelector(`[data-io=${io}]`).parentElement.querySelectorAll('pre')].at(script ? -1 : 0).innerHTML;
   }
   function openCall(call, io) {
@@ -968,8 +970,8 @@
     const text = button.closest('.part').querySelector('pre').textContent;
     const i = Number(button.dataset.loaded);
     if (button.closest('.loaded').dataset.of === 'tool') {
-      const { name, description, ...rest } = JSON.parse(text)[i];
-      openViewer(name, [document.createTextNode(`${description || 'This tool has no description.'}\n\n`), ...payloadNodes(rest)]);
+      const { name } = JSON.parse(text)[i];
+      openViewer(name, nodesOf(toolDoc(Object.keys(def.tools).find((k) => S.harnesses[harnessId].toolName(def.server, k) === name))));
       return;
     }
     const line = text.split(/\n(?=\/)/)[i];
@@ -977,9 +979,9 @@
     const skill = (def.skills || {})[full.replace(/^\/(.*:)?/, '')];
     openViewer(full, [document.createTextNode(`${line.slice(full.length + 3)}${skill && skill.body ? `\n\nSKILL.md, loaded only when the skill is used\n\n${skill.body}` : ''}`)]);
   }
-  function payloadNodes(value) {
+  function nodesOf(html) {
     const box = document.createElement('div');
-    box.innerHTML = colorPayload(JSON.stringify(value));
+    box.innerHTML = html;
     return [...box.childNodes];
   }
 
@@ -1031,7 +1033,7 @@
       const count = loaded ? (loaded.match(/data-loaded=/g) || []).length : 0;
       const described = kind === 'Tool use' && (def.tools || {})[ev.tool];
       const docBtn = described ? `<button class="tool-doc" data-tool-doc="${esc(ev.tool)}" type="button" aria-haspopup="dialog" title="What the agent is told about ${esc(ev.tool)}">Tool description</button>` : '';
-      return `<div class="part" data-kind="${kind}" data-name="${esc(ev.tool || 'Tool')}"><div class="result-head"><span class="role">${roleName(p.role)}${loaded ? `<button type="button" class="count" aria-haspopup="dialog" title="All of them, as loaded">${count} ${LOADED[kind]}${count === 1 ? '' : 's'}</button>` : ''}</span>${docBtn}</div>${loaded}<pre${loaded ? ' hidden' : ''} class="part-pre${kind === 'Tool result' ? ` console${ev.error ? ' t-err' : ''}` : ''}">${colorPayload(p.definitions ? JSON.stringify(p.definitions) : p.text)}</pre></div>`;
+      return `<div class="part" data-kind="${kind}" data-name="${esc(ev.tool || 'Tool')}"><div class="result-head"><span class="role">${roleName(p.role)}${loaded ? `<button type="button" class="count" aria-haspopup="dialog" title="All of them, as loaded">${count} ${LOADED[kind]}${count === 1 ? '' : 's'} · ≈ ${S.tok(p.text)} tok</button>` : ''}</span>${docBtn}</div>${loaded}<pre${loaded ? ' hidden' : ''} class="part-pre${kind === 'Tool result' ? ` console${ev.error ? ' t-err' : ''}` : ''}">${colorPayload(p.definitions ? JSON.stringify(p.definitions) : p.text)}</pre></div>`;
     });
     // A call and its result read across: use on the left, result on the right.
     let h = '';
@@ -2428,7 +2430,21 @@
       box.innerHTML = html;
       openViewer(title, [...box.childNodes]);
     },
+    // Where a test is in its scenario: every scene on the way to it, with what the user says there.
+    scenario(scene) {
+      const n = ns.find((x) => x.pathKey === scene);
+      if (!n) return null;
+      const scenes = [];
+      for (const e of S.run(def, n.id).events) {
+        const own = e.type === 'scene' && ns.find((x) => x.id === e.node);
+        if (own) scenes.push({ scene: own.pathKey, title: e.title, prompts: [] });
+        else if (e.type === 'user' && !e.actor && scenes.length) scenes.at(-1).prompts.push(e.text);
+      }
+      return { group: n.pathKey.split('::')[0], scenes };
+    },
     callHTML,
+    // What the agent wrote, as it stands on the user's screen.
+    said: (text) => `<div class="t-say-row"><span class="t-dot t-say">●</span><div class="md">${S.markdownHTML(text)}</div></div>`,
     useText,
     flagButtons,
     // The steps of the path to a scene, by number, and what the agent sees in front of a tool's name.
@@ -2495,9 +2511,8 @@
   const callIn = (e) => { const x = e.target.closest('[data-io]'); return x && x.closest('[data-call]') ? x : null; };
   document.addEventListener('click', (e) => {
     const x = callIn(e);
-    if (x && !(x.matches('pre') && String(getSelection()))) openCall(x.closest('[data-call]'), x.dataset.io);
+    if (x) openCall(x.closest('[data-call]'), x.dataset.io);
   });
-  document.addEventListener('keydown', (e) => { const x = e.key === 'Enter' && callIn(e); if (x && x.matches('pre')) openCall(x.closest('[data-call]'), x.dataset.io); });
   document.addEventListener('keydown', (e) => {
     if ($('resultViewer').open) return;
     if ($('viewReplay').hidden) return;

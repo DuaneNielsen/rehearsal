@@ -141,7 +141,7 @@ test('ui.js renders the mail replay page in headless Chrome', { skip, timeout: 6
     // What is loaded at the start is a button each, and one opens that one alone; their count opens all of them.
     const loaded = await evaluate(`(() => { for (const n of document.querySelectorAll('#tree .node:not(.goto-stub)')) { n.click(); const box = document.querySelector('#rows .loaded[data-of="tool"]'); if (!box) continue; const part = box.closest('.part'); const names = JSON.parse(part.querySelector('pre').textContent).map((t) => t.name); const body = document.getElementById('resultBody'); const viewer = document.getElementById('resultViewer'); box.children[1].click(); const one = { title: document.getElementById('resultTitle').textContent, others: body.textContent.includes(names[0]) }; viewer.close(); part.querySelector('.count').click(); const all = names.every((x) => body.textContent.includes(x)); viewer.close(); return { names, buttons: box.children.length, count: part.querySelector('.count').textContent, hidden: part.querySelector('pre').offsetParent === null, one, all }; } return null; })()`);
     assert.equal(loaded.buttons, loaded.names.length);
-    assert.equal(loaded.count, `${loaded.names.length} tools`);
+    assert.match(loaded.count, new RegExp(`^${loaded.names.length} tools · ≈ \\d+ tok$`));
     assert.equal(loaded.hidden, true, 'the full JSON is not on the page');
     assert.deepEqual(loaded.one, { title: loaded.names[1], others: false });
     assert.equal(loaded.all, true, 'the count shows every definition');
@@ -168,11 +168,13 @@ test('ui.js renders the mail replay page in headless Chrome', { skip, timeout: 6
     assert.deepEqual(chrome, { line: true, path: true, inRail: true, last: true });
 
     // A click on either half of a call opens that half, and from there the other, the tool's description, and the owner's notes.
-    const whole = await evaluate(`(() => { const out = {}; const body = document.getElementById('resultBody'); const viewer = document.getElementById('resultViewer'); const go = (s) => viewer.querySelector(s).click(); const call = document.querySelector('#rows .pair.slim'); out.tool = call.dataset.call; call.querySelector('[data-io=out]').click(); out.out = [viewer.open, body.className, body.textContent.length > 0, !!body.querySelector('[class^=json-]')]; go('[data-io=in]'); out.in = [body.className, JSON.parse(body.textContent).name.endsWith(out.tool)]; out.switch = !!viewer.querySelector('[data-from]'); go('[data-io=doc]'); out.doc = body.textContent; out.title = document.getElementById('resultTitle').textContent; go('.flag-btn'); const pop = document.getElementById('flagPopover'); out.flag = [viewer.contains(pop), pop.hidden, document.activeElement.id]; document.getElementById('flagPopCancel').click(); viewer.close(); return out; })()`);
+    const whole = await evaluate(`(() => { const out = {}; const body = document.getElementById('resultBody'); const viewer = document.getElementById('resultViewer'); const go = (s) => viewer.querySelector(s).click(); const call = document.querySelector('#rows .pair.slim'); out.tool = call.dataset.call; call.querySelector('[data-io=out]').click(); out.out = [viewer.open, body.className, body.textContent.length > 0, !!body.querySelector('[class^=json-]')]; go('[data-io=in]'); out.in = [body.className, JSON.parse(body.textContent).name.endsWith(out.tool)]; out.switch = !!viewer.querySelector('[data-from]'); go('[data-io=doc]'); out.doc = body.textContent; out.docColoured = !!body.querySelector('.json-key'); out.title = document.getElementById('resultTitle').textContent; go('.flag-btn'); const pop = document.getElementById('flagPopover'); out.flag = [viewer.contains(pop), pop.hidden, document.activeElement.id]; document.getElementById('flagPopCancel').click(); viewer.close(); return out; })()`);
     assert.deepEqual(whole.out, [true, 'console', true, true]);
     assert.deepEqual(whole.in, ['', true]);
     assert.equal(whole.switch, false, 'Replay has the one side: the script');
-    assert.ok(whole.doc.startsWith(sim.def.tools[whole.tool].doc), 'it shows that tool description');
+    const given = JSON.parse(whole.doc);
+    assert.deepEqual([given.name.endsWith(whole.tool), given.description], [true, sim.def.tools[whole.tool].doc], 'it shows the definition the agent is given');
+    assert.equal(whole.docColoured, true, 'coloured like any JSON');
     assert.ok(whole.title.endsWith(whole.tool));
     assert.deepEqual(whole.flag, [true, false, 'flagPopText'], 'the note is written over the dialog');
 
@@ -1421,6 +1423,10 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     assert.deepEqual([saved.status, saved.note, saved.stepRef.type], ['needs_change', 'say more', 'tool']);
     await click('#closeResult');
     await waitFor(() => evaluate("!document.getElementById('flagPopover').closest('dialog')"), 'the note box back on the page'); // a dialog says it closed a moment later
+    // The title of the test opens its whole scenario, with the scene it ends on marked.
+    await click('#testTitle');
+    assert.match(await text('#resultBody .scenario .here'), /Ready.*> one/s);
+    await click('#closeResult');
     assert.deepEqual(errors, [], 'console errors: ' + errors.join('\n'));
   } finally {
     await close();

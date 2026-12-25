@@ -223,6 +223,14 @@
     return t && canRun(t) ? `<button type="button" data-run-test="${t.key}" title="Runs this test again, and asks the agent if it leaves the script"${t.active ? ' disabled' : ''}>${t.active ? 'Running…' : 'Run again and ask'}</button>` : '';
   }
 
+  const replyHTML = (text, turn) => `<div class="screen reply" data-see="${turn}" role="button" tabindex="0" aria-haspopup="dialog">${replay.said(text)}</div>`;
+  // The scripted step a call of this run stands for, when the sim still has it.
+  function stepOf(c) {
+    const is = (r) => r.agent && r.script && steps.at.has(r.step) && r.agent.tool === c.tool && r.agent.result === c.result && JSON.stringify(r.agent.args) === JSON.stringify(c.args);
+    const row = shown.flow.flatMap((t) => t.rows).find(is);
+    return row ? row.step : null;
+  }
+
   // One place the run went another way: what it had last been told, what was due, what it did, and what it would change.
   function placeHTML(p, i) {
     const f = shown.finding && replay.finding(shown.finding);
@@ -232,7 +240,7 @@
     const second = d && d.then && d.then.reply;
     const advice = d && (second || d.reply) ? `<div class="advice"><h4>Asked afterwards, the agent says</h4><div class="said">${rich(second || d.reply)}${second && d.reply ? `<div class="first"><b>Before it saw the script:</b> ${rich(d.reply)}</div>` : ''}</div></div>` : `<h4>Asked afterwards</h4><div class="unasked"><span class="none-here">${d && d.error ? `It did not answer: ${esc(d.error)}` : 'This run was never asked why.'}</span>${again()}</div>`;
     const asked = d ? `<details class="asked"><summary>What it was asked</summary><div class="quote">${esc([d.prompt, d.then && d.then.prompt].filter(Boolean).join('\n\n'))}</div></details>` : '';
-    return `<div class="row place" data-place="${p.kind}" data-at="${p.u}"><h3>${{ left: 'Left the script here', wandered: 'Wandered here' }[p.kind] || 'Stopped here'} <span>${esc(p.why)}</span></h3>${p.last ? `<h4>Last call on script</h4>${callOf(p.last, { chip: KIND.made, full: true })}` : '<h4>Last call on script</h4><span class="none-here">No calls yet: this was its first move.</span>'}${replay.outcomeHTML(p)}${lastHere && reply ? `<h4>What it said</h4><div class="quote">${rich(reply)}</div>` : ''}${advice}${asked}${f ? `<div class="acts">${replay.verdictHTML(f, (v) => `data-judge-run="${v}"`)}</div>` : ''}</div>`;
+    return `<div class="row place" data-place="${p.kind}" data-at="${p.u}"><h3>${{ left: 'Left the script here', wandered: 'Wandered here' }[p.kind] || 'Stopped here'} <span>${esc(p.why)}</span></h3>${p.last ? `<h4>Last call on script</h4>${callOf(p.last, { chip: KIND.made, step: stepOf(p.last) })}` : '<h4>Last call on script</h4><span class="none-here">No calls yet: this was its first move.</span>'}${replay.outcomeHTML(p)}${lastHere && reply ? `<h4>What it said</h4>${replyHTML(reply, p.turn)}` : ''}${advice}${asked}${f ? `<div class="acts">${replay.verdictHTML(f, (v) => `data-judge-run="${v}"`)}</div>` : ''}</div>`;
   }
 
   // A call of the run as Replay draws one. Asking and flagging go to the script's step: its own, or the one an extra call came by.
@@ -242,6 +250,22 @@
     const acts = ev ? replay.flagButtons({ step, type: ev.type, label: `${extra ? 'extra call' : replay.kind('tool')}: ${c.tool}`, scene: shown.scene }) : '';
     return replay.callHTML({ ...c, use: replay.useText(steps.prefix + c.tool, c.args), acts, ...more });
   }
+
+  // The whole scenario the test is, with the scene it ends on marked; a click on a scene opens it in Replay.
+  function showScenario() {
+    const t = data.tests.find((x) => x.key === route()[1]);
+    const s = t && replay.scenario(t.scene);
+    if (!s) return;
+    replay.look(s.group, `<ol class="scenario">${s.scenes.map((c, i) => `<li${i === s.scenes.length - 1 ? ' class="here" aria-current="step"' : ''}><button type="button" data-scene-go="${esc(c.scene)}">${esc(c.title)}</button>${c.prompts.map((p) => `<div class="screen">&gt; ${esc(p)}</div>`).join('')}</li>`).join('')}</ol>`);
+  }
+
+  $('resultViewer').addEventListener('click', (e) => {
+    const go = e.target.closest('[data-scene-go]');
+    if (!go) return;
+    $('resultViewer').close();
+    replay.show(go.dataset.sceneGo, null, `${route()[1]}/${shown ? shown.id : ''}`);
+  });
+  $('testTitle').addEventListener('keydown', (e) => { if (e.key === 'Enter') showScenario(); });
 
   // The run, message by message, a line each for every call, what a hook said and the reply. A click opens the whole of it, as in the replay.
   let ledger = ''; // as last drawn: a refresh that changes nothing leaves the scrolling alone
@@ -272,7 +296,7 @@
         u += 1;
       });
       const reply = (shown.messages[i] || {}).reply;
-      return `${reply && !here.length ? out + said('k-reply', replay.kind('say'), i, reply) : out}</section>`;
+      return `${reply && !here.length ? out + line('k-reply', replay.kind('say'), replyHTML(reply, i)) : out}</section>`;
     }).join('');
     if (html !== ledger) $('testLedger').innerHTML = html;
     ledger = html;
@@ -280,7 +304,7 @@
   // The whole of a prompt, a reply or what a hook said, in the dialog calls open in.
   function inspect(see) {
     const [t, k] = see.split(' ');
-    if (k === undefined) { replay.look(replay.kind('say'), rich(shown.messages[t].reply)); return; }
+    if (k === undefined) { replay.look(replay.kind('say'), `<div class="screen">${replay.said(shown.messages[t].reply)}</div>`); return; }
     if (k === 'prompt') { replay.look(replay.kind('user'), esc(shown.flow[t].prompt)); return; }
     const r = shown.flow[t].rows[k];
     if (r.kind === 'hook') { replay.look(`${r.event} hook`, esc(r.text)); }
@@ -325,7 +349,7 @@
     if (!t) { location.hash = '#test'; return; }
     const pick = t.runs.find((r) => r.id === id) || (has(t) ? worst(t) : null);
     $('testTitle').textContent = t.title;
-    $('testTitle').title = t.title;
+    $('testTitle').title = 'Show the scenario';
     $('testNeeds').hidden = t.state !== 'needs a spec' && !t.needs.length;
     $('testNeeds').querySelector('summary').textContent = `Fixtures${canRun(t) ? ' ✓' : ''}`;
     $('testNeeds').querySelector('.fxspec').innerHTML = replay.needsHTML({ specified: t.state !== 'needs a spec', list: t.needs });
@@ -405,6 +429,7 @@
     if (on('#testAllNo')) { asked = false; drawBar(); return; }
     if (on('#testStop')) { send('stop'); return; }
     if (on('#testBack')) { location.hash = '#test'; return; }
+    if (on('#testTitle')) { showScenario(); return; }
     if (on('#testToDiv')) { goTo('left'); return; }
     if (on('#testToScene')) { if (shown) replay.show(shown.scene, shown.finding, `${route()[1]}/${shown.id}`); return; }
     if ((x = on('.path [data-u], .path [data-go]'))) {
