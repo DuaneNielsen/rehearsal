@@ -109,8 +109,23 @@
   .cell .screen .t-prompt { background: none; padding: 0; }
   /* Results run longer than calls, so they get more of the width and enough height that a normal one needs no scrolling. */
   .pair { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px; align-items: start; }
-  .pair .result-head { min-height: 30px; }
-  @container (max-width: 640px) { .pair { grid-template-columns: minmax(0, 1fr); gap: 0; } }
+  /* The same call on one line, the way it reads in Replay and in a run: a click opens what went in or what came out. */
+  .pair.slim { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; white-space: normal; }
+  .pair.slim .part { margin: 0; }
+  .io-line { display: block; width: 100%; min-width: 0; font: 12px/1.6 var(--mono); padding: 1px 8px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; }
+  .io-line b { color: var(--c, inherit); }
+  .io-line i { font: 11px var(--sans); color: var(--muted); }
+  .io-line.console { color: var(--term-dim); background: var(--term-bg); border-color: var(--term-line); }
+  .io-line.console::before { content: '⎿ '; }
+  .io-line.t-err { color: #ff8a80; }
+  .io-line.text { font-family: var(--sans); background: none; border-color: transparent; color: var(--muted); }
+  .io-line:hover, .io-line:focus-visible, .part-pre[data-io]:hover, .flow .msg .screen:hover { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .part-pre.short { max-height: 168px; overflow: hidden; font: 12.5px/1.5 var(--mono); }
+  .row.one-line > .kind, .row.one-line > .cell { padding-block: 5px; }
+  .row.one-line > .kind { display: flex; align-items: center; gap: 4px; }
+  .row.one-line .row-actions { margin: 0 0 0 auto; }
+  .row.one-line .row-actions button { padding: 0 5px; }
+  @container (max-width: 640px) { .pair { grid-template-columns: minmax(0, 1fr); gap: 0; } .pair.slim { grid-template-columns: minmax(0, 1fr); gap: 3px; } }
   .nothing { color: var(--term-dim); font-style: italic; font-family: var(--sans); font-size: 12px; }
   .agent .nothing { color: var(--muted); }
   .t-banner { color: var(--term-accent); border: 1px solid var(--term-accent); border-radius: 4px; padding: 4px 8px; display: inline-block; }
@@ -141,7 +156,7 @@
   .loaded small { margin-left: 5px; color: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums; }
   .loaded .big { border-color: var(--hook); }
   .loaded .big small { color: var(--hook); font-weight: 700; }
-  .role .count { margin-left: 8px; color: var(--muted); font-weight: 400; font-size: 12px; letter-spacing: 0; text-transform: none; }
+  .role .count { margin-left: 8px; padding: 0 6px; color: var(--muted); font-weight: 400; font-size: 12px; letter-spacing: 0; text-transform: none; }
   /* A long payload shows its first lines; the rest is in the viewer. */
   .part-pre.cut { box-sizing: border-box; overflow: hidden; padding-bottom: 0; border-bottom-style: dashed; border-radius: 4px 4px 0 0; }
   .part-pre { cursor: pointer; }
@@ -157,7 +172,11 @@
   .part-pre.console { position: relative; padding-left: 26px; background: var(--term-bg); border-color: var(--term-line); color: var(--term-dim); }
   .part-pre.console::before { content: '⎿'; position: absolute; left: 9px; }
   .part-pre.console.t-err { color: #ff8a80; }
-  .part-pre.console [class^="json-"] { color: inherit; }
+  .console .json-key { color: #7cc7e8; }
+  .console .json-string { color: #a5d6a7; }
+  .console :is(.json-number, .json-literal) { color: #f0c674; }
+  .t-err [class^="json-"] { color: inherit; }
+  .json-key.other { background: color-mix(in srgb, var(--hook) 28%, transparent); border-radius: 2px; }
   .agent .screen .t-dim, .agent .screen .nothing { color: var(--term-dim); }
   .tok { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .warn { font-family: var(--sans); font-size: 12px; color: var(--bad); background: var(--bad-bg); padding: 4px 8px; border-radius: 3px; margin-top: 4px; white-space: normal; }
@@ -480,11 +499,21 @@
 .json-literal {color:var(--world)}
 .result-head {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
 .result-head .tool-doc {margin-left:auto;margin-right:6px;font-size:11.5px;padding:4px 8px}
-.inspect-part, #closeResult {display:inline-grid;place-items:center;width:30px;height:30px;padding:0}
+#closeResult {display:inline-grid;place-items:center;width:30px;height:30px;padding:0}
 #resultViewer {box-sizing:border-box;position:fixed;inset:0;margin:auto;width:min(940px,94vw);height:fit-content;max-height:86dvh;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:0}
-#resultViewer[open] {display:grid;grid-template-rows:auto minmax(0,1fr)}
+#resultViewer[open] {display:grid;grid-template-rows:auto auto minmax(0,1fr)}
+#resultTitle {display:flex;align-items:center;gap:10px;min-width:0;overflow-wrap:anywhere}
+#resultTitle .chip {flex:none;font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+#resultActs {display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-left:auto}
+#resultActs button {font-size:12.5px;padding:4px 10px}
+#resultActs .acts {display:inline-flex;gap:4px}
+#resultActs .ask-btn {color:var(--accent)}#resultActs .flag-btn {color:var(--bad)}
+#resultNote {padding:0 16px}#resultNote:not(:empty) {padding-block:8px;border-bottom:1px solid var(--line)}
+#resultNote .about, #resultNote {display:flex;flex-wrap:wrap;gap:6px;align-items:center}#resultNote .row-flag-note {flex:1 1 100%;margin:0}
+#resultBody.console {background:var(--term-bg);color:var(--term-dim);font:12.5px/1.55 var(--mono)}
+#resultBody {font:12.5px/1.55 var(--mono)}
 #resultViewer::backdrop {background:#060a10b8}
-#resultViewer header {display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid #30404e}
+#resultViewer header {display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid #30404e}
 #resultViewer pre {box-sizing:border-box;max-height:calc(86dvh - 60px);margin:0;padding:16px;min-height:0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 .terminal-preview {display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 
@@ -599,16 +628,15 @@
   .flow .msg .kind{color:var(--accent)}.flow .msg .screen{flex:1 1 auto;min-width:0;margin:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;padding-block:0;border-block:6px solid var(--term-bg)}
   #testPaths{display:contents}.lane{background:var(--bg)}.lane.on{position:sticky;top:0;z-index:4;border-bottom:1px solid var(--line)}
   .lane [data-u],.lane [data-go]{cursor:pointer}.path .hit{fill:transparent;stroke:none}.path .hit:hover,.path .hit.same{fill:color-mix(in srgb,var(--accent) 22%,transparent)}
-  .flow .line>.kind,.flow .line>.cell{padding-block:4px}.flow .line>.cell{display:flex;align-items:center;gap:8px}.line .inspect-part{flex:none;width:24px;height:22px;color:var(--muted)}.line .inspect-part svg{width:13px;height:13px}.line .inspect-part:hover{color:var(--accent)}
-  .call{flex:1 1 auto;min-width:0;font:12px/1.6 var(--mono);text-align:left;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.call b{color:var(--c)}.call small{font-size:11.5px}.call i{font:11px var(--sans)}.call.refused i{color:var(--bad)}.call.text{font-family:var(--sans)}
-  .call.hit-now{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
+  .flow .line>.kind,.flow .line>.cell{padding-block:4px}.flow .line>.cell{display:flex;align-items:center;gap:8px}
+  .flow .line .pair.slim{flex:1 1 auto;min-width:0}.flow .line>.kind{align-self:center}.flow .msg button.screen{display:block;width:100%;text-align:left}
+  .hit-now{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
   .flow .place{display:block;border:1px solid var(--bad);border-left-width:4px;background:var(--panel);padding:12px 16px 14px}
   .place h3{margin:0 0 4px;font-size:14px;color:var(--bad)}.place h3 span{color:var(--muted);font-weight:400;margin-left:6px}
   .place h4{margin:12px 0 4px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);display:flex;gap:8px;align-items:center}
-  .place .io{display:grid;grid-template-columns:30px minmax(0,1fr);gap:8px;margin-top:4px}.place .io>b{font:12px/1.7 var(--mono);color:var(--muted)}.place .io>code{font:12px/1.7 var(--mono);overflow-wrap:anywhere}
   .unasked{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}.unasked button{font-size:12px}
   .place .outcome{margin:12px 0 0}.place .outcome>div{padding:6px 12px 8px}.place .outcome dd{font-size:13.5px;margin-top:2px}
-  .quote{font-family:var(--sans);white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px;line-height:1.5;max-height:116px;overflow-y:auto;background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:8px 11px}.quote.raw{font-family:var(--mono);font-size:12px}.quote code,.advice code{font-family:var(--mono);font-size:.92em}.quote i{display:block;font:11.5px var(--mono);color:var(--muted)}
+  .quote{font-family:var(--sans);white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px;line-height:1.5;max-height:116px;overflow-y:auto;background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:8px 11px}.quote code,.advice code{font-family:var(--mono);font-size:.92em}.quote i{display:block;font:11.5px var(--mono);color:var(--muted)}
   /* What the agent would change is what the owner acts on, so it is the one thing here at reading size. */
   .advice{margin-top:14px;border:1px solid var(--accent);border-left-width:4px;border-radius:6px;background:color-mix(in srgb,var(--accent) 9%,var(--bg));padding:10px 14px}.advice h4{margin:0 0 6px;color:var(--accent)}
   .advice .said{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.55;max-height:52vh;overflow-y:auto}.advice .first{border-top:1px solid var(--line);margin-top:10px;padding-top:10px;font-size:13.5px}
@@ -653,7 +681,7 @@
     <div id="fixSays" role="status" hidden></div>
     <div class="acts"><button type="button" id="fixCancel">Cancel</button><button type="submit" class="primary" id="fixSave">Save</button></div>
   </form></dialog>
-  <dialog id="resultViewer" aria-labelledby="resultTitle"><header><strong id="resultTitle"></strong><button id="closeResult" type="button" aria-label="Close viewer" title="Close viewer (Esc)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header><pre id="resultBody"></pre></dialog>
+  <dialog id="resultViewer" aria-labelledby="resultTitle"><header><strong id="resultTitle"></strong><span id="resultActs"></span><button id="closeResult" type="button" aria-label="Close viewer" title="Close viewer (Esc)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header><div id="resultNote"></div><pre id="resultBody"></pre></dialog>
   <div class="shell" id="viewReplay">
     <nav class="rail" aria-label="Scenario tree">
       <h2>Scenarios</h2>

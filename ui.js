@@ -825,7 +825,7 @@
   }
 
   // Format validated JSON tokens directly so large integers and escaped strings retain their spelling.
-  function highlightedJson(source) {
+  function highlightedJson(source, marked = []) {
     JSON.parse(source);
     const tokens = source.match(/"(?:\\.|[^"\\])*"|[^\s{}\[\],:"]+|[{}\[\],:]/g);
     let depth = 0;
@@ -843,45 +843,110 @@
       if (token === ',') return token + newline();
       if (token === ':') return ': ';
       let kind = 'literal';
-      if (token.startsWith('"')) kind = next === ':' ? 'key' : 'string';
+      let other = '';
+      if (token.startsWith('"')) {
+        kind = next === ':' ? 'key' : 'string';
+        if (kind === 'key' && depth === 2 && marked.includes(JSON.parse(token))) other = ' other';
+      }
       else if (/^[-0-9]/.test(token)) kind = 'number';
-      return `<span class="json-${kind}">${esc(token)}</span>`;
+      return `<span class="json-${kind}${other}">${esc(token)}</span>`;
     }).join('');
   }
+
+  // JSON that was cut short is no longer JSON, and is coloured as far as it goes.
+  const looseJson = (text) => text.replace(/("(?:\\.|[^"\\])*(?:"|$))(\s*:)?|\b(true|false|null|-?\d[\d.]*)\b|[^"]/g, (all, string, colon, literal) => (string ? `<span class="json-${colon ? 'key' : 'string'}">${esc(string)}</span>${colon || ''}` : literal ? `<span class="json-literal">${literal}</span>` : esc(all)));
 
   function colorPayload(text) {
     try { return highlightedJson(text); }
     catch {
       // Multipart tool results can contain compact JSON followed by plain-text content.
-      return text.split('\n').map(line => {
-        try { return highlightedJson(line); } catch { return esc(line); }
-      }).join('\n');
+      let whole = false;
+      const lines = text.split('\n').map(line => {
+        try { const drawn = highlightedJson(line); whole ||= /^[[{]/.test(line); return drawn; } catch { return esc(line); }
+      });
+      return !whole && /^\s*[[{]\s*["[{]/.test(text) ? looseJson(text) : lines.join('\n');
     }
   }
 
   // The description and input the agent has to go on when it decides how to call a tool.
-  function showToolDoc(name) {
+  function toolDoc(name) {
     const t = def.tools[name];
-    if (timer || typeTimer) { halt(); $('play').textContent = 'Play'; }
     const input = t.inputSchema
       ? `Input schema\n${JSON.stringify(t.inputSchema, null, 2)}`
       : `No input schema declared. Example input the agent is shown:\n${JSON.stringify(t.example || {}, null, 2)}`;
-    $('resultTitle').textContent = `${name} · Tool description`;
-    $('resultBody').textContent = `${t.doc || 'This tool has no description.'}\n\n${input}`;
-    $('resultBody').scrollTop = 0;
-    $('resultViewer').showModal();
+    return `${t.doc || 'This tool has no description.'}\n\n${input}`;
   }
+  const showToolDoc = (name) => openViewer(`${name} · Tool description`, [document.createTextNode(toolDoc(name))]);
 
   function openViewer(title, nodes) {
     if (timer || typeTimer) { halt(); $('play').textContent = 'Play'; }
+    viewing = null;
     $('resultTitle').textContent = title;
+    $('resultActs').innerHTML = '';
+    $('resultNote').innerHTML = '';
+    $('resultBody').className = '';
     $('resultBody').replaceChildren(...nodes);
     $('resultBody').scrollTop = 0;
-    $('resultViewer').showModal();
+    if (!$('resultViewer').open) $('resultViewer').showModal();
   }
+
+  // A tool call, drawn the same in Replay and in Test: what went in and what came out, a line each, or a box each when it
+  // is in full. Each opens in the dialog, which has everything else about the call. script is what the script has where
+  // the agent sent other values.
+  const useText = (name, input) => JSON.stringify({ name, input: input || {} });
+  function callHTML({ tool, use, args, result, error, script, marked, chip, note, about = '', acts = '', full, at = '' }) {
+    const part = (io, line, run, other) => {
+      const console = io === 'out' ? ` console${error ? ' t-err' : ''}` : '';
+      const kept = other === undefined ? '' : `<pre hidden data-side="script">${other}</pre>`;
+      if (full) return `<div class="part"><span class="role">${io === 'in' ? 'agent · tool_use' : 'user · tool_result'}</span><pre class="part-pre short${console}" data-io="${io}" role="button" tabindex="0">${run}</pre>${kept}</div>`;
+      return `<div class="part"><button type="button" class="io-line${console}" data-io="${io}" aria-haspopup="dialog" title="${io === 'in' ? 'What went in' : 'What came out'}">${line}</button><pre hidden>${run}</pre>${kept}</div>`;
+    };
+    const sent = args === undefined ? colorPayload(use.slice(0, 400)) : `<b>${esc(tool)}</b>${note ? ` <i>${esc(note)}</i>` : ''} ${Object.keys(args || {}).length ? colorPayload(JSON.stringify(args).slice(0, 400)) : ''}`;
+    const paint = (text) => { try { return highlightedJson(text, marked); } catch { return colorPayload(text); } };
+    return `<div class="pair${full ? '' : ' slim'}" data-call="${esc(tool || '')}"${at}>${part('in', sent, paint(use), script && paint(script.use))}${part('out', colorPayload(String(result || '').slice(0, 400)) || '<span class="nothing">nothing</span>', colorPayload(String(result || '')), script && colorPayload(String(script.result || '')))}<template><span class="chip">${esc(chip || '')}</span><span class="acts">${acts}</span><div class="about">${about}</div></template></div>`;
+  }
+  let viewing = null; // the call in the dialog: { call, io, script }
+  function drawCall() {
+    const { call, io, script } = viewing;
+    const tool = call.dataset.call;
+    const info = call.querySelector('template').content;
+    const seg = (key, items, on) => `<span class="seg">${items.map(([v, label]) => `<button type="button" data-${key}="${v}"${v === on ? ' class="on" aria-pressed="true"' : ''}>${label}</button>`).join('')}</span>`;
+    const sides = io !== 'doc' && call.querySelector('[data-side=script]');
+    const tone = call.closest('.row');
+    $('resultTitle').innerHTML = `<span class="chip"${tone ? ` style="color:${getComputedStyle(tone).getPropertyValue('--c')}"` : ''}>${info.querySelector('.chip').innerHTML}</span>${esc(tool || 'resource')}`;
+    $('resultActs').innerHTML = `${seg('io', [['in', 'In'], ['out', 'Out'], ...((def.tools || {})[tool] ? [['doc', 'Description']] : [])], io)}${sides ? seg('from', [['run', 'This run'], ['script', 'Script']], script ? 'script' : 'run') : ''}${info.querySelector('.acts').innerHTML}`;
+    const flag = $('resultActs').querySelector('[data-flag-step]');
+    $('resultNote').innerHTML = (flag ? noteOn(flag) : '') + info.querySelector('.about').innerHTML;
+    $('resultBody').className = io === 'out' ? 'console' : '';
+    if (io === 'doc') { $('resultBody').textContent = toolDoc(tool); return; }
+    $('resultBody').innerHTML = [...call.querySelector(`[data-io=${io}]`).parentElement.querySelectorAll('pre')].at(script ? -1 : 0).innerHTML;
+  }
+  function openCall(call, io) {
+    if (timer || typeTimer) { halt(); $('play').textContent = 'Play'; }
+    viewing = { call, io, script: false };
+    drawCall();
+    $('resultBody').scrollTop = 0;
+    if (!$('resultViewer').open) $('resultViewer').showModal();
+  }
+  // What the owner already said about a step, for the dialog.
+  function noteOn(button) {
+    const step = Number(button.dataset.flagStep);
+    const rec = (reviewState.paths || {})[flagTarget(step, button.dataset.flagScene).pathKey];
+    if (!rec || !rec.note || !rec.stepRef || rec.stepRef.step !== step || !['needs_change', 'question', 'answered'].includes(rec.status)) return '';
+    return `<div class="row-flag-note${rec.status === 'needs_change' ? '' : ' is-question'}"><strong>${rec.status === 'needs_change' ? 'Flagged:' : 'Question:'}</strong> <span class="note-text">${esc(rec.note)}</span>${rec.answer ? ` <strong>Answer:</strong> <span>${esc(rec.answer)}</span>` : ''}</div>`;
+  }
+  // The scene a step belongs to: on the path on screen, or on the path to the scene named.
+  function flagTarget(step, scene) {
+    const n = scene && ns.find((x) => x.pathKey === scene);
+    if (!n) return sceneAt(step) || leaf;
+    const own = S.run(def, n.id).events.findLast((e) => e.type === 'scene' && e.step <= step);
+    return ns.find((x) => own && x.id === own.node) || n;
+  }
+  const flagButtons = ({ step, type, label, scene }, short) => [['question', 'ask-btn', 'Ask a question about this step', '?', 'Question'], ['needs_change', 'flag-btn', 'Flag this step as needing change', '⚑', 'Flag']]
+    .map(([mode, cls, title, icon, word]) => `<button type="button" class="${cls}" data-flag-mode="${mode}" data-flag-step="${step}" data-flag-type="${esc(type)}" data-flag-label="${esc(label)}"${scene ? ` data-flag-scene="${esc(scene)}"` : ''} title="${title}">${icon}${short ? '' : ` ${word}`}</button>`).join('');
   // The whole of one part of a step, as the agent gets it.
   function openPart(part) {
-    const { kind, name } = (part.querySelector('.inspect-part') || { dataset: {} }).dataset;
+    const { kind, name } = part.dataset;
     const role = part.querySelector('.role');
     openViewer(!kind ? (role ? role.textContent : 'In full') : LOADED[kind] ? kind : `${name} · ${kind}`, [...part.querySelector('pre').childNodes].map((child) => child.cloneNode(true)));
   }
@@ -952,7 +1017,9 @@
   // The API calls the model's side "assistant"; on this page it is the agent.
   const roleName = (role) => esc(role.replace(/^assistant\b/, 'agent'));
 
-  function agentCell(ev) {
+  const isPair = (ev, i) => Boolean(ev.parts && ev.parts[i] && ev.parts[i + 1] && /tool_use|resources\/read/.test(ev.parts[i].role) && ev.parts[i + 1].role.includes('tool_result'));
+  const isSlim = (ev) => (ev.parts || []).some((_, i) => isPair(ev, i));
+  function agentCell(ev, call = {}) {
     if (ev.type === 'session') {
       const env = Object.entries(ev.env || {});
       return `<div class="part"><span class="role">launch environment</span><pre>${env.length ? esc(env.map(([k, v]) => `${k}=${v}`).join('\n')) : 'no variables set'}</pre></div><span class="nothing">Hooks and tools read the environment. Nothing enters context.</span>`;
@@ -962,36 +1029,39 @@
       if (!kind) return `<div class="part"><span class="role">${roleName(p.role)}</span><pre class="part-pre">${esc(p.text)}</pre></div>`;
       const loaded = LOADED[kind] ? loadedHTML(p, kind) : '';
       const count = loaded ? (loaded.match(/data-loaded=/g) || []).length : 0;
-      const label = kind === 'Tool result' ? 'result' : kind.toLowerCase();
       const described = kind === 'Tool use' && (def.tools || {})[ev.tool];
       const docBtn = described ? `<button class="tool-doc" data-tool-doc="${esc(ev.tool)}" type="button" aria-haspopup="dialog" title="What the agent is told about ${esc(ev.tool)}">Tool description</button>` : '';
-      return `<div class="part"><div class="result-head"><span class="role">${roleName(p.role)}${loaded ? `<span class="count">${count} ${LOADED[kind]}${count === 1 ? '' : 's'}</span>` : ''}</span>${docBtn}<button class="inspect-part" data-kind="${kind}" data-name="${esc(ev.tool || 'Tool')}" type="button" aria-haspopup="dialog" aria-label="Inspect ${label}" title="Inspect ${label}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg></button></div>${loaded}<pre${loaded ? ' hidden' : ''} class="part-pre${kind === 'Tool result' ? ` console${ev.error ? ' t-err' : ''}` : ''}">${colorPayload(p.definitions ? JSON.stringify(p.definitions) : p.text)}</pre></div>`;
+      return `<div class="part" data-kind="${kind}" data-name="${esc(ev.tool || 'Tool')}"><div class="result-head"><span class="role">${roleName(p.role)}${loaded ? `<button type="button" class="count" aria-haspopup="dialog" title="All of them, as loaded">${count} ${LOADED[kind]}${count === 1 ? '' : 's'}</button>` : ''}</span>${docBtn}</div>${loaded}<pre${loaded ? ' hidden' : ''} class="part-pre${kind === 'Tool result' ? ` console${ev.error ? ' t-err' : ''}` : ''}">${colorPayload(p.definitions ? JSON.stringify(p.definitions) : p.text)}</pre></div>`;
     });
     // A call and its result read across: use on the left, result on the right.
     let h = '';
     for (let i = 0; i < parts.length; i++) {
-      const pair = /tool_use|resources\/read/.test(ev.parts[i].role) && ev.parts[i + 1] && ev.parts[i + 1].role.includes('tool_result');
-      h += pair ? `<div class="pair">${parts[i]}${parts[++i]}</div>` : parts[i];
+      if (!isPair(ev, i)) { h += parts[i]; continue; }
+      const use = ev.parts[i].text;
+      let args;
+      try { args = ev.tool ? JSON.parse(use).input : undefined; } catch { /* shown as it came */ }
+      i += 1;
+      h += callHTML({ tool: ev.tool, use, args, result: ev.parts[i].text, error: ev.error, ...call });
     }
     if (ev.warn) h += `<div class="warn">${esc(ev.warn)}</div>`;
     for (const c of ev.caveats || []) h += `<div class="warn caveat">⚠ ${esc(c)}</div>`;
     // The MCP wire (only when the sim models the protocol layer): neither the user nor the agent sees it.
     if (ev.wire && ev.wire.length) h += `<details class="wire"><summary class="t-dimtext">MCP wire · ${ev.wire.length} message(s), seen by neither</summary><pre class="part-pre">${esc(ev.wire.map((w) => `${w.dir}${w.http ? `\n${w.http}` : ''}${w.note ? `\n# ${w.note}` : ''}${w.msg ? `\n${JSON.stringify(w.msg, null, 2)}` : ''}`).join('\n'))}</pre></details>`;
     if (ev.type === 'app' && ev.wire && ev.wire.bridge && ev.wire.bridge.length) h += `<details class="wire"><summary class="t-dimtext">MCP App bridge · ${ev.wire.bridge.length} message(s), seen by neither</summary><pre class="part-pre">${esc(ev.wire.bridge.map((w) => `${w.dir}\n${JSON.stringify(w.msg, null, 2)}`).join('\n'))}</pre></details>`;
-    if (ev.tokens) h += `<span class="tok">≈ ${ev.tokens} tok</span>`;
+    if (ev.tokens && !isSlim(ev)) h += `<span class="tok">≈ ${ev.tokens} tok</span>`;
     return h;
   }
 
   // One replay row: what the user typed or read as it looked on screen, then what entered the agent's context.
   // The terminal's own copy of a tool call is left to the Demo view.
-  function stepCell(ev, quiet) {
+  function stepCell(ev, quiet, call) {
     const nothing = `<span class="nothing">${quiet ? 'hook ran, added nothing' : 'nothing enters context'}</span>`;
     const plain = (role) => ev.parts && ev.parts.length === 1 && ev.parts[0].role === role && ev.parts[0].text === ev.text;
     if (ev.type === 'user' && plain('user')) return `<div class="screen">${userCell(ev)}</div>${agentCell({ ...ev, parts: [] })}`;
     const seen = ev.type === 'turn-end' && !ev.continues ? '' : userCell(ev, true);
     if (ev.type === 'say' && plain('assistant')) return `<div class="screen">${seen}</div>${agentCell({ ...ev, parts: [] })}`;
     const screen = !seen ? '' : `<div class="part"><span class="role">on screen</span><div class="screen">${seen}</div></div>`;
-    return screen + (agentCell(ev) || nothing);
+    return screen + (agentCell(ev, call) || nothing);
   }
 
   // An approved scene folds to its title, so a path shared by many scenes is read once. The selected scene stays
@@ -1137,14 +1207,14 @@
       : (isFlagged || isQuestion) && rec.note
         ? `<div class="row-flag-note ${isQuestion ? 'is-question' : ''}"><strong>${isQuestion ? 'Question:' : 'Flagged:'}</strong> <span class="note-text">${esc(rec.note)}</span><span class="note-actions"><button type="button" class="scene-btn" data-flag-mode="${noteMode}" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}">Edit</button><button type="button" class="scene-btn tick" data-accept-flag="${ownerScene.id}" title="Accept: approve this scene at its current trace and keep the note as resolved history">✓ Accept</button><button type="button" class="scene-btn" data-clear-flag="${ownerScene.id}">Clear</button></span></div>`
         : '';
-    return `<div class="row ${cls} ${isFlagged ? 'flagged' : ''} ${isQuestion ? 'questioned' : ''} ${isAnswered ? 'answered' : ''}" data-step="${ev.step}">
-      <div class="kind">${esc(kind)}${ev.reqs && ev.reqs.length ? `<div class="reqs"><span class="reqs-label" title="The requirements this step helps meet">${ev.reqs.length > 1 ? 'Requirements' : 'Requirement'}</span>${chips(ev.reqs)}</div>` : ''}
-        <span class="row-actions">
-          <button type="button" class="ask-btn" data-flag-mode="question" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}" title="Ask a question about this step">? Question</button>
-          <button type="button" class="flag-btn" data-flag-mode="needs_change" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}" title="Flag this step as needing change">⚑ Flag</button>
-        </span>
+    const slim = isSlim(ev);
+    const flagRef = { step: ev.step, type: ev.type, label: stepLabel };
+    const call = slim && { chip: kind, acts: flagButtons(flagRef), about: `${ev.reqs && ev.reqs.length ? `<span class="reqs-label">Requirement${ev.reqs.length === 1 ? '' : 's'}</span>${chips(ev.reqs)}` : ''}${ev.tokens ? `<span class="tok">≈ ${ev.tokens} tok</span>` : ''}` };
+    return `<div class="row ${slim ? 'one-line ' : ''}${cls} ${isFlagged ? 'flagged' : ''} ${isQuestion ? 'questioned' : ''} ${isAnswered ? 'answered' : ''}" data-step="${ev.step}">
+      <div class="kind">${esc(kind)}${!slim && ev.reqs && ev.reqs.length ? `<div class="reqs"><span class="reqs-label" title="The requirements this step helps meet">${ev.reqs.length > 1 ? 'Requirements' : 'Requirement'}</span>${chips(ev.reqs)}</div>` : ''}
+        <span class="row-actions">${flagButtons(flagRef, slim)}</span>
       </div>
-      <div class="cell agent">${stepCell(ev, quiet)}</div>
+      <div class="cell agent">${stepCell(ev, quiet, call || undefined)}</div>
       ${noteBanner}${resolvedBanner(ownerScene, ev)}${findingBanners(ownerScene, ev)}
     </div>`;
   }
@@ -2049,7 +2119,7 @@
     if (activeFlag && $('flagPopText').value !== activeFlag.was) { $('flagPopText').focus(); return; } // finish or cancel the note being written first
     const step = Number(btn.dataset.flagStep);
     const mode = btn.dataset.flagMode || 'needs_change';
-    const target = sceneAt(step) || leaf;
+    const target = flagTarget(step, btn.dataset.flagScene);
     activeFlag = {
       mode,
       step,
@@ -2058,6 +2128,8 @@
       target,
     };
     const pop = $('flagPopover');
+    // Over the dialog it has to be in it: nothing outside a modal can be used.
+    (btn.closest('dialog') || document.body).append(pop);
     const isQ = mode === 'question';
     pop.classList.toggle('is-question', isQ);
     const rec = (reviewState.paths || {})[target.pathKey];
@@ -2087,10 +2159,10 @@
     const stepRef = { step: activeFlag.step, type: activeFlag.type, label: activeFlag.label };
     const flag = activeFlag;
     // Open until it is saved, as above; the banner says why it was not.
-    if (await setReview(mode, { target, note, stepRef }) && activeFlag === flag) closeFlagPopover();
+    if (await setReview(mode, { target, note, stepRef }) && activeFlag === flag) { closeFlagPopover(); if (viewing) drawCall(); }
   });
   $('flagPopText').addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeFlagPopover();
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFlagPopover(); }
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $('flagPopSave').click(); }
   });
   document.addEventListener('mousedown', (e) => {
@@ -2117,7 +2189,8 @@
   });
   $('rows').addEventListener('click', (e) => {
     // The payload itself opens too, unless the reader is selecting text in it.
-    const inspector = e.target.closest('.inspect-part, .more-lines, .part-pre');
+    if (e.target.closest('[data-io]')) return; // a call, opened below
+    const inspector = e.target.closest('.count, .more-lines, .part-pre');
     if (inspector && !(inspector.matches('.part-pre') && String(getSelection()))) {
       const part = inspector.closest('.part');
       if (part) openPart(part);
@@ -2350,11 +2423,20 @@
     finding: (id) => findings.find((f) => f.id === id),
     kind: (type) => KIND[type] || type,
     // The dialog a long result opens in.
-    look(title, text) {
-      $('resultTitle').textContent = title;
-      $('resultBody').textContent = text;
-      $('resultBody').scrollTop = 0;
-      $('resultViewer').showModal();
+    look(title, html) {
+      const box = document.createElement('div');
+      box.innerHTML = html;
+      openViewer(title, [...box.childNodes]);
+    },
+    callHTML,
+    useText,
+    flagButtons,
+    // The steps of the path to a scene, by number, and what the agent sees in front of a tool's name.
+    steps(scene) {
+      const n = ns.find((x) => x.pathKey === scene);
+      const calls = n ? S.run(def, n.id).events.filter((e) => e.type === 'tool' && !e.actor) : [];
+      const named = calls.map((e) => { try { return JSON.parse(e.parts[0].text).name.slice(0, -e.tool.length); } catch { return ''; } }).find(Boolean) || '';
+      return { at: new Map(calls.map((e) => [e.step, e])), prefix: named };
     },
     show(scene, id, back) {
       const n = ns.find((x) => x.pathKey === scene);
@@ -2397,6 +2479,25 @@
     try { localStorage.setItem('rehearsal.speed', String(speed)); } catch {}
   });
   $('closeResult').onclick = () => $('resultViewer').close();
+  $('resultViewer').addEventListener('close', () => { viewing = null; document.body.append($('flagPopover')); });
+  $('resultViewer').addEventListener('click', (e) => {
+    const on = (sel) => e.target.closest(sel);
+    let b;
+    if ((b = on('[data-flag-step]'))) { openFlagPopover(b); return; }
+    if (on('[data-req]')) { $('resultViewer').close(); return; } // the page's own handler then shows its steps
+    if (!viewing) return;
+    if ((b = on('[data-io]'))) viewing.io = b.dataset.io;
+    else if ((b = on('[data-from]'))) viewing.script = b.dataset.from === 'script';
+    else return;
+    drawCall();
+    $('resultBody').scrollTop = 0;
+  });
+  const callIn = (e) => { const x = e.target.closest('[data-io]'); return x && x.closest('[data-call]') ? x : null; };
+  document.addEventListener('click', (e) => {
+    const x = callIn(e);
+    if (x && !(x.matches('pre') && String(getSelection()))) openCall(x.closest('[data-call]'), x.dataset.io);
+  });
+  document.addEventListener('keydown', (e) => { const x = e.key === 'Enter' && callIn(e); if (x && x.matches('pre')) openCall(x.closest('[data-call]'), x.dataset.io); });
   document.addEventListener('keydown', (e) => {
     if ($('resultViewer').open) return;
     if ($('viewReplay').hidden) return;

@@ -213,20 +213,9 @@
 
   // Agents write light markdown; bold and code are all that is drawn.
   const rich = (s) => esc(String(s).trim()).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`\n]+)`/g, '<code>$1</code>');
-  const argsOf = (c) => { const s = JSON.stringify(c.args || {}); return s === '{}' ? '' : s; };
-  // The written parts of an answer, which is what an agent goes by; anything else as it came.
-  function answerHTML(text) {
-    const parts = [];
-    const walk = (v, key) => {
-      if (typeof v === 'string') { if (v.length > 200) parts.push(`${key ? `<i>${esc(key)}</i>` : ''}${rich(v)}`); } else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, Array.isArray(v) ? key : k);
-    };
-    try { walk(JSON.parse(text), ''); } catch { /* not JSON, or cut short */ }
-    return parts.length ? `<div class="quote">${parts.join('\n\n')}</div>` : `<div class="quote raw">${esc(text) || '<span class="none-here">nothing</span>'}</div>`;
-  }
   // A call is one of three things, all drawn alike. Refused, or made in another place, is a note on a call the script has.
   const KIND = { made: '✓ on script', extra: '+ extra', never: '✕ never called' };
   const kindOf = (r) => (r.kind === 'extra' ? 'extra' : r.kind === 'missed' || r.kind === 'not reached' ? 'never' : 'made');
-  const GLASS = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>';
 
   // Only a new run can be asked: the machine this one ran on is gone.
   function again() {
@@ -243,20 +232,28 @@
     const second = d && d.then && d.then.reply;
     const advice = d && (second || d.reply) ? `<div class="advice"><h4>Asked afterwards, the agent says</h4><div class="said">${rich(second || d.reply)}${second && d.reply ? `<div class="first"><b>Before it saw the script:</b> ${rich(d.reply)}</div>` : ''}</div></div>` : `<h4>Asked afterwards</h4><div class="unasked"><span class="none-here">${d && d.error ? `It did not answer: ${esc(d.error)}` : 'This run was never asked why.'}</span>${again()}</div>`;
     const asked = d ? `<details class="asked"><summary>What it was asked</summary><div class="quote">${esc([d.prompt, d.then && d.then.prompt].filter(Boolean).join('\n\n'))}</div></details>` : '';
-    return `<div class="row place" data-place="${p.kind}" data-at="${p.u}"><h3>${{ left: 'Left the script here', wandered: 'Wandered here' }[p.kind] || 'Stopped here'} <span>${esc(p.why)}</span></h3>${p.last ? `<h4>Last call on script <button type="button" class="inspect-part" aria-haspopup="dialog" data-look="${i}" title="Inspect the whole call" aria-label="Inspect the whole call">${GLASS}</button></h4><div class="io"><b>in</b><code>${esc(p.last.tool)} ${esc(argsOf(p.last))}</code></div><div class="io"><b>out</b>${answerHTML(p.last.result)}</div>` : '<h4>Last call on script</h4><span class="none-here">No calls yet: this was its first move.</span>'}${replay.outcomeHTML(p)}${lastHere && reply ? `<h4>What it said</h4><div class="quote">${rich(reply)}</div>` : ''}${advice}${asked}${f ? `<div class="acts">${replay.verdictHTML(f, (v) => `data-judge-run="${v}"`)}</div>` : ''}</div>`;
+    return `<div class="row place" data-place="${p.kind}" data-at="${p.u}"><h3>${{ left: 'Left the script here', wandered: 'Wandered here' }[p.kind] || 'Stopped here'} <span>${esc(p.why)}</span></h3>${p.last ? `<h4>Last call on script</h4>${callOf(p.last, { chip: KIND.made, full: true })}` : '<h4>Last call on script</h4><span class="none-here">No calls yet: this was its first move.</span>'}${replay.outcomeHTML(p)}${lastHere && reply ? `<h4>What it said</h4><div class="quote">${rich(reply)}</div>` : ''}${advice}${asked}${f ? `<div class="acts">${replay.verdictHTML(f, (v) => `data-judge-run="${v}"`)}</div>` : ''}</div>`;
   }
 
-  // The run, message by message, a line each for every call, what a hook said and the reply. The glass opens the whole of it, as in the replay.
+  // A call of the run as Replay draws one. Asking and flagging go to the script's step: its own, or the one an extra call came by.
+  let steps = { at: new Map(), prefix: '' };
+  function callOf(c, { step, label, extra, ...more }) {
+    const ev = steps.at.get(step);
+    const acts = ev ? replay.flagButtons({ step, type: ev.type, label: `${extra ? 'extra call' : replay.kind('tool')}: ${c.tool}`, scene: shown.scene }) : '';
+    return replay.callHTML({ ...c, use: replay.useText(steps.prefix + c.tool, c.args), acts, ...more });
+  }
+
+  // The run, message by message, a line each for every call, what a hook said and the reply. A click opens the whole of it, as in the replay.
   let ledger = ''; // as last drawn: a refresh that changes nothing leaves the scrolling alone
   function drawLedger() {
     let u = 0;
-    const glass = (see) => `<button type="button" class="inspect-part" data-see="${see}" aria-haspopup="dialog" title="Inspect" aria-label="Inspect">${GLASS}</button>`;
-    const line = (cls, label, see, text) => `<div class="row line ${cls}"><div class="kind">${label}</div><div class="cell">${text}${glass(see)}</div></div>`;
-    const said = (cls, label, see, text) => line(cls, esc(label), see, `<div class="call text">${esc(text.trim().split('\n')[0].replace(/[*`]/g, ''))}</div>`);
+    const line = (cls, label, text) => `<div class="row line ${cls}"><div class="kind">${label}</div><div class="cell">${text}</div></div>`;
+    const said = (cls, label, see, text) => line(cls, esc(label), `<button type="button" class="io-line text" data-see="${see}" aria-haspopup="dialog">${esc(text.trim().split('\n')[0].replace(/[*`]/g, ''))}</button>`);
+    steps = replay.steps(shown.scene);
     const html = shown.flow.map((t, i) => {
       const here = shown.places.map((p, k) => ({ p, k })).filter(({ p }) => p.turn === i);
       const places = (list) => list.map(({ p, k }) => placeHTML(p, k)).join('');
-      let out = `<section><div class="row line msg" data-prompt="${i}"><div class="kind">${replay.kind('user')}</div><div class="cell"><div class="screen">&gt; ${esc(t.prompt)}</div>${glass(`${i} prompt`)}</div></div>${places(here.filter(({ p }) => p.u === null))}`;
+      let out = `<section><div class="row line msg" data-prompt="${i}"><div class="kind">${replay.kind('user')}</div><div class="cell"><button type="button" class="screen" data-see="${i} prompt" aria-haspopup="dialog">&gt; ${esc(t.prompt)}</button></div></div>${places(here.filter(({ p }) => p.u === null))}`;
       t.rows.forEach((r, k) => {
         if (r.kind === 'hook') { out += said('k-hook', `${r.event} hook`, `${i} ${k}`, r.text); return; }
         if (r.kind !== 'extra' && !r.script) return; // the other end of a call made in another place, which has its line where the script has it
@@ -264,7 +261,12 @@
         const kind = kindOf(r);
         const c = r.agent || r.script;
         const notes = [r.kind === 'failed' && 'refused', r.kind === 'moved' && 'in another place', r.argsDiffer && `other ${r.argsDiffer.join(', ')}`].filter(Boolean).join(', ');
-        const one = line(`k-${kind}`, KIND[kind], `${i} ${k}`, `<div class="call${r.kind === 'failed' ? ' refused' : ''}" data-n="${u}"><b>${esc(c.tool)}</b>${notes ? ` <i>${esc(notes)}</i>` : ''} <small>${esc(argsOf(c).slice(0, 300))}</small></div>`);
+        const same = (x) => x.script && steps.at.has(x.step) && steps.at.get(x.step).tool === x.script.tool; // not when the sim has changed since
+        const by = r.script ? (same(r) ? r : null) : t.rows.slice(0, k).findLast(same) || t.rows.slice(k).find(same);
+        const one = line(`k-${kind}`, KIND[kind], callOf(c, {
+          at: ` data-n="${u}"`, chip: KIND[kind], note: notes, step: by ? by.step : null, extra: !r.script, marked: r.argsDiffer,
+          script: r.agent && r.script && (r.kind !== 'made' || r.argsDiffer) ? { use: replay.useText(steps.prefix + r.script.tool, r.script.args), result: r.script.result } : undefined,
+        }));
         // It went another way before a call it never made, and after one it did make.
         out += kind === 'never' ? places(placed) + one : one + places(placed);
         u += 1;
@@ -275,16 +277,13 @@
     if (html !== ledger) $('testLedger').innerHTML = html;
     ledger = html;
   }
-  // Everything behind one line, in the replay's dialog: a call by message and row, a reply by its message.
+  // The whole of a prompt, a reply or what a hook said, in the dialog calls open in.
   function inspect(see) {
     const [t, k] = see.split(' ');
-    if (k === undefined) { replay.look(replay.kind('say'), shown.messages[t].reply); return; }
-    if (k === 'prompt') { replay.look(replay.kind('user'), shown.flow[t].prompt); return; }
+    if (k === undefined) { replay.look(replay.kind('say'), rich(shown.messages[t].reply)); return; }
+    if (k === 'prompt') { replay.look(replay.kind('user'), esc(shown.flow[t].prompt)); return; }
     const r = shown.flow[t].rows[k];
-    if (r.kind === 'hook') { replay.look(`${r.event} hook`, r.text); return; }
-    const part = (label, c) => `${label}\n\n${c.tool} ${JSON.stringify(c.args || {}, null, 2)}\n\n${c.result}`;
-    const script = r.script && (!r.agent || r.kind !== 'made' || r.argsDiffer);
-    replay.look((r.agent || r.script).tool, [r.agent && part('What the agent called, and the answer', r.agent), script && part('What the script has here', r.script)].filter(Boolean).join('\n\n\n'));
+    if (r.kind === 'hook') { replay.look(`${r.event} hook`, esc(r.text)); }
   }
 
   // Room taken at the top by the run's own path. The prompt sticks under it for as long as its message lasts (page.html).
@@ -408,7 +407,6 @@
     if (on('#testBack')) { location.hash = '#test'; return; }
     if (on('#testToDiv')) { goTo('left'); return; }
     if (on('#testToScene')) { if (shown) replay.show(shown.scene, shown.finding, `${route()[1]}/${shown.id}`); return; }
-    if ((x = on('[data-look]'))) { const { last } = shown.places[x.dataset.look]; replay.look(last.tool, `${JSON.stringify(last.args || {}, null, 2)}\n\n${last.result}`); return; }
     if ((x = on('.path [data-u], .path [data-go]'))) {
       want = x.dataset.go || Number(x.dataset.u);
       const run = on('[data-pick]');
