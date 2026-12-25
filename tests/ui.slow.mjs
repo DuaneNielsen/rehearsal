@@ -1351,13 +1351,14 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     assert.equal(await evaluate("!document.getElementById('testPin').hidden && document.querySelector('#testPin .row').getBoundingClientRect().top >= document.querySelector('.lane.on').getBoundingClientRect().bottom - 1"), true);
     await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 700, deviceScaleFactor: 1, mobile: false });
     assert.equal(await evaluate("document.querySelector('#testNeeds b b')"), null, 'markup in a spec stays text');
-    // The same place on the scenario, and back.
+    // The same place on the scenario, and back. In a short window, where the step and its finding only just fit.
+    await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 520, deviceScaleFactor: 1, mobile: false });
     await click('#testToScene');
     await waitFor(() => has('#rows [data-finding]'), 'the finding on the scenario');
     assert.equal(await evaluate('location.hash'), '#replay');
     assert.equal(await inView('#rows [data-finding]', 'scroller'), true);
     // It starts at the call, with nothing pinned over the top of it.
-    assert.equal(await evaluate("(() => { const p = document.getElementById('pin'); const row = document.querySelector('#rows [data-finding]').closest('[data-step], .row').getBoundingClientRect().top; const end = p.hidden ? document.getElementById('scroller').getBoundingClientRect().top : p.firstElementChild.getBoundingClientRect().bottom; return row >= end - 1; })()"), true);
+    assert.equal(await evaluate("(() => { const p = document.getElementById('pin'); const row = document.querySelector('#rows [data-finding]').closest('[data-step], .row').getBoundingClientRect().top; const end = p.hidden ? document.getElementById('scroller').getBoundingClientRect().top : p.firstElementChild.getBoundingClientRect().bottom; return Math.abs(row - end) <= 1 ? 'right under it' : `${row} against ${end}`; })()"), 'right under it');
     await click('#rows [data-needs]');
     assert.match(await text('#rows .fxspec'), /box ✓ built/);
     await click('#backToTest');
