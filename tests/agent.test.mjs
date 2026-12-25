@@ -300,3 +300,14 @@ test('the commands: prompts, turn, play over stdio and path', () => withDir(asyn
   assert.equal(report.status, 1);
   assert.match(report.stdout, /^Left the path in turn 1\./);
 }));
+
+test('a run that never makes a scripted call, with its own calls between the ones it missed, still says where it left', () => {
+  const call = (tool) => ({ tool, args: {} });
+  const extra = (tool) => ({ kind: 'extra', agent: call(tool), diverged: false });
+  const missed = (tool) => ({ kind: 'missed', script: call(tool), diverged: false });
+  const flow = [{ rows: [extra('whoami'), missed('create')] }, { rows: [extra('get'), missed('register')] }];
+  const report = { firstDivergence: { kind: 'missed', turn: 1 } };
+  const [first] = placesOf({ flow, report, result: 'diverged' });
+  assert.equal(first.expected, 'Calls create({}), then register');
+  assert.equal(first.actual, 'Called whoami, then ended its turn without them.');
+});

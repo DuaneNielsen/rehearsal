@@ -566,7 +566,8 @@ export function placesOf({ flow, report, result }) {
     const did = (then) => (other.length ? `Called ${namedCalls(other)}, then ${then}` : `${then[0].toUpperCase()}${then.slice(1)}`);
     const first = shown(row.script.tool, row.script.args);
     if (end && i) return place('stopped', u, t, { cause: 'missed', why: `${n} scripted call${n === 1 ? '' : 's'} still to go`, expected: `Calls ${first}${n > 1 ? `, and ${n - 1} more after it` : ''}`, actual: did('ended its turn.') });
-    const more = units.slice(u + 1, u + n).map((x) => ({ call: x.row.script }));
+    // The agent's own calls can sit between them: only the script's rows count.
+    const more = units.slice(u + 1).filter((x) => x.row.script).slice(0, n - 1).map((x) => ({ call: x.row.script }));
     const them = n > 1 ? 'them' : 'it';
     return place('left', u, t, {
       cause: 'missed', why: n > 1 ? `${n} scripted calls were never made` : DIVERGED.missed,
