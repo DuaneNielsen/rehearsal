@@ -3,7 +3,7 @@
 [Quickstart](../README.md#quickstart) · [Example simulations](../examples/) · [MCP coverage](../MCP-MATRIX.md)
 
 - [Commands](#commands) and [project scripts](#project-scripts)
-- [Replay and review](#replay-and-review), [live branches](#keeping-a-live-branch) and [approval history](#reviews-and-stamps)
+- [Replay and review](#replay-and-review), [saving a branch](#saving-a-branch) and [approval history](#reviews-and-stamps)
 - [Sim files](#a-sim-file), [modelling options](#opt-in-modelling-options) and [checks](#what-the-check-refuses)
 - [Harness adapters](#harness-adapters) and [protocol negotiation](#protocol-negotiation)
 - [MCP events](#event-delivery), [MCP apps](#app-display-modes) and [streaming](#event-streams)
@@ -417,8 +417,8 @@ may name `modes`, `surfaces`, `minVersion`, `optIn` and `minProtocol`.
 
 A run replays under a selection `{ mode, surface, version, protocol, optIns }`: the adapter's
 `defaults`, then the sim's `harnessOptions`, then the caller (`run`/`analyze`/`exportSpec` take
-`mode`, `surface`, `version`, `protocol`, `optIns` or `selection`; the page has mode, surface and
-version controls and reads `?mode=&surface=&version=`). A condition the selection fails makes the
+`mode`, `surface`, `version`, `protocol`, `optIns` or `selection`; the page has a mode control
+and reads `?mode=&surface=&version=`). A condition the selection fails makes the
 feature unavailable, and the step warns. A `partial`, an `unknown`, or a condition the selection
 leaves open (no version pinned) becomes a caveat on the step, shown as an amber warning and
 exported as `caveats`. The export also carries `harnessSelection` and the resolved
@@ -430,32 +430,29 @@ Every `codex` and `gemini-cli` entry is either sourced to the vendor's own docs 
 `harnessOptions` (`--channels`, protocol 2025-11-25): Claude Code's v2 runtime does not register a
 channel server that negotiates 2026-07-28, and MCP Tasks need 2026-07-28, so a sim cannot have both.
 
-## Keeping a live branch
+## Saving a branch
 
-From any step the page lets you act live: call a tool, type a prompt, end the turn, start a session,
-fire an action. Those live steps can become a scene. Where it goes follows from the step you were
-at (`AgentSim.branchPlacement(def, nodeId, step)`):
+`rehearsal serve` can write steps into the sim file as a new scene. Where it goes follows from the step
+they start from (`AgentSim.branchPlacement(def, nodeId, step)`):
 
 - At the end of a scene (all its own steps ran), the branch is that scene's last child.
 - Part-way through a scene, it is the next sibling of that scene. The new scene starts with the
   scene's steps that already ran, copied from the source, so it replays the same path.
 
-Under `rehearsal serve` the branch box has a scene title and **Save to sim**. It POSTs to
-`/api/save-branch` on the serve process, which:
+POST `{ simSha256, pathKey, pos, title, steps }` to `/api/save-branch` on the serve process, which:
 
 - answers loopback peers only, refuses a cross-origin request, and only takes `application/json`;
 - writes only the sim file it serves (nothing in the request names a path);
-- refuses with 409 when the file on disk no longer has the sha256 the page loaded, or when the parent
+- refuses with 409 when the file on disk no longer has the sha256 sent, or when the parent
   already has a scene with that title;
 - finds the parent's `scene(...)` call in the source (by its call site; a scene built by a helper
   function is refused with 422), splices the new scene in as text, then loads and replays the result
-  and refuses with 422 unless it holds the old tree plus the new scene, replaying what the live branch did;
+  and refuses with 422 unless it holds the old tree plus the new scene, replaying what the steps did;
 - writes it atomically (a temp file beside the sim, then rename, keeping the file mode);
 - reloads the sim and runs the check, returning the gaps. The saved scene has no `expect` yet, so the check
   lists `leaf "<title>" checks no requirement` until you add one.
 
-The page then reloads the sim, selects the new scene and shows the check. A static `build` page
-has no server: it prints the scene source and where to paste it.
+Open pages reload the sim and show the new scene.
 
 ## What the check refuses
 

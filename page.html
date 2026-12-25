@@ -35,9 +35,12 @@
   .brand { display: inline-flex; align-items: center; gap: 7px; color: var(--accent); text-decoration: none; font-weight: 700; font-size: 15px; letter-spacing: .02em; padding-right: 14px; border-right: 1px solid var(--line); align-self: center; }
   .brand b { color: var(--fg); font-weight: 700; }
   .brand small { font-weight: 500; font-size: 11px; color: var(--muted); letter-spacing: .06em; text-transform: uppercase; }
-  h1 { font-size: 22px; font-weight: 600; margin: 0; text-wrap: balance; }
+  h1 { font-size: 15px; font-weight: 600; margin: 0; }
   h2 { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0; }
-  .head { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; }
+  /* One line: a long name is cut before anything else gives way. */
+  .head { display: flex; gap: 6px 12px; align-items: center; }
+  .head > * { flex: none; }
+  .head h1 { flex: 0 1 auto; min-width: 4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chip { font-family: var(--mono); font-size: 12px; color: var(--accent); border: 1px solid var(--line); border-radius: 3px; padding: 1px 7px; }
   .sub { color: var(--muted); font-size: 13px; }
 
@@ -83,7 +86,7 @@
 
   .bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--bg); padding-block: 8px; border-bottom: 1px solid var(--line);
     display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  #path { flex: 1 1 100%; font-size: 13px; font-weight: 500; }
+  #path { flex: 1 1 100%; min-width: 0; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bar input[type=range] { flex: 1 1 140px; padding: 0; accent-color: var(--accent); }
   #counter { font-family: var(--mono); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .verdict { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 3px; color: var(--muted); }
@@ -106,7 +109,6 @@
   .cell .screen .t-prompt { background: none; padding: 0; }
   /* Results run longer than calls, so they get more of the width and enough height that a normal one needs no scrolling. */
   .pair { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px; align-items: start; }
-  .pair .part-pre { max-height: max(420px, 75cqh); }
   .pair .result-head { min-height: 30px; }
   @container (max-width: 640px) { .pair { grid-template-columns: minmax(0, 1fr); gap: 0; } }
   .nothing { color: var(--term-dim); font-style: italic; font-family: var(--sans); font-size: 12px; }
@@ -132,7 +134,18 @@
   .part { display: flex; flex-direction: column; gap: 2px; margin-bottom: 6px; }
   .role { font-family: var(--sans); font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); }
   pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .part-pre { max-height: 260px; overflow-y: auto; padding: 6px 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; }
+  /* What was loaded, a button each with its size in tokens. */
+  .loaded { display: flex; flex-wrap: wrap; gap: 5px 6px; padding: 2px 0 4px; }
+  .loaded button { font: 12px/1.5 var(--mono); padding: 1px 8px; background: var(--bg); overflow-wrap: anywhere; text-align: left; }
+  .loaded button:hover { color: var(--accent); }
+  .loaded small { margin-left: 5px; color: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+  .loaded .big { border-color: var(--hook); }
+  .loaded .big small { color: var(--hook); font-weight: 700; }
+  .role .count { margin-left: 8px; color: var(--muted); font-weight: 400; font-size: 12px; letter-spacing: 0; text-transform: none; }
+  /* A long payload shows its first lines; the rest is in the viewer. */
+  .part-pre.cut { box-sizing: border-box; overflow: hidden; padding-bottom: 0; border-bottom-style: dashed; border-radius: 4px 4px 0 0; }
+  .more-lines { padding: 2px 9px; border-top: 0; border-radius: 0 0 4px 4px; color: var(--accent); font-size: 12px; font-weight: 400; text-align: left; }
+  .part-pre { padding: 6px 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; }
   .agent .t-dim { color: var(--muted); }
   /* A tool result reads as terminal output: the console's ground and dim text, hung off its elbow. */
   .part-pre.console { position: relative; padding-left: 26px; background: var(--term-bg); border-color: var(--term-line); color: var(--term-dim); }
@@ -143,7 +156,6 @@
   .tok { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .warn { font-family: var(--sans); font-size: 12px; color: var(--bad); background: var(--bad-bg); padding: 4px 8px; border-radius: 3px; margin-top: 4px; white-space: normal; }
   .warn.caveat { color: var(--fg); background: color-mix(in srgb, #d99a00 18%, transparent); }
-  .ver-input { width: 7em; }
   .band { display: block; padding: 8px 12px 8px 148px; font-size: 13px; }
   .band.scene { font-weight: 600; background: var(--bg); border-top: 2px solid var(--accent); padding-left: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .band.scene-end { display: flex; align-items: center; gap: 8px; padding-left: 12px; background: var(--bg); }
@@ -235,7 +247,6 @@
   .ledger-foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; padding: 10px 12px; background: var(--bg); border-top: 1px solid var(--line); }
 
   /* Demo mode: fixed-size authentic Claude Code CLI terminal window */
-  .main.is-demo #actPanel, .main.is-demo #stateDetails { display: none; }
   .main.is-demo #scroller { overflow: hidden; display: flex; flex-direction: column; gap: 10px; }
   .main.is-demo #rows { border: 0; background: none; overflow: visible; flex: 1 1 auto; min-height: 0; display: flex; align-items: stretch; }
   .main.is-demo #spacer { display: none; }
@@ -291,10 +302,9 @@
   #reqPanel .pill { color: var(--hook); }
   .jump { font-size: 12px; padding: 1px 8px; }
   .tabs { display: flex; gap: 4px; margin-left: auto; }
-  .tab { color: var(--muted); text-decoration: none; font-weight: 500; padding: 4px 12px; border-radius: 4px; border: 1px solid transparent; }
+  .tab { color: var(--muted); text-decoration: none; font-weight: 500; padding: 3px 10px; white-space: nowrap; border-radius: 4px; border: 1px solid transparent; }
   .tab[hidden] { display: none; }
   .tab.on { color: var(--fg); background: var(--panel); border-color: var(--line); }
-  .box.flat { border: 0; padding: 12px 0 0; background: none; }
   code { font-family: var(--mono); font-size: 12px; }
   .band.note { color: var(--fg); font-style: normal; font-weight: 500; background: color-mix(in srgb, #e5c07b 13%, var(--panel)); border-top: 1px solid color-mix(in srgb, #e5c07b 45%, var(--line)); border-bottom: 1px solid color-mix(in srgb, #e5c07b 45%, var(--line)); padding: 10px 14px 10px 12px; display: flex; align-items: baseline; gap: 10px; }
   .band.note .pill { color: #0b1016; background: #e5c07b; font-weight: 700; padding: 1px 7px; border-radius: 3px; flex: 0 0 auto; }
@@ -311,21 +321,7 @@
   .band.fail { background: var(--bad-bg); } .band.fail .pill { color: var(--bad); }
   .pill { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; margin-right: 6px; }
   .t-dimtext { color: var(--muted); font-family: var(--mono); font-size: 11.5px; font-weight: 400; } .small { font-family: var(--sans); font-size: 11.5px; }
-  .live { font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--panel); background: var(--accent); border-radius: 3px; padding: 0 5px; margin-right: 6px; }
 
-  .box { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 14px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-  .box form, .box .line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .box label { font-size: 12px; color: var(--muted); flex: 0 0 104px; }
-  #args { flex: 1 1 260px; font-family: var(--mono); font-size: 12.5px; }
-  #promptText { flex: 1 1 260px; }
-  #toolDoc { color: var(--muted); font-size: 12px; flex: 1 1 100%; padding-left: 112px; }
-  #liveError { color: var(--bad); font-size: 12px; }
-  #actions { display: flex; flex-wrap: wrap; gap: 8px; }
-  #branch { font-family: var(--mono); font-size: 12px; width: 100%; min-height: 130px; }
-  #branchTitle { flex: 1 1 260px; }
-  #saveStatus { font-size: 12px; }
-  #saveStatus.fail { color: var(--bad); }
-  #saveStatus ul { margin: 4px 0 0; padding-left: 18px; }
   .scroll { overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; font-size: 13px; }
   th { text-align: left; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
@@ -338,12 +334,6 @@
   ul { margin: 0; padding-left: 18px; }
   details { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 10px 14px; }
   summary { cursor: pointer; font-weight: 500; }
-  .api-docs .api-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
-  .api-docs h3 { margin: 12px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
-  .api-entry { border-top: 1px solid var(--line); padding: 8px 0; display: flex; flex-direction: column; gap: 4px; }
-  .api-entry pre { margin: 0; font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; color: var(--muted); }
-  .api-entry .api-name { font-family: var(--mono); font-weight: 600; }
-  #state { font-family: var(--mono); font-size: 12px; max-height: 420px; overflow: auto; margin-top: 8px; }
 
   /* One screen: the page itself never scrolls. The tree, the replay and the matrix each scroll in place. */
   html, body { height: 100%; }
@@ -355,11 +345,6 @@
   .bar { position: static; }
   #scroller { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding-right: 6px; }
   .main > details { flex: 0 0 auto; max-height: 45vh; overflow-y: auto; }
-  /* The three drawers share one row while closed, so the ledger keeps the height; an open one takes the full row. */
-  .dock { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
-  .dock > details { flex: 1 1 260px; min-width: 0; max-height: 45vh; overflow-y: auto; }
-  .dock > details[open] { flex-basis: 100%; }
-  .dock > details > summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #viewTrace { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
   .intent-view { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 6px 4px 24px; display: flex; flex-direction: column; gap: 20px; max-width: 1080px; width: 100%; }
   .protocol-view { flex: 0 0 auto; padding: 6px 4px 24px; display: flex; flex-direction: column; gap: 18px; max-width: 1080px; width: 100%; }
@@ -448,6 +433,7 @@
   .story-scene .jump:last-child { justify-self: end; }
   /* The scenario rail stays on the left at any width: it shrinks and scrolls on its own, and the
      main pane scrolls sideways when it runs out of room. */
+  @media (max-width: 1000px) { .head { flex-wrap: wrap; } .head h1 { max-width: 100%; } .tabs { flex-wrap: wrap; } }
   @media (max-width: 900px) {
     .shell { grid-template-columns: minmax(96px, 30vw) minmax(0, 1fr); gap: 10px; }
     .main { overflow-x: auto; }
@@ -457,7 +443,6 @@
     .cell.agent { border-left: 0; }
     .band { padding-left: 12px; }
     .reqs { flex-direction: row; flex-wrap: wrap; }
-    .box label { flex-basis: 100%; } #toolDoc { padding-left: 0; }
     .tools-view { grid-template-columns: minmax(0, 1fr); overflow-y: auto; align-items: start; }
     .tools-index, .tools-detail { overflow: visible; }
     .tools-index .tools-desc { display: none; }
@@ -630,9 +615,6 @@
     <h1 id="simName"></h1>
     <select id="harnessSelect" class="chip" aria-label="Target harness"></select>
     <select id="modeSelect" class="chip" aria-label="Harness mode"></select>
-    <select id="surfaceSelect" class="chip" aria-label="Harness surface"></select>
-    <input id="versionInput" class="chip ver-input" type="text" placeholder="version" aria-label="Harness version">
-    <span class="sub" id="reviewSum"></span>
     <span class="live-pill" id="liveBadge" hidden>live</span>
     <nav class="tabs" aria-label="Views"><a class="tab" id="tabIntent" href="#intent">Intent</a><a class="tab" id="tabDemo" href="#demo">Demo</a><a class="tab on" id="tabReplay" href="#replay">Replay</a><a class="tab" id="tabTest" href="#test" hidden>Test</a><a class="tab" id="tabTools" href="#tools">Tools &amp; skills</a><a class="tab" id="tabApi" href="#api" hidden>API</a><a class="tab" id="tabProtocol" href="#protocol">Protocol</a></nav>
   </div>
@@ -664,6 +646,7 @@
   <div class="shell" id="viewReplay">
     <nav class="rail" aria-label="Scenario tree">
       <h2>Scenarios</h2>
+      <div class="sub" id="reviewSum"></div>
       <div class="tree-filter">
         <input id="treeSearch" type="search" placeholder="Search scenes, worlds, requirements" aria-label="Search scenes" autocomplete="off">
         <select id="scenarioFilter" aria-label="Filter by scenario"></select>
@@ -716,56 +699,6 @@
           <button type="button" id="flagPopCancel">Cancel</button>
           <button type="button" id="flagPopSave" class="primary">Save feedback</button>
         </div>
-      </div>
-
-      <div class="dock" id="dock">
-      <details id="actPanel">
-        <summary>Act from this step</summary>
-        <div class="box flat">
-        <div class="sub">Each action runs against the real model at the current step. Moving the step clears live actions.</div>
-        <form id="callForm">
-          <label for="tool">Agent calls</label>
-          <select id="tool"></select>
-          <input id="args" type="text" spellcheck="false" aria-label="Tool arguments as JSON">
-          <button type="submit" class="primary">Call tool</button>
-          <div id="toolDoc"></div>
-        </form>
-        <form id="promptForm">
-          <label for="promptText">User types</label>
-          <input id="promptText" type="text" placeholder="a prompt">
-          <button type="submit">Send prompt</button>
-        </form>
-        <div class="line">
-          <label>Harness</label>
-          <button type="button" id="endTurn">End the turn (Stop hook)</button>
-          <button type="button" id="newSession">Start a new session</button>
-          <button type="button" id="undo">Undo last</button>
-        </div>
-        <div class="line">
-          <label>Outside world</label>
-          <div id="actions"></div>
-        </div>
-        <div id="liveError" role="alert"></div>
-        <div id="branchBox" hidden>
-          <div class="line"><h2>Keep these live steps as a branch</h2><button type="button" id="copyBranch">Copy</button></div>
-          <div class="sub" id="branchHint">Paste this into the sim file as a child of the current scene.</div>
-          <form id="saveBranchForm" hidden>
-            <label for="branchTitle">Scene title</label>
-            <input id="branchTitle" type="text" placeholder="Name this branch" spellcheck="false">
-            <button type="submit" class="primary" id="saveBranch">Save to sim</button>
-          </form>
-          <textarea id="branch" readonly spellcheck="false" aria-label="Branch source"></textarea>
-        </div>
-        <div id="saveStatus" role="status" hidden></div>
-        </div>
-      </details>
-
-      <details id="apiDocs" class="api-docs"><summary id="apiSum">MCP server docs</summary><div id="apiBody"></div></details>
-
-      <details id="stateDetails">
-        <summary>Model state at this step</summary>
-        <pre id="state"></pre>
-      </details>
       </div>
     </div>
   </div>

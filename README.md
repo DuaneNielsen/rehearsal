@@ -89,6 +89,6 @@ Run `npx rehearsal <command> <file.sim.js>` to check a design or share it with t
 ## Explore further
 
 - [Browse the examples](examples/) or run `npx rehearsal examples`. Start with [tools](examples/mcp-tools/), [hooks and events](examples/mini-mail/) or [authorization](examples/authorization/).
-- [Write a simulation](docs/reference.md#a-sim-file), [save a new branch](docs/reference.md#keeping-a-live-branch) or [review a workflow](docs/reference.md#replay-and-review).
+- [Write a simulation](docs/reference.md#a-sim-file), [save a new branch](docs/reference.md#saving-a-branch) or [review a workflow](docs/reference.md#replay-and-review).
 - [Compare harnesses](docs/reference.md#harness-adapters) for Claude Code, Codex CLI, Gemini CLI, Antigravity and GitHub Copilot. The **Protocol** view distinguishes supported, partial, unsupported and unknown behavior.
 - [MCP coverage](MCP-MATRIX.md) · [All commands](docs/reference.md#commands) · [Development and tests](docs/reference.md#project-scripts) · [MIT license](LICENSE)

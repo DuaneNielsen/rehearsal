@@ -1,4 +1,4 @@
-// Replay page. Reads AgentSim.sim, replays a scenario, and lets the viewer act from any step.
+// Replay page. Reads AgentSim.sim, replays a scenario, and lets the viewer review each scene.
 // Supports live SSE reload, multi-harness switching, and per-path review state.
 (function () {
   const S = AgentSim;
@@ -25,7 +25,6 @@
   let node = null;
   let leaf = null;
   let pos = 0;
-  let live = [];
   let timer = null;
   // Replay pacing: 'fresh' marks the row a step just added (it animates in and is scrolled to the reading line);
   // 'speed' scales how long each step is held, which grows with how much the step has to read.
@@ -42,7 +41,7 @@
   let typingState = null; // { kind: 'shell'|'prompt', text: string, shown: number, pressingEnter: boolean }
   let filter = null;
   let reviewState = { version: 1, paths: {} };
-  // Hash of the sim file this page runs (live only); the save endpoint refuses a stale one.
+  // Hash of the sim file this page runs (live only).
   let simSha256 = window.__REHEARSAL_SIM_SHA256__ || null;
 
   // Applies a server snapshot ({ ok, simSource, simSha256, review, updatedAt }) of the sim file.
@@ -235,7 +234,7 @@
     return [...groups].map(([title, ns]) => `<h4>${esc(title)}</h4><ul>${ns.map((n) => `<li><code>${esc(n.name)}</code>${n.built === undefined ? '' : n.built ? ' <span class="fx yes">✓ built</span>' : ' <span class="fx no">to build</span>'}<div>${esc(n.text)}</div></li>`).join('')}</ul>`).join('');
   }
 
-  const findingBanners = (ownerScene, ev) => (ev.live ? '' : findingsHTML(findingsOn(ownerScene).filter((f) => f.type === ev.type && placeOf(f) === ev.step)));
+  const findingBanners = (ownerScene, ev) => findingsHTML(findingsOn(ownerScene).filter((f) => f.type === ev.type && placeOf(f) === ev.step));
 
   // The step a finding belongs on now. Its number is from the script as it was when the run left it, so an edit around that
   // step moves it: look for the same call or prompt in the scene. null: the script does not have it any more.
@@ -291,6 +290,7 @@
 
   function populateHeader() {
     $('simName').textContent = def.name;
+    $('simName').title = def.name;
     const sel = $('harnessSelect');
     sel.innerHTML = Object.entries(S.harnesses)
       .map(([id, h]) => `<option value="${esc(id)}" ${id === harnessId ? 'selected' : ''}>${esc(h.label)}</option>`)
@@ -298,49 +298,12 @@
     const h = S.harnesses[harnessId];
     const cur = selection();
     $('modeSelect').innerHTML = (h.modes || ['interactive']).map((m) => `<option value="${esc(m)}" ${m === cur.mode ? 'selected' : ''}>${esc(m)}</option>`).join('');
-    $('surfaceSelect').innerHTML = (h.surfaces || ['cli']).map((x) => `<option value="${esc(x)}" ${x === cur.surface ? 'selected' : ''}>${esc(x)}</option>`).join('');
-    $('versionInput').value = cur.version || '';
     renderApi();
-    $('tool').innerHTML = Object.keys(def.tools || {}).map((n) => `<option>${esc(n)}</option>`).join('');
-    $('actions').innerHTML = Object.keys(def.actions || {}).map((n, i) => `<button type="button" id="action-${i}" data-action="${esc(n)}">${esc(n)}</button>`).join('');
-    fillArgs();
   }
 
-  // The sim's MCP server as generated API docs. All data comes from AgentSim.apiSpec (engine.js).
+  // The pages drawn from the sim's MCP server as data (AgentSim.apiSpec, engine.js).
   function renderApi() {
     const spec = S.apiSpec(def, runOpts());
-    const sc = (list) => (list.length
-      ? `<div class="sub">Exercised in ${list.map((x) => `<button type="button" class="jump" data-api-scene="${esc(x.id)}">${esc(x.title)}</button>`).join(' ')}</div>`
-      : '<div class="sub">Exercised in no scene</div>');
-    const pill = (t) => `<span class="pill">${esc(t)}</span>`;
-    const entry = (name, tags, body, e) => `<div class="api-entry" data-api-entry="${esc(name)}"><div><span class="api-name">${esc(name)}</span> ${tags.map(pill).join(' ')} ${chips(e.implements)}</div>${body}${sc(e.scenes)}</div>`;
-    const sect = (title, list, fn) => `<h3>${title} (${list.length})</h3>${list.length ? list.map(fn).join('') : '<div class="sub">none</div>'}`;
-    const caps = Object.entries(spec.capabilities).map(([k, v]) => `<span class="chip" title="${v ? 'declared' : 'not modelled / not declared'}">${v ? '' : '✗ '}${esc(k)}</span>`).join(' ');
-    $('apiSum').textContent = `MCP server docs · ${spec.server.name} · ${spec.tools.length} tools, ${spec.hooks.length} hooks, ${spec.skills.length} skills, ${spec.events.length} events`;
-    $('apiBody').innerHTML = `<div class="api-head"><b>${esc(spec.server.name)}</b> <span class="sub">${esc(spec.server.simName || '')}</span> <span class="sub" id="toolCost" title="What the tool definitions add to the agent's context">~${S.toolCost(def, harnessId)} tokens of definitions</span> ${pill(spec.harness)} ${caps}</div>`
-      + sect('Tools', spec.tools, (t) => entry(t.qualifiedName, [...(t.async ? ['async'] : []), ...(t.reportsProgress ? ['progress'] : []), ...((t.inputRequired || []).length || t.requestState ? [`input_required: ${(t.inputRequired || []).join(', ') || 'requestState'}`] : [])], `<div>${esc(t.doc)}</div><pre>input ${esc(JSON.stringify(t.example))}\nresult ${esc(t.resultShape ? JSON.stringify(t.resultShape) : 'not exercised')}</pre>`, t))
-      + (spec.tasks && spec.tasks.declared
-        ? `<h3>Tasks (${esc(spec.tasks.extension)})</h3><div class="sub">${esc(spec.tasks.methods.join(', '))} · ${esc(spec.harness)} follows tasks by ${esc(spec.tasks.delivery === 'poll' ? 'polling tasks/get' : 'an undocumented mechanism')} · async tools: ${esc(spec.tasks.tools.join(', '))}</div>`
-          // One row per task status with the scenes that reach it (not an .api-entry: statuses are not server entries).
-          + Object.entries(spec.tasks.statuses).map(([st, list]) => `<div class="api-task-status"><span class="api-name">${esc(st)}</span>${sc(list)}</div>`).join('')
-        : '')
-      + sect('Hooks', spec.hooks, (h) => entry(h.event, h.async ? ['async'] : [], '', h))
-      + sect('Skills', spec.skills, (k) => entry(k.name, [`~${k.tokens} tok`].concat(k.unlisted ? ['unlisted'] : []), `<div>${esc(k.summary)}</div><div class="sub">Body ~${k.tokens} tokens, loaded only when the skill is used</div><pre>${esc(k.uri)}\n${k.resources === 'dynamic' ? 'resources: dynamic' : k.resources.map((r) => `${r.path}  ${r.digest.slice(0, 19)}…  ${r.size} B`).join('\n')}</pre>${k.unsupportedHarnesses.length ? `<div class="warn" data-skill-warn="${esc(k.name)}">Not supported on: ${k.unsupportedHarnesses.map((x) => esc(x.label)).join(', ')}</div>` : ''}`, k))
-      + sect('Events', spec.events, (e) => entry(e.name, [], `<div>${esc(e.doc)}</div>`, e))
-      + (spec.resources.modelled
-        ? sect('Resources', [...spec.resources.entries, ...spec.resources.templates], (r) => entry(r.uri || r.uriTemplate, [r.uriTemplate ? 'template' : null, r.mimeType].filter(Boolean), `<div>${esc(r.title ? `${r.title}. ` : '')}${esc(r.description || '')}</div>`, r))
-        : '<h3>Resources (0)</h3><div class="sub">none</div>')
-      + (spec.subscriptions && spec.subscriptions.offer
-        ? `<h3>Subscriptions</h3><div class="sub">subscriptions/listen offers: ${esc(Object.entries(spec.subscriptions.offer).filter(([, v]) => v && (!Array.isArray(v) || v.length)).map(([k, v]) => (Array.isArray(v) ? `${k} (${v.join(', ')})` : k)).join(', ') || 'nothing')}</div>`
-        : '')
-      + (spec.transports
-        ? `<h3>Transports</h3><div class="sub">${esc([spec.transports.stdio ? 'stdio' : null, spec.transports.http ? `Streamable HTTP ${spec.transports.http.endpoint}` : null].filter(Boolean).join(', ') || 'none')}</div>`
-        : '')
-      + (spec.completions && spec.completions.modelled ? sect('Completions', spec.completions.entries, (c) => entry(`${c.ref.type === 'ref/resource' ? c.ref.uri : c.ref.name} ${c.argument}`, [], '<div>completion/complete</div>', c)) : '')
-      + (spec.deprecated && spec.deprecated.used.length
-        ? `<h3>Deprecated and removed (${spec.deprecated.used.length})</h3>${spec.deprecated.used.map((d) => `<div class="api-entry" data-api-deprecated="${esc(d.method)}"><div><span class="api-name">${esc(d.method)}</span> ${pill(d.status)} ${pill(d.level)}</div><div class="sub">${esc(d.feature)}: ${esc(d.note)}</div>${sc(d.scenes)}</div>`).join('')}`
-        : '')
-      + sect('Prompts', spec.prompts.entries, (p) => entry(p.command || p.name, p.arguments ? p.arguments.map((a) => `${a.name}${a.required ? '*' : ''}`) : [], `<div>${esc(p.title ? `${p.title}. ` : '')}${esc(p.description || '')}</div>`, p));
     renderTools(spec);
     renderRestApi(spec);
     renderProtocol(spec);
@@ -509,6 +472,7 @@
         : `${k.slashName} — ${k.summary}`;
       const frontmatter = `name: ${k.name}\ndescription: ${JSON.stringify(k.summary)}`;
       detail.innerHTML = `<div class="tools-title"><span class="tools-name" data-tools-name>${esc(k.name)}</span><button type="button" class="tools-copy" data-copy-name="${esc(k.name)}" title="Copy ${esc(k.name)}" aria-label="Copy ${esc(k.name)}">${copyIconSvg}</button><span class="chip" data-tools-kind>Skill</span>${k.unlisted ? '<span class="chip">unlisted</span>' : ''}</div>`
+        + (k.unsupportedHarnesses.length ? `<div class="warn" data-skill-warn="${esc(k.name)}">Not supported on: ${k.unsupportedHarnesses.map((x) => esc(x.label)).join(', ')}</div>` : '')
         + `<h3>Agent catalog entry</h3><pre data-tools-exposure>${esc(catalogEntry)}</pre>`
         + `<h3>Frontmatter</h3><pre data-tools-frontmatter>${esc(frontmatter)}</pre>`
         + `<h3>Loaded body (SKILL.md)</h3><pre data-tools-body>${esc(k.body || '(empty)')}</pre>`;
@@ -647,12 +611,6 @@
     updateApiSortButton();
     renderRestApiList(spec);
     renderRestApiDetail(spec);
-  }
-
-  function fillArgs() {
-    const t = (def.tools || {})[$('tool').value];
-    $('args').value = JSON.stringify((t && t.example) || {});
-    $('toolDoc').textContent = (t && t.doc) || '';
   }
 
   // Each MRTR round's input request as the user meets it (the mrtr step and an input_required
@@ -914,6 +872,83 @@
     $('resultViewer').showModal();
   }
 
+  function openViewer(title, nodes) {
+    if (timer || typeTimer) { halt(); $('play').textContent = 'Play'; }
+    $('resultTitle').textContent = title;
+    $('resultBody').replaceChildren(...nodes);
+    $('resultBody').scrollTop = 0;
+    $('resultViewer').showModal();
+  }
+  // The whole of one part of a step, as the agent gets it.
+  function openPart(part) {
+    const { kind, name } = (part.querySelector('.inspect-part') || { dataset: {} }).dataset;
+    const role = part.querySelector('.role');
+    openViewer(!kind ? (role ? role.textContent : 'In full') : LOADED[kind] ? kind : `${name} · ${kind}`, [...part.querySelector('pre').childNodes].map((child) => child.cloneNode(true)));
+  }
+
+  // Tools and skills in context from the start: a button each, with roughly what it costs in tokens. One that is
+  // far over the rest of its kind is outlined.
+  const LOADED = { 'Tool definitions': 'tool', 'Skill catalog': 'skill' };
+  const BIG = 250;
+  function loadedHTML(p, kind) {
+    const items = p.definitions
+      ? p.definitions.map((d) => ({ name: d.name.replace(/^mcp__.*?__/, ''), full: d.name, text: JSON.stringify(d) }))
+      : p.text.split(/\n(?=\/)/).map((line) => { const full = line.split(' — ')[0]; return { name: full.replace(/^\/(.*:)?/, ''), full, text: line }; });
+    return `<div class="loaded" data-of="${LOADED[kind]}">${items.map((x, i) => {
+      const size = Math.ceil(x.text.length / 4);
+      return `<button type="button" data-loaded="${i}" aria-haspopup="dialog" title="${esc(x.full)}, about ${size} tokens"${size > BIG ? ' class="big"' : ''}>${esc(x.name)}<small>${size}</small></button>`;
+    }).join('')}</div>`;
+  }
+  function openLoaded(button) {
+    const text = button.closest('.part').querySelector('pre').textContent;
+    const i = Number(button.dataset.loaded);
+    if (button.closest('.loaded').dataset.of === 'tool') {
+      const { name, description, ...rest } = JSON.parse(text)[i];
+      openViewer(name, [document.createTextNode(`${description || 'This tool has no description.'}\n\n`), ...payloadNodes(rest)]);
+      return;
+    }
+    const line = text.split(/\n(?=\/)/)[i];
+    const full = line.split(' — ')[0];
+    const skill = (def.skills || {})[full.replace(/^\/(.*:)?/, '')];
+    openViewer(full, [document.createTextNode(`${line.slice(full.length + 3)}${skill && skill.body ? `\n\nSKILL.md, loaded only when the skill is used\n\n${skill.body}` : ''}`)]);
+  }
+  function payloadNodes(value) {
+    const box = document.createElement('div');
+    box.innerHTML = colorPayload(JSON.stringify(value));
+    return [...box.childNodes];
+  }
+
+  // Long payloads are cut to LINES in the replay. Every box is measured before any is changed, so it is one layout.
+  const LINES = 12;
+  function cutParts() {
+    const pres = [...$('rows').querySelectorAll('.part-pre')].filter((p) => p.offsetParent);
+    for (const pre of pres) {
+      pre.classList.remove('cut');
+      pre.style.maxHeight = '';
+      if (pre.nextElementSibling && pre.nextElementSibling.matches('.more-lines')) pre.nextElementSibling.remove();
+    }
+    const sized = pres.map((pre) => {
+      const cs = getComputedStyle(pre);
+      const line = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5;
+      const top = parseFloat(cs.paddingTop);
+      return { pre, line, top, total: Math.round((pre.scrollHeight - top - parseFloat(cs.paddingBottom)) / line) };
+    });
+    for (const { pre, line, top, total } of sized) {
+      if (total <= LINES + 2) continue; // one or two lines over is not worth a click
+      pre.classList.add('cut');
+      pre.style.maxHeight = `${Math.floor(LINES * line + top + 1)}px`;
+      pre.insertAdjacentHTML('afterend', `<button type="button" class="more-lines" aria-haspopup="dialog">${total - LINES} more lines</button>`);
+    }
+  }
+  let cutWidth = 0;
+  new ResizeObserver(([entry]) => {
+    const width = Math.round(entry.contentRect.width);
+    if (width === cutWidth) return;
+    cutWidth = width;
+    if (width) cutParts();
+  }).observe($('rows'));
+  $('rows').addEventListener('toggle', (e) => { if (e.target.matches('.wire')) cutParts(); }, true);
+
   // The API calls the model's side "assistant"; on this page it is the agent.
   const roleName = (role) => esc(role.replace(/^assistant\b/, 'agent'));
 
@@ -923,12 +958,14 @@
       return `<div class="part"><span class="role">launch environment</span><pre>${env.length ? esc(env.map(([k, v]) => `${k}=${v}`).join('\n')) : 'no variables set'}</pre></div><span class="nothing">Hooks and tools read the environment. Nothing enters context.</span>`;
     }
     const parts = ev.parts.map(p => {
-      const kind = p.role.includes('tool_result') ? 'Tool result' : p.role.includes('tool_use') ? 'Tool use' : p.definitions ? 'Tool definitions' : null;
+      const kind = p.role.includes('tool_result') ? 'Tool result' : p.role.includes('tool_use') ? 'Tool use' : p.definitions ? 'Tool definitions' : p.role.includes('skill catalog') ? 'Skill catalog' : null;
       if (!kind) return `<div class="part"><span class="role">${roleName(p.role)}</span><pre class="part-pre">${esc(p.text)}</pre></div>`;
+      const loaded = LOADED[kind] ? loadedHTML(p, kind) : '';
+      const count = loaded ? (loaded.match(/data-loaded=/g) || []).length : 0;
       const label = kind === 'Tool result' ? 'result' : kind.toLowerCase();
       const described = kind === 'Tool use' && (def.tools || {})[ev.tool];
       const docBtn = described ? `<button class="tool-doc" data-tool-doc="${esc(ev.tool)}" type="button" aria-haspopup="dialog" title="What the agent is told about ${esc(ev.tool)}">Tool description</button>` : '';
-      return `<div class="part"><div class="result-head"><span class="role">${roleName(p.role)}</span>${docBtn}<button class="inspect-part" data-kind="${kind}" data-name="${esc(ev.tool || 'Tool')}" type="button" aria-haspopup="dialog" aria-label="Inspect ${label}" title="Inspect ${label}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg></button></div><pre class="part-pre${kind === 'Tool result' ? ` console${ev.error ? ' t-err' : ''}` : ''}">${colorPayload(p.definitions ? JSON.stringify(p.definitions) : p.text)}</pre></div>`;
+      return `<div class="part"><div class="result-head"><span class="role">${roleName(p.role)}${loaded ? `<span class="count">${count} ${LOADED[kind]}${count === 1 ? '' : 's'}</span>` : ''}</span>${docBtn}<button class="inspect-part" data-kind="${kind}" data-name="${esc(ev.tool || 'Tool')}" type="button" aria-haspopup="dialog" aria-label="Inspect ${label}" title="Inspect ${label}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg></button></div>${loaded}<pre${loaded ? ' hidden' : ''} class="part-pre${kind === 'Tool result' ? ` console${ev.error ? ' t-err' : ''}` : ''}">${colorPayload(p.definitions ? JSON.stringify(p.definitions) : p.text)}</pre></div>`;
     });
     // A call and its result read across: use on the left, result on the right.
     let h = '';
@@ -991,16 +1028,15 @@
   function replayHTML(r, one) {
     const groups = [];
     for (const ev of r.events) {
-      if (!groups.length || (ev.type === 'scene' && !ev.live)) groups.push({ n: ev.type === 'scene' ? ns.find((x) => x.id === ev.node) : null, own: [], live: [] });
-      groups[groups.length - 1][ev.live ? 'live' : 'own'].push(ev);
+      if (!groups.length || ev.type === 'scene') groups.push({ n: ev.type === 'scene' ? ns.find((x) => x.id === ev.node) : null, own: [] });
+      groups[groups.length - 1].own.push(ev);
     }
     const playing = Boolean(timer || typeTimer);
     return groups.map((g, i) => {
-      if (!g.n) return [...g.own, ...g.live].map(one).join('');
+      if (!g.n) return g.own.map(one).join('');
       const range = ranges().find((x) => x.n === g.n);
       const done = range && pos > range.to && !(playing && i === groups.length - 1); // the newest row stays last while playing
-      const rows = isFolded(g.n) ? one(g.own[0]) + foldTearHTML(g.n, g.own.slice(1)) : g.own.map(one).join('') + (done ? sceneEndHTML(g.n) : '');
-      return rows + g.live.map(one).join('');
+      return isFolded(g.n) ? one(g.own[0]) + foldTearHTML(g.n, g.own.slice(1)) : g.own.map(one).join('') + (done ? sceneEndHTML(g.n) : '');
     }).join('');
   }
   const newestRow = () => [...$('rows').children].filter((el) => !el.matches('.scene-end, .fold-tear')).pop();
@@ -1040,7 +1076,6 @@
   }
 
   function rowHTML(ev) {
-    const liveTag = ev.live ? '<span class="live">live</span>' : '';
     if (ev.type === 'scene') {
       const n = ns.find((x) => x.id === ev.node);
       const sibs = n && n.parent ? ns.filter((x) => x.parent === n.parent) : [];
@@ -1054,7 +1089,7 @@
       const sceneWarn = ((A && A.sceneWarnings) || {})[ev.node] || [];
       return `${fork}<div class="row band scene" data-scene="${ev.node}"><span>${ev.node === node.id ? '<span class="pill">Selected scene</span>' : ''}${esc(ev.title)}</span>${state}${needsButton(n)}${sceneWarn.map((w) => `<div class="warn" data-scene-warn="${ev.node}">⚠ ${esc(w)}</div>`).join('')}${folded ? '' : sceneNoteHTML(n)}</div>${needsPanel(n)}${folded || !n ? '' : strayFindingsHTML(n)}`;
     }
-    if (ev.type === 'note') return `<div class="row band note">${liveTag}<span class="pill">✦ note</span><span class="note-body">${fmtNote(ev.text)}</span></div>`;
+    if (ev.type === 'note') return `<div class="row band note"><span class="pill">✦ note</span><span class="note-body">${fmtNote(ev.text)}</span></div>`;
     if (ev.type === 'goto') {
       const targetNode = ev.target ? ns.find((n) => n.id === ev.target) : null;
       const st = targetNode ? reviewStatusOf(targetNode) : null;
@@ -1066,23 +1101,23 @@
       const linkBtn = targetNode
         ? `<button type="button" class="jump on" data-node="${targetNode.id}">↻ ${esc(targetNode.title)} →</button>`
         : `<span class="t-err">${esc(ev.targetTitle)}</span>`;
-      return `<div class="row band goto">${liveTag}<span class="pill">Flow link</span><span>${esc(ev.label)}</span> ${linkBtn} ${badge}</div>`;
+      return `<div class="row band goto"><span class="pill">Flow link</span><span>${esc(ev.label)}</span> ${linkBtn} ${badge}</div>`;
     }
     if (ev.type === 'expect') {
       const checkScene = leaf ? sceneAt(ev.step) : null;
       const reworded = checkScene && staleOf(checkScene).some((x) => x.req === ev.req && x.label === ev.label);
       const reviewTag = reworded ? ` <span class="rbadge needs_review" title="${esc(ev.req)} was reworded since this scene was approved; re-approve to refresh the stamp">needs review</span>` : '';
-      return `<div class="row band expect ${ev.pass ? 'pass' : 'fail'}">${liveTag}<span class="pill">${ev.pass ? 'holds' : 'broken'}</span> ${chips([ev.req])} ${esc(ev.label)}${ev.error ? ` <span class="t-dimtext">(${esc(ev.error)})</span>` : ''}${reviewTag}</div>`;
+      return `<div class="row band expect ${ev.pass ? 'pass' : 'fail'}"><span class="pill">${ev.pass ? 'holds' : 'broken'}</span> ${chips([ev.req])} ${esc(ev.label)}${ev.error ? ` <span class="t-dimtext">(${esc(ev.error)})</span>` : ''}${reviewTag}</div>`;
     }
     if (ev.type === 'world') {
       const errs = ev.log.filter((l) => l.error).map((l) => l.error).concat(ev.error ? [ev.error] : []);
       const calls = ev.log.map((l) => `${l.agent} → ${l.tool}`).join(', ');
-      return `<div class="row band world">${liveTag}<span class="pill">meanwhile</span> ${esc(ev.label)} <span class="t-dimtext">${esc(calls)}</span>${errs.length ? `<div class="warn">${esc(errs.join('; '))}</div>` : ''}<div class="t-dimtext small">Neither the user nor the agent sees this happen.</div></div>`;
+      return `<div class="row band world"><span class="pill">meanwhile</span> ${esc(ev.label)} <span class="t-dimtext">${esc(calls)}</span>${errs.length ? `<div class="warn">${esc(errs.join('; '))}</div>` : ''}<div class="t-dimtext small">Neither the user nor the agent sees this happen.</div></div>`;
     }
     if (ev.actor) {
       // A non-agent actor (a service): its own lane, outside both the user's terminal and the agent's context.
       const what = ev.type === 'auth' ? ev.user : `${ev.method || ''} ${ev.path || ''} ${ev.status} ${ev.error ? ev.error : JSON.stringify(ev.result)}`;
-      return `<div class="row band world" data-step="${ev.step}">${liveTag}<span class="pill">${esc(ev.actor)}</span> ${esc(what)}${ev.warn ? `<div class="warn">${esc(ev.warn)}</div>` : ''}<div class="t-dimtext small">Not the agent: neither the user's terminal nor the agent's context shows this.</div></div>`;
+      return `<div class="row band world" data-step="${ev.step}"><span class="pill">${esc(ev.actor)}</span> ${esc(what)}${ev.warn ? `<div class="warn">${esc(ev.warn)}</div>` : ''}<div class="t-dimtext small">Not the agent: neither the user's terminal nor the agent's context shows this.</div></div>`;
     }
     const kind = ev.type === 'hook' ? `hook · ${ev.event}${ev.async ? ' (async)' : ''}`
       : ev.type === 'turn-end' ? (ev.continues ? 'turn continues' : 'turn ends')
@@ -1103,7 +1138,7 @@
         ? `<div class="row-flag-note ${isQuestion ? 'is-question' : ''}"><strong>${isQuestion ? 'Question:' : 'Flagged:'}</strong> <span class="note-text">${esc(rec.note)}</span><span class="note-actions"><button type="button" class="scene-btn" data-flag-mode="${noteMode}" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}">Edit</button><button type="button" class="scene-btn tick" data-accept-flag="${ownerScene.id}" title="Accept: approve this scene at its current trace and keep the note as resolved history">✓ Accept</button><button type="button" class="scene-btn" data-clear-flag="${ownerScene.id}">Clear</button></span></div>`
         : '';
     return `<div class="row ${cls} ${isFlagged ? 'flagged' : ''} ${isQuestion ? 'questioned' : ''} ${isAnswered ? 'answered' : ''}" data-step="${ev.step}">
-      <div class="kind">${liveTag}${esc(kind)}${ev.reqs && ev.reqs.length ? `<div class="reqs"><span class="reqs-label" title="The requirements this step helps meet">${ev.reqs.length > 1 ? 'Requirements' : 'Requirement'}</span>${chips(ev.reqs)}</div>` : ''}
+      <div class="kind">${esc(kind)}${ev.reqs && ev.reqs.length ? `<div class="reqs"><span class="reqs-label" title="The requirements this step helps meet">${ev.reqs.length > 1 ? 'Requirements' : 'Requirement'}</span>${chips(ev.reqs)}</div>` : ''}
         <span class="row-actions">
           <button type="button" class="ask-btn" data-flag-mode="question" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}" title="Ask a question about this step">? Question</button>
           <button type="button" class="flag-btn" data-flag-mode="needs_change" data-flag-step="${ev.step}" data-flag-type="${esc(ev.type)}" data-flag-label="${esc(stepLabel)}" title="Flag this step as needing change">⚑ Flag</button>
@@ -1252,76 +1287,6 @@
       <div><button type="button" id="clearReq" data-clear="1">Clear focus</button></div>`;
   }
 
-  function branchSource() {
-    const one = (st) => {
-      if (st.kind === 'call') return `call('${st.tool}', ${JSON.stringify(st.args)})`;
-      if (st.kind === 'user') return `user(${JSON.stringify(st.text)})`;
-      if (st.kind === 'start') return `start('${st.session}', { agent: '${st.agent}' })`;
-      if (st.kind === 'meanwhile') return `meanwhile(${JSON.stringify(st.label)}, /* the "${st.label}" action */)`;
-      return `${st.kind}()`;
-    };
-    const p = S.branchPlacement(def, leaf.id, pos);
-    const head = p.prefix ? [`  // the first ${p.prefix} step${p.prefix === 1 ? '' : 's'} of "${p.anchor.title}"`] : [];
-    return `// add ${placementText(p)}\nscene('Name this branch', [\n${[...head, ...live.map((s) => `  ${one(s)},`)].join('\n')}\n  expect('REQ-ID', 'what must hold here', (s, last) => true),\n]),`;
-  }
-
-  // Where the live branch goes in the scene tree (the same rule the save endpoint applies).
-  function placementText(p = S.branchPlacement(def, leaf.id, pos)) {
-    if (p.kind === 'child') return `as the last child of "${p.anchor.title}"`;
-    if (p.prefix) return `after "${p.anchor.title}", as a sibling that repeats its first ${p.prefix} step${p.prefix === 1 ? '' : 's'}`;
-    return `after "${p.anchor.title}", as its next sibling`;
-  }
-
-  // A live step as the save endpoint takes it (functions stay on the server: an action is named).
-  function stepPayload(st) {
-    if (st.kind === 'call') return { kind: 'call', tool: st.tool, args: st.args };
-    if (st.kind === 'user') return { kind: 'user', text: st.text };
-    if (st.kind === 'start') return { kind: 'start', session: st.session, agent: st.agent, env: st.env };
-    if (st.kind === 'meanwhile') return { kind: 'meanwhile', label: st.label };
-    return { kind: st.kind };
-  }
-
-  function showSaveStatus(ok, html) {
-    const box = $('saveStatus');
-    box.hidden = false;
-    box.className = ok ? 'pass' : 'fail';
-    box.innerHTML = html;
-  }
-
-  async function saveBranch() {
-    const title = $('branchTitle').value.trim();
-    if (!title) {
-      showSaveStatus(false, 'Name the branch before saving it.');
-      return;
-    }
-    const btn = $('saveBranch');
-    btn.disabled = true;
-    try {
-      const res = await fetch('/api/save-branch', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ simSha256, pathKey: leaf.pathKey, pos, title, steps: live.map(stepPayload), harness: harnessId, selection: pageSel }),
-      });
-      const out = await res.json();
-      if (!res.ok || !out.saved) {
-        showSaveStatus(false, `Not saved: ${esc(out.error || res.statusText)}`);
-        return;
-      }
-      applySim(out.sim);
-      const made = ns.find((n) => n.pathKey === out.pathKey);
-      if (made) select(made.id);
-      $('branchTitle').value = '';
-      const c = out.check;
-      const where = out.placement.kind === 'child' ? `under "${esc(out.placement.anchorTitle)}"` : `after "${esc(out.placement.anchorTitle)}"`;
-      const verdict = c.passed ? 'the check passes.' : `the check finds ${c.problems.length} gap${c.problems.length === 1 ? '' : 's'}${c.broken.length ? ` and ${c.broken.length} broken requirement${c.broken.length === 1 ? '' : 's'}` : ''}:`;
-      showSaveStatus(c.passed, `Saved "${esc(title)}" ${where}; ${verdict}${c.problems.length ? `<ul>${c.problems.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`);
-    } catch (err) {
-      showSaveStatus(false, `Not saved: ${esc(err.message)}`);
-    } finally {
-      btn.disabled = false;
-    }
-  }
-
   function ranges() {
     let at = 0;
     return leaf.chain.map((n) => {
@@ -1465,7 +1430,7 @@
   function render(scroll) {
     places = new Map();
     placeEvents = null;
-    const r = S.run(def, leaf.id, pos, live, runOpts());
+    const r = S.run(def, leaf.id, pos, undefined, runOpts());
     const mine = ranges().find((x) => x.n === node);
     if (isDemoMode()) {
       // Alternate-screen TUI: only show events from the active session onward (no `$ claude` shell prompt).
@@ -1521,35 +1486,29 @@
     } else {
       const one = (ev) => {
         const hit = filter && ((ev.reqs || []).includes(filter) || ev.req === filter);
-        const own = !ev.live && mine && ev.step >= mine.from && ev.step <= mine.to;
+        const own = mine && ev.step >= mine.from && ev.step <= mine.to;
         return rowHTML(ev).replace(/class="row(?! band fork)/, `class="row ${own ? 'own' : ''}${hit ? ' hit' : ''}`);
       };
       const html = replayHTML(r, one);
-      $('rows').innerHTML = html || '<div class="row band note">Step 0. Press play, or act from here.</div>';
+      $('rows').innerHTML = html || '<div class="row band note">Step 0. Press play.</div>';
+      cutParts();
       if (fresh && newestRow()) newestRow().classList.add('fresh');
     }
-    $('path').textContent = `${leaf.world} › ${leaf.chain.map((n) => n.title).join(' › ')}`;
+    // One line: the scenario and the scene the path ends on; the tree and the tooltip have what is between.
+    const route = [leaf.world, ...leaf.chain.map((n) => n.title)];
+    $('path').textContent = (route.length > 3 ? [route[0], '…', route[route.length - 1]] : route).join(' › ');
+    $('path').title = route.join(' › ');
     $('slider').max = r.total;
     $('slider').value = pos;
-    $('counter').textContent = `step ${pos} of ${r.total}${live.length ? ` + ${live.length} live` : ''}`;
+    $('counter').textContent = `step ${pos} of ${r.total}`;
     window.__REHEARSAL_DEMO_POS__ = pos;
     window.__REHEARSAL_DEMO_TOTAL__ = r.total;
     $('play').textContent = (timer || typeTimer) ? 'Pause' : 'Play';
-    const text = S.pretty(r.state);
-    $('state').textContent = text.length > 20000 ? `${text.slice(0, 20000)}\n… ${text.length - 20000} more characters` : text;
     // Failure-only: silent while every check holds, names the count when any is broken.
     const bad = r.checks.filter((c) => !c.pass).length;
     $('verdict').hidden = !bad;
     $('verdict').textContent = bad ? `${bad} check${bad === 1 ? '' : 's'} broken` : '';
-    $('branchBox').hidden = !live.length;
-    if (live.length) {
-      $('branch').value = branchSource();
-      $('saveBranchForm').hidden = !isLive;
-      $('branchHint').textContent = isLive
-        ? `Save writes it into the sim file ${placementText()}, then reloads and runs the check. Or copy the source below and paste it there yourself.`
-        : `Paste this into the sim file ${placementText()}.`;
-    }
-    const atEnd = pos >= r.total && !live.length;
+    const atEnd = pos >= r.total;
     $('scroller').classList.toggle('at-end', atEnd);
     if (atEnd) $('spacer').style.height = '0px';
     renderLedgerFoot();
@@ -1577,7 +1536,6 @@
     fresh = next === pos + 1;
     pos = next;
     foldChoice.set(sceneAt(pos).pathKey, false); // a scene being stepped through stays open
-    live = [];
     render(true);
     fresh = false;
   }
@@ -1639,14 +1597,6 @@
       timer = setTimeout(schedulePlay, hold);
     } else { halt(); window.__REHEARSAL_DEMO_DONE__ = true; render(false); }
   }
-  function addLive(step) {
-    halt();
-    live.push(step);
-    $('liveError').textContent = '';
-    $('saveStatus').hidden = true;
-    render(true);
-  }
-
   function revealScene(n) {
     const group = scenarios.find(g => g.scenes.includes(n));
     if ($('scenarioFilter').value && group) $('scenarioFilter').value = group.key;
@@ -1662,7 +1612,6 @@
     revealScene(node);
     leaf = reviewTarget(node);
     pos = isDemoMode() ? 0 : total();
-    live = [];
     render(false);
     snap();
     if (toFeedback) showFeedback(node);
@@ -1844,7 +1793,6 @@
     node = (prevKey && ns.find((n) => n.pathKey === prevKey)) || scenarios[0].scenes[0];
     leaf = reviewTarget(node);
     pos = isDemoMode() ? 0 : total();
-    live = [];
     populateHeader();
     renderIntent();
     renderReq();
@@ -2004,7 +1952,6 @@
     // "review next, watch, approve", so no press of Play per scene (#11273). A scene picked from
     // the menu still opens paused.
     pos = range ? range.from : 0;
-    live = [];
     const st = reviewStatusOf(target);
     if (st === 'updated' || st === 'answered') {
       // Addressed feedback is read before anything is played: open on it.
@@ -2138,8 +2085,6 @@
     initModel(true);
   });
   $('modeSelect').addEventListener('change', (e) => { pageSel.mode = e.target.value; initModel(true); });
-  $('surfaceSelect').addEventListener('change', (e) => { pageSel.surface = e.target.value; initModel(true); });
-  $('versionInput').addEventListener('change', (e) => { pageSel.version = e.target.value.trim(); initModel(true); });
 
   $('tree').addEventListener('click', (e) => {
     const b = e.target.closest('[data-node]');
@@ -2148,17 +2093,15 @@
     if (e.target.closest('.fbadge')) showFinding(node);
   });
   $('rows').addEventListener('click', (e) => {
-    const inspector = e.target.closest('.inspect-part');
+    const inspector = e.target.closest('.inspect-part, .more-lines');
     if (inspector) {
-      if (timer || typeTimer) { halt(); $('play').textContent = 'Play'; }
-      const { kind, name } = inspector.dataset;
-      $('resultTitle').textContent = kind === 'Tool definitions' ? kind : name + ' · ' + kind;
-      const content = inspector.closest('.part').querySelector('pre');
-      $('resultBody').replaceChildren(...Array.from(content.childNodes, child => child.cloneNode(true)));
-      $('resultBody').scrollTop = 0;
-      $('resultViewer').showModal();
+      const part = inspector.closest('.part');
+      if (part) openPart(part);
+      else openViewer(inspector.closest('.wire').querySelector('summary').textContent, [document.createTextNode(inspector.previousElementSibling.textContent)]);
       return;
     }
+    const loaded = e.target.closest('[data-loaded]');
+    if (loaded) { openLoaded(loaded); return; }
     const doc = e.target.closest('[data-tool-doc]');
     if (doc) {
       showToolDoc(doc.dataset.toolDoc);
@@ -2232,10 +2175,6 @@
     }
     const b = e.target.closest('[data-node]');
     if (b) select(b.dataset.node);
-  });
-  $('apiBody').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-api-scene]');
-    if (b) select(b.dataset.apiScene);
   });
   $('reqPanel').addEventListener('click', (e) => {
     const b = e.target.closest('[data-node]');
@@ -2447,25 +2386,6 @@
     if ((e.key === ' ' || e.key === 'Spacebar') && !/BUTTON|A|SUMMARY/.test(e.target.tagName || '')) { e.preventDefault(); togglePlay(); }
   });
 
-  $('tool').addEventListener('change', fillArgs);
-  $('callForm').addEventListener('submit', (e) => {
-    e.preventDefault();
-    let args;
-    try { args = JSON.parse($('args').value || '{}'); } catch (err) {
-      $('liveError').textContent = `The arguments are not valid JSON: ${err.message}`;
-      return;
-    }
-    addLive(S.steps.call($('tool').value, args));
-  });
-  $('promptForm').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const text = $('promptText').value.trim();
-    if (text) addLive(S.steps.user(text));
-    $('promptText').value = '';
-  });
-  $('endTurn').addEventListener('click', () => addLive(S.steps.stop()));
-  $('newSession').addEventListener('click', () => addLive(S.steps.start(`live-${live.length + 1}`, { agent: 'viewer' })));
-  $('undo').addEventListener('click', () => { live.pop(); render(false); });
   $('tree').addEventListener('toggle', e => {
     const detail = e.target;
     if (!detail.matches('details[data-errors]') || !$('tree').contains(detail)) return;
@@ -2483,19 +2403,6 @@
   $('treeStatus').addEventListener('change', updateFilters);
   $('treeSearch').addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { e.stopPropagation(); e.target.value = ''; updateFilters(); }
-  });
-  $('actions').addEventListener('click', (e) => {
-    const name = e.target.dataset.action;
-    if (name) addLive(S.steps.meanwhile(name, def.actions[name]));
-  });
-  $('saveBranchForm').addEventListener('submit', (e) => {
-    e.preventDefault();
-    if (isLive && live.length) saveBranch();
-  });
-  $('copyBranch').addEventListener('click', () => {
-    const done = () => { $('copyBranch').textContent = 'Copied'; };
-    const fallback = () => { $('branch').select(); };
-    try { navigator.clipboard.writeText($('branch').value).then(done, fallback); } catch { fallback(); }
   });
 
   if (isLive) {

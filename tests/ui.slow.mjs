@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -137,21 +138,24 @@ test('ui.js renders the mail replay page in headless Chrome', { skip, timeout: 6
     await waitFor(() => evaluate(`document.querySelectorAll('#rows .row').length > 0`), 'rows after selecting a scene');
     assert.equal(await evaluate(`!!document.querySelector('#rows [data-scene="${pick}"]')`), true, 'rows should contain the selected scene band');
 
-    // A static build has no server to write to: live steps print the source to paste, no Save.
-    const staticBranch = await evaluate(`(() => { document.getElementById('promptText').value = 'Anything else?'; document.getElementById('promptForm').requestSubmit(); return { box: document.getElementById('branchBox').hidden, form: document.getElementById('saveBranchForm').hidden, hint: document.getElementById('branchHint').textContent, src: document.getElementById('branch').value }; })()`);
-    assert.equal(staticBranch.box, false, 'the branch box shows once there is a live step');
-    assert.equal(staticBranch.form, true, 'no Save to sim on a static page');
-    assert.match(staticBranch.hint, /^Paste this into the sim file as the last child of "/);
-    assert.match(staticBranch.src, /^\/\/ add as the last child of "[^\n]+"\nscene\('Name this branch', \[\n  user\("Anything else\?"\),/);
-    await evaluate(`document.getElementById('undo').click()`);
-    assert.equal(await evaluate(`document.getElementById('branchBox').hidden`), true, 'undoing the only live step hides the branch box');
+    // What is loaded at the start is a button each, and one opens that one alone; the glass still has all of it.
+    const loaded = await evaluate(`(() => { for (const n of document.querySelectorAll('#tree .node:not(.goto-stub)')) { n.click(); const box = document.querySelector('#rows .loaded[data-of="tool"]'); if (!box) continue; const part = box.closest('.part'); const names = JSON.parse(part.querySelector('pre').textContent).map((t) => t.name); const body = document.getElementById('resultBody'); const viewer = document.getElementById('resultViewer'); box.children[1].click(); const one = { title: document.getElementById('resultTitle').textContent, others: body.textContent.includes(names[0]) }; viewer.close(); part.querySelector('.inspect-part').click(); const all = names.every((x) => body.textContent.includes(x)); viewer.close(); return { names, buttons: box.children.length, count: part.querySelector('.count').textContent, hidden: part.querySelector('pre').offsetParent === null, one, all }; } return null; })()`);
+    assert.equal(loaded.buttons, loaded.names.length);
+    assert.equal(loaded.count, `${loaded.names.length} tools`);
+    assert.equal(loaded.hidden, true, 'the full JSON is not on the page');
+    assert.deepEqual(loaded.one, { title: loaded.names[1], others: false });
+    assert.equal(loaded.all, true, 'the glass shows every definition');
 
-    // The MCP server docs tile renders from AgentSim.apiSpec and its scene links jump.
-    const api = await evaluate(`(() => { const d = document.getElementById('apiDocs'); return { entries: d.querySelectorAll('.api-entry').length, spec: AgentSim.apiSpec(AgentSim.sim).tools.length + AgentSim.apiSpec(AgentSim.sim).hooks.length + AgentSim.apiSpec(AgentSim.sim).skills.length + AgentSim.apiSpec(AgentSim.sim).events.length, links: d.querySelectorAll('[data-api-scene]').length }; })()`);
-    assert.ok(api.entries > 0 && api.entries === api.spec, 'api docs tile lists every tool, hook, skill and event');
-    assert.ok(api.links > 0, 'api docs entries link to scenes');
-    const jumped = await evaluate(`(() => { const b = document.querySelector('#apiBody [data-api-scene]'); b.click(); return b.dataset.apiScene; })()`);
-    assert.equal(await evaluate(`!!document.querySelector('#rows [data-scene="${jumped}"]')`), true, 'api docs scene link selects that scene');
+    // A long payload is cut to 12 lines and says how many are left; they are in the viewer.
+    await evaluate("document.querySelector('#rows .pair .console').textContent = Array.from({ length: 40 }, (_, i) => 'line ' + (i + 1)).join('\\n')");
+    await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
+    await waitFor(() => evaluate("document.querySelector('#rows .pair .console + .more-lines')?.textContent === '28 more lines'"), 'the long result cut');
+    const cut = await evaluate(`(() => { const pre = document.querySelector('#rows .pair .console'); document.querySelector('#rows .pair .console + .more-lines').click(); const viewer = document.getElementById('resultViewer'); const all = document.getElementById('resultBody').textContent.endsWith('line 40'); viewer.close(); return { scrolls: getComputedStyle(pre).overflowY, all }; })()`);
+    assert.deepEqual(cut, { scrolls: 'hidden', all: true });
+
+    // The header is one line, the path is one line, and nothing stands under the replay.
+    const chrome = await evaluate(`(() => { const tops = [...document.querySelectorAll('.head > *')].filter((x) => x.offsetParent).map((x) => { const r = x.getBoundingClientRect(); return (r.top + r.bottom) / 2; }); return { line: Math.max(...tops) - Math.min(...tops) < 6, path: document.getElementById('path').offsetHeight < 24, inRail: !!document.querySelector('.rail #reviewSum'), last: document.querySelector('#viewReplay .main').getBoundingClientRect().bottom - document.getElementById('scroller').getBoundingClientRect().bottom < 2 }; })()`);
+    assert.deepEqual(chrome, { line: true, path: true, inRail: true, last: true });
 
     // A tool call offers the tool's description, the thing the agent has to go on.
     const shown = await evaluate(`(() => { for (const n of document.querySelectorAll('#tree .node:not(.goto-stub)')) { n.click(); const b = document.querySelector('#rows [data-tool-doc]'); if (b) { b.click(); const d = document.getElementById('resultViewer'); const r = { open: d.open, name: b.dataset.toolDoc, body: document.getElementById('resultBody').textContent }; d.close(); return r; } } return null; })()`);
@@ -164,7 +168,7 @@ test('ui.js renders the mail replay page in headless Chrome', { skip, timeout: 6
     assert.deepEqual(look.tabs, ['Intent', 'Demo', 'Replay']);
     assert.equal(look.beside, true, 'the result sits to the right of its call');
     assert.equal(look.copies, 0, 'no terminal copy of the result');
-    const fit = await evaluate(`(() => { const box = (e) => e.getBoundingClientRect(); const [use, result] = [...document.querySelector('#rows .pair').children].map(box); const [ask, flag] = [...document.querySelectorAll('#rows .kind .row-actions')][0].children; return { wider: result.width > use.width, oneLine: Math.abs(box(ask).top - box(flag).top) < 2, cap: parseFloat(getComputedStyle(document.querySelector('#rows .pair .part-pre')).maxHeight) }; })()`);
+    const fit = await evaluate(`(() => { const box = (e) => e.getBoundingClientRect(); const [use, result] = [...document.querySelector('#rows .pair').children].map(box); const [ask, flag] = [...document.querySelectorAll('#rows .kind .row-actions')][0].children; return { wider: result.width > use.width, oneLine: Math.abs(box(ask).top - box(flag).top) < 2 }; })()`);
     const con = await evaluate(`(() => { const [use, result] = [...document.querySelectorAll('#rows .pair')][0].querySelectorAll('.part-pre'); const key = result.querySelector('.json-key'); return { result: result.classList.contains('console'), use: use.classList.contains('console'), elbow: getComputedStyle(result, '::before').content, plain: !key || getComputedStyle(key).color === getComputedStyle(result).color, text: result.textContent.includes('⎿') }; })()`);
     assert.deepEqual(con, { result: true, use: false, elbow: '"⎿"', plain: true, text: false }, 'the result looks like console output, and the elbow is not part of its text');
     const roles = await evaluate("[...document.querySelectorAll('#rows .role')].map((r) => r.textContent)");
@@ -172,7 +176,6 @@ test('ui.js renders the mail replay page in headless Chrome', { skip, timeout: 6
     assert.ok(!roles.some((r) => /assistant/.test(r)), 'the API word assistant is not shown');
     assert.equal(fit.wider, true, 'the result gets more width than the call');
     assert.equal(fit.oneLine, true, 'Question and Flag share a line, so short rows stay short');
-    assert.ok(fit.cap >= 420, `a normal result shows without scrolling (cap ${fit.cap}px)`);
     await send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
     assert.equal(await evaluate("(() => { const [use, result] = [...document.querySelector('#rows .pair').children].map((e) => e.getBoundingClientRect()); return result.top >= use.bottom; })()"), true, 'in a narrow pane the result stacks under its call');
     await send('Emulation.clearDeviceMetricsOverride');
@@ -204,10 +207,10 @@ test('ui.js renders the mail replay page in headless Chrome', { skip, timeout: 6
     await waitFor(() => evaluate(treeBadge('approved')), 'approved again after re-approval');
 
     // Switching the harness select re-renders.
-    const before = await evaluate(`({ cost: document.getElementById('toolCost').textContent, rows: document.getElementById('rows').innerHTML })`);
+    const before = await evaluate(`({ rows: document.getElementById('rows').innerHTML })`);
     const next = await evaluate(`(() => { const s = document.getElementById('harnessSelect'); const o = [...s.options].find((x) => x.value !== s.value); if (!o) return null; s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); return o.value; })()`);
     assert.ok(next, 'harness select needs a second option');
-    await waitFor(() => evaluate(`document.getElementById('toolCost').textContent !== ${JSON.stringify(before.cost)} || document.getElementById('rows').innerHTML !== ${JSON.stringify(before.rows)}`), 're-render after harness change');
+    await waitFor(() => evaluate(`document.getElementById('rows').innerHTML !== ${JSON.stringify(before.rows)}`), 're-render after harness change');
     assert.ok(await evaluate(`document.querySelectorAll('#rows .row').length > 0`), 'rows should remain after harness switch');
 
     // Demo playback types the adapter's launch command, not a hardcoded `claude` (RV-CONTRACT-4),
@@ -242,7 +245,7 @@ test('ui.js renders the mail replay page in headless Chrome', { skip, timeout: 6
   }
 });
 
-test('Save to sim writes a live branch into the served sim file, reloads and shows the check', { skip, timeout: 60000 }, async () => {
+test('a scene saved into the served sim file shows up on the open page', { skip, timeout: 60000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-save-'));
   const simPath = join(dir, 'mini-mail.sim.js');
   cpSync(join(ROOT, 'examples/mini-mail/mini-mail.sim.js'), simPath);
@@ -258,36 +261,22 @@ test('Save to sim writes a live branch into the served sim file, reloads and sho
     await assertNoRemoteRequests(evaluate, requests, new URL(srv.url).origin);
     assert.equal(await evaluate(`document.querySelectorAll('#tree .node').length`), sceneCount);
 
-    // Pick a leaf (it ends at its last step), act live, and save the branch under it.
+    // Pick a leaf; a scene saved under it from outside the page shows up in the tree, and the reader stays put.
     const leafTitle = await evaluate(`(() => { const n = [...document.querySelectorAll('#tree .node:not(.goto-stub)')].find((b) => b.textContent.includes('Read note, reply, and finish cleanly')); n.click(); return n.querySelector('.ntitle').textContent; })()`);
     assert.equal(leafTitle, 'Read note, reply, and finish cleanly');
-    await evaluate(`(() => { document.getElementById('promptText').value = 'Anything else?'; document.getElementById('promptForm').requestSubmit(); document.getElementById('endTurn').click(); })()`);
-    const box = await evaluate(`({ box: document.getElementById('branchBox').hidden, form: document.getElementById('saveBranchForm').hidden, hint: document.getElementById('branchHint').textContent })`);
-    assert.equal(box.box, false);
-    assert.equal(box.form, false, 'the live page offers Save to sim');
-    assert.match(box.hint, /^Save writes it into the sim file as the last child of "Read note, reply, and finish cleanly"/);
-
-    // Saving with no title is refused in the page, and nothing is written.
-    await evaluate(`document.getElementById('saveBranchForm').requestSubmit()`);
-    assert.match(await evaluate(`document.getElementById('saveStatus').textContent`), /Name the branch/);
-    assert.equal(readFileSync(simPath, 'utf8'), before);
-
-    await evaluate(`(() => { document.getElementById('branchTitle').value = 'Saved from the page'; document.getElementById('saveBranchForm').requestSubmit(); })()`);
-    const status = await waitFor(async () => {
-      const t = await evaluate(`document.getElementById('saveStatus').hidden ? '' : document.getElementById('saveStatus').textContent`);
-      return /^(Saved|Not saved)/.test(t) ? t : null;
-    }, 'save status');
-    assert.match(status, /^Saved "Saved from the page" under "Read note, reply, and finish cleanly"; the check finds 1 gap:leaf "Saved from the page" checks no requirement$/);
+    const at = loadSim(simPath);
+    const leaf = at.S.nodes(at.def).find((n) => n.pathKey.endsWith(leafTitle));
+    const res = await fetch(`${srv.url}/api/save-branch`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ simSha256: createHash('sha256').update(before).digest('hex'), pathKey: leaf.pathKey, pos: at.S.run(at.def, leaf.id).total, title: 'Saved from outside', steps: [{ kind: 'user', text: 'Anything else?' }, { kind: 'stop' }] }) });
+    assert.equal(res.status, 200, await res.clone().text());
 
     const after = readFileSync(simPath, 'utf8');
-    assert.match(after, /scene\('Saved from the page', \[\n\s+user\('Anything else\?'\),\n\s+stop\(\),\n\s+\]\)/);
+    assert.match(after, /scene\('Saved from outside', \[\n\s+user\('Anything else\?'\),\n\s+stop\(\),\n\s+\]\)/);
     const saved = loadSim(simPath);
-    assert.ok(saved.S.nodes(saved.def).some((n) => n.pathKey.endsWith('Read note, reply, and finish cleanly > Saved from the page')));
+    assert.ok(saved.S.nodes(saved.def).some((n) => n.pathKey.endsWith('Read note, reply, and finish cleanly > Saved from outside')));
 
-    // The page reloaded the sim: one more scene in the tree, the new one selected, no live steps left.
+    // The page reloaded the sim: one more scene in the tree.
     await waitFor(() => evaluate(`document.querySelectorAll('#tree .node').length === ${sceneCount + 1}`), 'tree with the saved scene');
-    assert.equal(await evaluate(`document.querySelector('#tree .node.on .ntitle').textContent`), 'Saved from the page');
-    assert.equal(await evaluate(`document.getElementById('branchBox').hidden`), true);
+    assert.equal(await evaluate(`document.querySelector('#tree .node.on .ntitle').textContent`), leafTitle);
     assert.deepEqual(readdirSync(dir).filter((f) => f.endsWith('.tmp')), [], 'no temp file left behind');
 
     assert.deepEqual(errors, [], `console errors:\n${errors.join('\n')}`);
