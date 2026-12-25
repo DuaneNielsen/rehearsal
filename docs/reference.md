@@ -117,14 +117,17 @@ faded, until the test runs again.
 
 ### On the page
 
-`rehearsal serve x.sim.js` has a **Test** tab with the same tests in a table: result, how many runs stayed on script, scripted
-calls made and missed, extra calls, and where the run left the script. Nothing runs until you press **Run** or **Run all**,
+`rehearsal serve x.sim.js` has a **Test** tab with every test: ready to run, not ready and why, or how its last run went. A run is
+drawn as a path, as long as the run was. It stays on the line while it follows the script, and drops to the lane below for calls
+the script does not have, one dot each. A dashed stretch is a scripted call it skipped, the small arrow is where it left the script,
+and the end is a green tick when it got there or a red cross when it did not. Nothing runs until you press **Run** or **Run all**,
 which says how many agent runs it is about to start. **Stop** ends the machines and drops the runs it cut off. Only the
 machine the server is on can start or stop tests.
 
-Open a test to see a run beside the script, at the place it left it. **Show in scenario** goes to that step in Replay, where
+Open a test to see its runs one under the other, and the chosen one beside the script, at the place it left it. Click a detour to
+go to its calls. **Show in scenario** goes to that step in Replay, where
 the same finding is marked, and **Back to test** returns. A run's findings replace those of the test's earlier starts,
-judged or not. What you said to fix is kept in the findings file, and `rehearsal findings` lists it until it is cleared. A test that requires fixtures shows what they are and which are built.
+judged or not. What you said to fix is kept in the findings file, and `rehearsal findings` lists it until it is cleared. Opening a test that is not ready shows what it needs and which of that is built.
 
 ### Fixtures
 

@@ -38,23 +38,81 @@
     return `Left the script in message ${d.turn}: ${what}`;
   }
 
-  // How a run went: a bar with a block for each scripted call, marked where the run left the script, and what it adds up to.
+  // A run's path: on the line while it follows the script, down in the lane below for calls the script does not have, dashed
+  // where it skipped scripted calls. As long as the run was, so a run with detours is longer than one without.
+  function legsOf(track) {
+    const legs = [];
+    let quest = null;
+    let firstExtra = 0; // how many extra calls came before this detour: finds its calls in the run
+    let left = false;
+    for (const [kind, n] of track) {
+      if (kind === 'left') { if (quest) quest.left = true; else left = true; continue; }
+      if (kind === 'extra' || kind === 'missed' || kind === 'not reached') {
+        quest ||= { extra: 0, missed: 0, 'not reached': 0, first: firstExtra, left };
+        left = false;
+        quest[kind] += n;
+        if (kind === 'extra') firstExtra += n;
+        continue;
+      }
+      if (quest) legs.push({ ...quest, back: true });
+      quest = null;
+      for (let i = 0; i < n; i++) { legs.push({ on: kind, left }); left = false; }
+    }
+    if (quest) legs.push({ ...quest, back: !quest.missed && !quest['not reached'] });
+    return legs;
+  }
+  const spanOf = (l) => (l.on ? 1 : l.back ? l.extra + 1 : l.extra + l.missed + l['not reached']);
+  const lengthOf = (track) => legsOf(track).reduce((sum, l) => sum + spanOf(l), 0);
+  function pathHTML(run, { width, length = lengthOf(run.track), label }) {
+    const legs = legsOf(run.track);
+    const r1 = (x) => Math.round(x * 10) / 10;
+    const unit = Math.min(28, (width - 32) / Math.max(1, length)); // one call
+    const [top, low] = [14, 32];
+    let x = 8;
+    let out = '';
+    const line = (cls, a, b) => (b > a ? `<path class="${cls}" d="M${r1(a)} ${top}H${r1(b)}"/>` : '');
+    const gone = (cx, cy) => `<circle class="gone" cx="${r1(cx)}" cy="${cy}" r="3.5"/>`;
+    for (const l of legs) {
+      if (l.left && run.result !== 'on script') out += `<path class="mark" d="M${r1(x)} ${top - 5}l-4 -7h8z"><title>Left the script here</title></path>`;
+      const end = x + unit * spanOf(l);
+      if (l.on) out += line(l.on, x, end);
+      else {
+        const down = x + (l.extra ? unit * (l.back ? l.extra + 1 : l.extra) : 0);
+        if (l.extra) {
+          const c = Math.min(6, (down - x) / 3);
+          const dots = Array.from({ length: l.extra }, (_, i) => `<circle cx="${r1(x + ((i + (l.back ? 1 : 0.7)) * unit))}" cy="${low}" r="${r1(Math.min(2.4, unit * 0.32))}"/>`).join('');
+          out += `<g class="quest" data-quest="${l.first}"><title>${l.extra} extra call${l.extra === 1 ? '' : 's'}</title><path d="M${r1(x)} ${top}C${r1(x + c)} ${top} ${r1(x)} ${low} ${r1(x + c)} ${low}H${r1(down - c)}${l.back ? `C${r1(down)} ${low} ${r1(down - c)} ${top} ${r1(down)} ${top}` : ''}"/>${dots}<text x="${r1((x + down) / 2)}" y="${low + 13}">${l.extra}</text></g>`;
+        }
+        if (l.back) out += l.missed || l['not reached'] ? line('skipped', x, end) : '';
+        else {
+          out += l.extra ? gone(down - 2, low) : gone(x + 4, top);
+          const missed = down + unit * l.missed;
+          out += line('skipped', l.extra ? down : x + 9, missed) + line('later', missed, end);
+        }
+      }
+      x = end;
+    }
+    const there = !legs.length || Boolean(legs.at(-1).on || legs.at(-1).back);
+    out += `<circle class="goal ${there ? 'on' : 'off'}" cx="${r1(x + 9)}" cy="${top}" r="6.5"><title>${there ? 'Got to the end' : 'Never got to the end'}</title></circle><path class="tick" d="M${there ? `${r1(x + 6)} ${top}l2.2 2.4 3.8 -4.8` : `${r1(x + 6.4)} ${top - 2.6}l5.2 5.2m0-5.2l-5.2 5.2`}"/>`;
+    return `<svg class="path" viewBox="0 0 ${width} ${legs.some((l) => l.extra) ? low + 16 : top + 10}" style="max-width:${width}px" role="img" aria-label="${esc(label)}"><circle class="from" cx="8" cy="${top}" r="3.5"/>${out}</svg>`;
+  }
+
+  // How a run went: its path, where it left the script, and what it adds up to.
   function went(t) {
     if (!has(t)) return notReady(t) ? `<span class="sub">${esc(notReady(t))}</span>` : '';
     const w = worst(t);
     const parts = [];
-    let bar = '';
+    let path = '';
     if (where(w)) parts.push(`<span class="where">${where(w)}</span>`);
     if (w.track) {
       const n = (kind) => w.track.reduce((sum, [k, x]) => sum + (k === kind ? x : 0), 0);
       const calls = n('made') + n('missed') + n('failed') + n('not reached');
       const counts = [['made', `${n('made')} of ${calls} calls made`], ['missed', n('missed') && `${n('missed')} missed`], ['failed', n('failed') && `${n('failed')} refused`], ['later', n('not reached') && `${n('not reached')} not reached`], ['extra', n('extra') && `${n('extra')} extra`]].filter((x) => x[1]);
-      const cells = w.track.map(([kind, x]) => (kind === 'left' ? (w.result === 'on script' ? '' : '<i class="left"></i>') : kind === 'extra' ? `<i class="extra">+${x}</i>` : `<i class="${kind === 'not reached' ? 'later' : kind}"></i>`.repeat(x))).join('');
-      bar = `<div class="track ${t.stale ? 'old' : ''}" role="img" aria-label="${counts.map((x) => x[1]).join(', ')}">${cells}</div>`;
+      path = `<div class="${t.stale ? 'old' : ''}">${pathHTML(w, { width: 560, label: counts.map((x) => x[1]).join(', ') })}</div>`;
       parts.push(...counts.map(([kind, text]) => `<span class="k ${kind}">${text}</span>`));
     }
     if (t.runs.length > 1) parts.push(`<span class="k">${t.runs.map((r) => `<i class="${CLASS[r.result]}" title="${esc(about(r))}"></i>`).join('')}${t.runs.filter((r) => r.result === 'on script').length} of ${t.runs.length} runs on script</span>`);
-    return `${bar}<div class="sums">${parts.join('')}</div>`;
+    return `${path}<div class="sums">${parts.join('')}</div>`;
   }
 
   function drawTable() {
@@ -176,9 +234,17 @@
       return html;
     }).join('');
   }
-  function toDivergence() {
+  const toDivergence = () => scrollTo($('testLedger').querySelector('.div'));
+  // The nth extra call of the run on screen, opened if it is folded away.
+  function toCall(n) {
+    const el = $('testLedger').querySelectorAll('.k-extra')[n];
+    if (!el) return;
+    const fold = el.parentElement;
+    if (fold.hidden) { fold.hidden = false; fold.previousElementSibling.remove(); }
+    scrollTo(el);
+  }
+  function scrollTo(el) {
     const box = $('testScroll');
-    const el = $('testLedger').querySelector('.div');
     box.scrollTop = el ? box.scrollTop + el.getBoundingClientRect().top - box.getBoundingClientRect().top - 90 : 0;
   }
 
@@ -197,7 +263,10 @@
     };
     $('testRail').innerHTML = [...list].sort((a, b) => order(a) - order(b)).map((x) => { const [cls, text] = tag(x); return `<button type="button" class="node ${x === t ? 'on' : ''}" data-test="${x.key}"><span class="ntitle">${esc(x.title)}</span><span class="rbadge ${cls} ${x.stale ? 'old' : ''}"${x.stale ? ` title="${OLD}"` : ''}>${esc(text)}</span></button>`; }).join('');
     $('testNeeds').innerHTML = `<b>What this scene assumes is in place</b> ${replay.needsHTML({ specified: t.state !== 'needs a spec', list: t.needs })}`;
-    $('testRunPick').innerHTML = t.runs.length > 1 ? t.runs.map((r, i) => `<button type="button" data-pick="${r.id}" class="${r === pick ? 'on' : ''}" title="${esc(about(r))}">Run ${i + 1}</button>`).join('') : '';
+    // Every run of the test, one under the other and to one scale.
+    const length = Math.max(1, ...t.runs.filter((r) => r.track).map((r) => lengthOf(r.track)));
+    $('testPaths').innerHTML = t.runs.map((r, i) => `<div class="lane ${r === pick ? 'on' : ''}" data-pick="${r.id}"><button type="button" title="${esc(about(r))}">Run ${i + 1}</button>${r.track ? pathHTML(r, { width: 1000, length, label: about(r) }) : `<span class="sub">${LABEL[r.result]}</span>`}</div>`).join('');
+    $('testPaths').hidden = !t.runs.length;
     $('testState').innerHTML = t.active || (pick && pick.error) ? badge(pick ? pick.result : t.state, t.active) : '';
     $('testNeeds').hidden = t.state !== 'needs a spec' && !t.needs.length;
     $('testRun1').disabled = !canRun(t) || Boolean(t.active) || Boolean(data.problem && !needsClaude());
@@ -265,6 +334,7 @@
     if (on('#testBack')) { location.hash = '#test'; return; }
     if (on('#testToDiv')) { toDivergence(); return; }
     if (on('#testToScene')) { if (shown) replay.show(shown.scene, shown.finding, `${route()[1]}/${shown.id}`); return; }
+    if ((x = on('.lane.on [data-quest]'))) { toCall(Number(x.dataset.quest)); return; }
     if ((x = on('[data-pick]'))) { location.hash = `#test/${route()[1]}/${x.dataset.pick}`; return; }
     if ((x = on('[data-judge-run]'))) { replay.chooseVerdict(shown.finding, x.dataset.judgeRun); return; }
     if ((x = on('.call'))) { const d = x.nextElementSibling; d.hidden = !d.hidden; x.setAttribute('aria-expanded', String(!d.hidden)); return; }

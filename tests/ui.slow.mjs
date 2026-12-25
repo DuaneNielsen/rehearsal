@@ -1242,8 +1242,9 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     await click('#testRows .run1');
     await waitFor(() => evaluate("document.querySelector('#testRows .t-st').textContent === '✕ diverged'"), 'the result', 30000);
     assert.match(await text('#testRows tr.test'), /Left the script in message 1: pong never called/);
-    // The bar: a block for each scripted call, marked where the run left the script.
-    assert.deepEqual(await evaluate("[...document.querySelectorAll('#testRows .track i')].map((i) => i.className)"), ['made', 'left', 'missed']);
+    // The path: the call it made, the mark where it left the script, the one it never came back for, and an end not reached.
+    const path = (sel) => evaluate(`[...document.querySelectorAll('${sel} .path > :not(title)')].map((x) => x.getAttribute('class').trim())`);
+    assert.deepEqual(await path('#testRows'), ['from', 'made', 'mark', 'gone', 'skipped', 'goal off', 'tick']);
     assert.match(await text('#testRows .sums'), /1 of 2 calls made1 missed/);
     await evaluate("[...document.querySelectorAll('#testTally button')].find((b) => b.textContent.startsWith('Not ready')).click()");
     assert.deepEqual((await rows()).map((r) => r[0]), ['Waiting', 'Unwritten']);
@@ -1255,6 +1256,7 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     await click('#testRows .name');
     await waitFor(() => has('#testLedger .row.div'), 'the divergence');
     assert.equal(await inView('#testLedger .row.div', 'testScroll'), true);
+    assert.deepEqual(await path('#testPaths .lane.on'), ['from', 'made', 'mark', 'gone', 'skipped', 'goal off', 'tick']);
     assert.match(await text('#testLedger .t-debrief'), /Asked afterwards, the agent said:/);
     assert.match(await text('#testLedger .row.div'), /missed.*pong.*never called.*Diverged here/s);
     assert.equal(await evaluate("document.querySelector('#testNeeds b b')"), null, 'markup in a spec stays text');

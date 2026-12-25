@@ -575,15 +575,19 @@
   .fxspec{padding:10px 14px;border-top:1px solid var(--line);background:var(--panel);font-size:13px}.fxspec h4{margin:10px 0 0;font-size:12px;font-weight:600;color:var(--muted)}.rbadge.nb{color:var(--world);background:var(--world-bg)}
   .fxspec ul{margin:6px 0 0;padding-left:18px}.fxspec li{margin:4px 0}.fxspec code{font-family:var(--mono);font-size:12px}
   .t-table .went{width:52%}
-  .track{display:flex;gap:2px;height:10px;margin:9px 0 6px}
-  .track i{flex:1 1 0;min-width:2px;border-radius:2px;background:var(--good)}
-  .track .missed,.track .failed{background:var(--bad)}
-  .track .later{background:none;box-shadow:inset 0 0 0 1px var(--line)}
-  .track .extra{flex:0 0 auto;padding:0 4px;background:var(--hook);color:var(--bg);font:700 9px/10px var(--mono)}
-  .track .left{flex:0 0 2px;margin:-5px 1px -3px;background:var(--fg);position:relative}
-  .track .left::before{content:'';position:absolute;left:-3px;top:-2px;border:4px solid transparent;border-top-color:var(--fg)}
-  .track .left~i{opacity:.4}
-  .track.old{opacity:.6}
+  .path{display:block;width:100%;height:auto;margin:3px 0}
+  .path path{fill:none;stroke:var(--good);stroke-width:4}
+  .path .failed{stroke:var(--bad)}.path .gone{fill:var(--bad)}
+  .path .skipped,.path .later{stroke:var(--bad);stroke-width:1.5;stroke-dasharray:3 3}.path .later{stroke:var(--muted)}
+  .path .quest path{stroke:var(--hook);stroke-width:2;fill:color-mix(in srgb,var(--hook) 9%,transparent)}
+  .path .quest circle{fill:var(--hook)}.path .quest text{fill:var(--hook);font:600 10.5px var(--sans);text-anchor:middle}
+  .path .mark,.path .from{fill:var(--fg);stroke:none}
+  .path .goal.on{fill:var(--good)}.path .goal.off{fill:var(--bad)}.path .tick{stroke:var(--panel);stroke-width:1.8}
+  .went .old{opacity:.6}
+  #testPaths{border:1px solid var(--line);border-radius:6px;background:var(--panel);margin-bottom:8px;max-height:210px;overflow-y:auto;flex:0 0 auto}
+  .lane{display:grid;grid-template-columns:62px 1fr;gap:10px;align-items:center;padding:4px 12px;cursor:pointer}.lane+.lane{border-top:1px solid var(--line)}
+  .lane button{font-size:12px;padding:1px 6px}.lane:not(.on) .path{opacity:.55}.lane:not(.on):hover .path{opacity:.85}
+  .lane.on button{border-color:var(--accent);color:var(--accent)}.lane.on .quest:hover path{stroke-width:3}
   .sums{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:12px;color:var(--muted)}
   .sums .where{color:var(--fg)}
   .sums .k.missed,.sums .k.failed{color:var(--bad)}.sums .k.extra{color:var(--hook)}.sums .k.made{color:var(--good)}
@@ -776,9 +780,10 @@
     <div id="testFlow" class="shell" hidden>
       <nav class="rail tests-rail" aria-label="Tests"><h2>Tests</h2><div id="testRail"></div></nav>
       <div class="main">
-        <div class="bar"><button type="button" id="testBack">← All tests</button><span class="seg" id="testRunPick"></span><span id="testState"></span><span class="t-gap"></span><button type="button" id="testRun1">Run</button><button type="button" id="testToDiv">Go to divergence</button><button type="button" id="testToScene" class="primary">Show in scenario →</button></div>
+        <div class="bar"><button type="button" id="testBack">← All tests</button><span id="testState"></span><span class="t-gap"></span><button type="button" id="testRun1">Run</button><button type="button" id="testToDiv">Go to divergence</button><button type="button" id="testToScene" class="primary">Show in scenario →</button></div>
         <div id="testNeeds" class="fxspec t-box"></div>
         <div id="testError" class="err-banner" role="alert" hidden></div>
+        <div id="testPaths" hidden></div>
         <div class="fcols" id="testCols"><div></div><div><h2>The script</h2></div><div><h2>What the agent did</h2></div></div>
         <div id="testScroll" tabindex="0" aria-label="The run beside the script"><div class="ledger flow" id="testLedger"></div></div>
       </div>
