@@ -1,3 +1,4 @@
+// A Rehearsal simulation. Read it with "npx github:DuaneNielsen/rehearsal show <this file>"; every command: "... help".
 // Report Exporter — the MCP Tasks extension (io.modelcontextprotocol/tasks, SEP-2663), as the
 // user and the agent see it.
 //

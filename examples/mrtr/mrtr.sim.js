@@ -1,3 +1,4 @@
+// A Rehearsal simulation. Read it with "npx github:DuaneNielsen/rehearsal show <this file>"; every command: "... help".
 // Release Desk — MCP multi round-trip requests (MRTR, spec 2026-07-28), as the user and the agent see it.
 //
 // The server never sends a request of its own. When publish needs more input it answers the

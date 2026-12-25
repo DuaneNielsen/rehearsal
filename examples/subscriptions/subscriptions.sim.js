@@ -1,3 +1,4 @@
+// A Rehearsal simulation. Read it with "npx github:DuaneNielsen/rehearsal show <this file>"; every command: "... help".
 // Release Board — MCP subscriptions/listen (spec 2026-07-28), as the user and the agent see it.
 //
 // The client opens a long-lived stream with a filter; the server acknowledges the subset it honours

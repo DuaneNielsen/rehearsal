@@ -1,3 +1,4 @@
+// A Rehearsal simulation. Read it with "npx github:DuaneNielsen/rehearsal show <this file>"; every command: "... help".
 // Ledger — MCP tools (spec 2026-07-28 server/tools), as the user and the agent see them.
 //   A tool declares title, inputSchema, outputSchema and annotations; tools/call returns content
 //   blocks (text, image, resource_link) and structuredContent. A failure the model can fix is an

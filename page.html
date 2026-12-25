@@ -534,6 +534,8 @@
   #claudeOpen.unknown::before { background: var(--hook); }
   #claudeBox .now { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
   #claudeBox .now button { white-space: nowrap; }
+  .rail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .rail-head h2 { margin-bottom: 0; }
+  #loadSim { font-size: 12px; padding: 3px 9px; }
   #loadBox { width: min(640px, calc(100vw - 32px)); max-height: 82dvh; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--fg); padding: 0 16px 14px; overflow: auto; }
   #loadBox::backdrop { background: rgba(0, 0, 0, .5); }
   #loadBox header { display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; background: var(--panel); padding: 12px 0 8px; }
@@ -662,9 +664,7 @@
 <div class="wrap">
   <div class="head">
     <a class="brand" href="https://github.com/DuaneNielsen/rehearsal" target="_blank" rel="noopener" title="Rehearsal: scripted simulator for agentic CLI experiences"><svg class="brand-mark" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-7l-4 4v-4H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M9.5 8.5 13 10l-3.5 1.5z" fill="currentColor"/></svg><span><b>rehearsal</b> <small>simulator</small></span></a>
-    <h1 id="simName"></h1>
-    <button type="button" id="loadSim" title="Open another sim" hidden>Load…</button>
-    <select id="harnessSelect" class="chip" aria-label="Target harness"></select>
+    <h1 id="simName"></h1>    <select id="harnessSelect" class="chip" aria-label="Target harness"></select>
     <select id="modeSelect" class="chip" aria-label="Harness mode"></select>
     <span class="live-pill" id="liveBadge" hidden>live</span>
     <nav class="tabs" aria-label="Views"><a class="tab" id="tabIntent" href="#intent">Intent</a><a class="tab" id="tabDemo" href="#demo">Demo</a><a class="tab on" id="tabReplay" href="#replay">Replay</a><a class="tab" id="tabTest" href="#test" hidden>Test</a><a class="tab" id="tabTools" href="#tools">Tools &amp; skills</a><a class="tab" id="tabApi" href="#api" hidden>API</a><a class="tab" id="tabProtocol" href="#protocol">Protocol</a></nav>
@@ -701,7 +701,7 @@
   <dialog id="resultViewer" aria-labelledby="resultTitle"><header><strong id="resultTitle"></strong><span id="resultActs"></span><button id="closeResult" type="button" aria-label="Close viewer" title="Close viewer (Esc)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header><div id="resultNote"></div><pre id="resultBody"></pre></dialog>
   <div class="shell" id="viewReplay">
     <nav class="rail" aria-label="Scenario tree">
-      <h2>Scenarios</h2>
+      <div class="rail-head"><h2>Scenarios</h2><button type="button" id="loadSim" title="Open another sim" hidden>Load…</button></div>
       <div class="sub" id="reviewSum"></div>
       <div class="tree-filter">
         <input id="treeSearch" type="search" placeholder="Search scenes, worlds, requirements" aria-label="Search scenes" autocomplete="off">

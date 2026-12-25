@@ -1,3 +1,4 @@
+// A Rehearsal simulation. Read it with "npx github:DuaneNielsen/rehearsal show <this file>"; every command: "... help".
 // Report Desk — MCP 2026-07-28 transports (stdio and Streamable HTTP), as each side sees them.
 //
 // One tool, query(region, sql), is played over both transports. On stdio the user and the agent see the
