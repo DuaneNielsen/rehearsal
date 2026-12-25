@@ -1,0 +1,89 @@
+// Finding a sim: the list of known ones, "ls", "show", "help", and opening another sim in a served page.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const BIN = join(ROOT, 'bin', 'rehearsal.mjs');
+const home = mkdtempSync(join(tmpdir(), 'rehearsal-local-'));
+process.env.REHEARSAL_STATE = join(home, 'state');
+const { startServer } = await import('../serve.mjs');
+const { recent, simId } = await import('../sims.mjs');
+const { sceneKey } = await import('../runner.mjs');
+const { loadSim } = await import('../build.mjs');
+
+const copy = (name) => { const dir = join(home, name); mkdirSync(dir, { recursive: true }); cpSync(join(ROOT, 'examples', 'mail'), dir, { recursive: true }); return join(dir, 'mail.sim.js'); };
+const cli = (...args) => spawnSync(process.execPath, [BIN, ...args], { encoding: 'utf8', env: process.env });
+// The CLI asks the server over the network, so it must not block this process while it does.
+const later = async (...args) => {
+  const { spawn } = await import('node:child_process');
+  return new Promise((done) => {
+    const child = spawn(process.execPath, [BIN, ...args], { env: process.env });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    child.on('exit', (status) => done({ status, stdout, stderr }));
+  });
+};
+test.after(() => rmSync(home, { recursive: true, force: true }));
+
+test('help lists every command and has a page for each', () => {
+  const menu = cli('help').stdout;
+  for (const name of ['ls', 'show', 'serve', 'check', 'test', 'findings', 'init']) {
+    assert.match(menu, new RegExp(`^  ${name} `, 'm'));
+    assert.match(cli('help', name).stdout, new RegExp(`^${name}: [\\s\\S]*usage: rehearsal ${name}`));
+    assert.equal(cli(name, '--help').stdout, cli('help', name).stdout);
+  }
+  assert.equal(cli('help', 'nope').status, 2);
+});
+
+test('a served sim is listed, its link is read by "show", and the page can open another', async (t) => {
+  const first = copy('one');
+  const second = copy('two');
+  const srv = await startServer({ simPath: first, port: 0, record: true, loadable: true });
+  t.after(() => srv.close());
+  assert.deepEqual(recent().map((s) => s.path), [first]);
+  assert.match(cli('ls').stdout, new RegExp(`Being served:\\n  ${srv.url}  `));
+  assert.match(cli('ls', dirname(second)).stdout, /mail\.sim\.js/);
+
+  const { S, def } = loadSim(first);
+  const leaf = S.nodes(def).find((n) => n.leaf);
+  for (const link of [`${srv.url}/?sim=${simId(first)}#test/${sceneKey(leaf.pathKey)}`, `${srv.url}/#test/${sceneKey(leaf.pathKey)}`, `${srv.url}/?sim=${simId(first)}&scene=${sceneKey(leaf.pathKey)}#replay`]) {
+    const shown = await later('show', link);
+    assert.equal(shown.status, 0, shown.stderr);
+    for (const part of [first, leaf.pathKey, '## As scripted', '## Review', '## Test runs']) assert.ok(shown.stdout.includes(part), `${part} in ${shown.stdout.slice(0, 300)}`);
+  }
+  assert.match(cli('show', first).stdout, new RegExp(sceneKey(leaf.pathKey)));
+
+  const post = (body, headers = {}) => fetch(`${srv.url}/api/load`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  const listed = await (await fetch(`${srv.url}/api/files?dir=${encodeURIComponent(home)}`)).json();
+  assert.ok(listed.folders.includes('two'));
+  assert.equal((await post({ path: second }, { origin: 'http://elsewhere.example' })).status, 403);
+  assert.equal((await post({ path: join(home, 'none.sim.js') })).status, 404);
+  const broken = join(home, 'broken.sim.js');
+  writeFileSync(broken, 'not a sim (');
+  assert.equal((await post({ path: broken })).status, 400);
+  assert.equal(srv.simPath, first);
+  assert.equal((await post({ path: second })).status, 200);
+  assert.equal(srv.simPath, second);
+  assert.equal((await (await fetch(`${srv.url}/api/sim`)).json()).simId, simId(second));
+  assert.deepEqual(recent().map((s) => s.path), [second, first]);
+  assert.equal((await post({ id: simId(first) })).status, 200);
+  assert.equal(srv.simPath, first);
+  // A name from elsewhere that points at this machine is refused (DNS rebinding).
+  const status = await new Promise((done) => request(`${srv.url}/api/files`, { headers: { host: 'evil.example' } }, (res) => { res.resume(); done(res.statusCode); }).end());
+  assert.equal(status, 403);
+});
+
+test('a server not asked to keep the list or to load stays as it was', async (t) => {
+  const sim = copy('three');
+  const srv = await startServer({ simPath: sim, port: 0 });
+  t.after(() => srv.close());
+  assert.ok(!recent().some((s) => s.path === sim));
+  assert.equal((await fetch(`${srv.url}/api/files`)).status, 404);
+});

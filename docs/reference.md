@@ -31,6 +31,14 @@ Use `npx rehearsal examples` to list examples and `npx rehearsal init <dir> [exa
 | `findings` | list where agent runs first left the script; `--id ID` with `--verdict script\|design\|fixtures\|none` or `--clear` judges one |
 | `record` | demo MP4 (needs Chrome and ffmpeg) |
 | `examples`, `init <dir> [example]` | list bundled examples, copy one |
+| `ls [folder]` | the sims being served and the ones served before; with a folder, its `*.sim.js` files |
+| `show <page link \| sim.js> [scene]` | one scene as scripted, its review and its test runs. A scene is its key, path, id or title |
+| `help [command]` | the menu of commands, or one command's usage |
+
+A served page's address names its sim (`?sim=`) and the scene or test chosen, so a pasted link can be read with
+`show` from anywhere on the same machine. **Load…** in the header opens another sim in the same page: it lists
+recent sims and browses folders, for a browser on this machine only, and is refused while a test runs. Opening a
+sim runs its code. The list of known sims is kept in `~/.local/state/rehearsal` (`REHEARSAL_STATE` moves it).
 
 ## Project scripts
 

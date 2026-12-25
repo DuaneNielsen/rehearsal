@@ -1254,6 +1254,40 @@ test('an open page follows its address to another sim, and to a sim changed whil
   } finally { await close(); await srv.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('Load opens another sim in the page, and a link from another sim offers to open it', { skip, timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-load-'));
+  const sim = (name, title) => {
+    const path = join(dir, `${name}.sim.js`);
+    writeFileSync(path, `const { start } = AgentSim.steps; AgentSim.define({ name: '${name}', server: 'x', requirements: { A: 'a' }, worlds: { W: () => ({}) }, tools: {}, scenes: { W: [AgentSim.scene('${title}', [start('s')])] } });`);
+    return path;
+  };
+  const [first] = [sim('first', 'One'), sim('second', 'Two')];
+  const before = process.env.REHEARSAL_STATE;
+  process.env.REHEARSAL_STATE = join(dir, 'state');
+  const srv = await startServer({ simPath: first, port: 0, record: true, loadable: true });
+  const { send, evaluate, close } = await openChrome();
+  const click = (sel) => evaluate(`document.querySelector(${JSON.stringify(sel)}).click()`);
+  const shows = (name) => waitFor(() => evaluate(`document.title.startsWith('${name}') && document.getElementById('loadSim')?.hidden === false && location.search.startsWith('?sim=${name}-')`), `the sim ${name}`, 15000);
+  try {
+    await send('Page.navigate', { url: `${srv.url}/#replay` });
+    await shows('first');
+    const link = await evaluate('location.href');
+    await click('#loadSim');
+    await waitFor(() => evaluate("!!document.querySelector('[data-load$=\\'second.sim.js\\']')"), 'the other sim in the dialog');
+    await click("[data-load$='second.sim.js']");
+    await shows('second');
+    await send('Page.navigate', { url: link });
+    await waitFor(() => evaluate("document.getElementById('linkBar')?.hidden === false && /another sim \\(first-/.test(document.getElementById('linkText').textContent)"), 'the note about the link', 15000);
+    await click('#linkOpen');
+    await shows('first');
+  } finally {
+    await close();
+    await srv.close();
+    if (before === undefined) delete process.env.REHEARSAL_STATE; else process.env.REHEARSAL_STATE = before;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('the Test tab: what can run, a run beside the script at the place it left it, the same place on the scenario, and back', { skip, timeout: 60000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-test-'));
   const simPath = join(dir, 't.sim.js');

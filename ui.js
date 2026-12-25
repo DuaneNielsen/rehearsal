@@ -1710,6 +1710,7 @@
     render(false);
     snap();
     if (toFeedback) showFeedback(node);
+    simLinks.scene(node.pathKey);
   }
 
   // A scene's name in the menu opens the scene; its review badge (↻, fix, ?) opens the step the feedback was
@@ -2555,12 +2556,12 @@
     es.addEventListener('tests', () => window.rehearsalTests.load());
     es.addEventListener('reload', (ev) => {
       const payload = JSON.parse(ev.data);
+      if (simLinks.moved(payload)) return; // another sim: nothing on the page is about it
       // A save already applied this version: replaying it would drop the new scene's selection.
       if (payload.ok && payload.simSha256 === simSha256) {
         if (payload.review) { reviewState = payload.review; renderTree(); }
         return;
       }
-      if (payload.ok && payload.name !== def.name) { location.replace(location.pathname); return; } // another sim: nothing on the page is about it
       applySim(payload);
     });
     es.addEventListener('review', (ev) => {
@@ -2577,6 +2578,81 @@
   } else {
     reviewState = loadLocalReview();
   }
+
+  // A served page's address names its sim (?sim=) and the scene chosen (?scene=), so a pasted link says what is on screen,
+  // and the Load button opens another sim in the same page.
+  const simLinks = (() => {
+    let booted = null; // the sim this page was first told it shows
+    const address = (change) => {
+      const url = new URL(location.href);
+      change(url.searchParams);
+      history.replaceState(history.state, '', url);
+    };
+    const keyOf = async (text) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].slice(0, 6).map((b) => b.toString(16).padStart(2, '0')).join('');
+    async function open(body, note) {
+      const res = await fetch('/api/load', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const out = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+      if (!res.ok) { note.textContent = out.error; note.hidden = false; return null; }
+      return out.simId;
+    }
+    async function arrive() {
+      const want = new URL(location.href).searchParams.get('scene');
+      if (!want) return;
+      for (const n of ns) {
+        if (await keyOf(n.pathKey) === want) { select(n.id); return; }
+      }
+    }
+    async function list(dir) {
+      const res = await fetch(`/api/files${dir ? `?dir=${encodeURIComponent(dir)}` : ''}`);
+      const out = await res.json();
+      $('loadError').hidden = res.ok;
+      if (!res.ok) { $('loadError').textContent = out.error; return; }
+      const row = (attr, value, name, hint = '') => `<li><button type="button" ${attr}="${esc(value)}"><b>${esc(name)}</b>${hint ? `<span>${esc(hint)}</span>` : ''}</button></li>`;
+      const others = out.recent.filter((s) => s.path !== out.current);
+      $('loadRecent').innerHTML = others.map((s) => row('data-load', s.path, s.name, s.path)).join('');
+      $('loadRecentHead').hidden = !others.length;
+      $('loadDir').textContent = out.dir;
+      const join = (name) => `${out.dir.replace(/\/$/, '')}/${name}`;
+      $('loadFiles').innerHTML = (out.parent ? row('data-dir', out.parent, '../') : '')
+        + out.sims.map((f) => row('data-load', join(f), f, join(f) === out.current ? 'open now' : '')).join('')
+        + out.folders.map((f) => row('data-dir', join(f), `${f}/`)).join('');
+    }
+    $('loadSim').addEventListener('click', () => { list(); $('loadBox').showModal(); });
+    $('loadClose').addEventListener('click', () => $('loadBox').close());
+    $('loadBox').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-dir], [data-load]');
+      if (!b) return;
+      if (b.dataset.dir) { list(b.dataset.dir); return; }
+      const id = await open({ path: b.dataset.load }, $('loadError'));
+      if (id) location.replace(`${location.pathname}?sim=${encodeURIComponent(id)}`);
+    });
+    $('linkOpen').addEventListener('click', async () => {
+      if (await open({ id: new URL(location.href).searchParams.get('sim') }, $('linkNote'))) location.reload();
+    });
+    return {
+      scene(pathKey) {
+        if (booted && crypto.subtle) keyOf(pathKey).then((k) => address((q) => q.set('scene', k)));
+      },
+      // What the server says it serves. True when the page has to start again.
+      moved(payload) {
+        if (!payload.simId) return false;
+        $('loadSim').hidden = !payload.loadable;
+        if (booted === payload.simId) return false;
+        if (booted) { location.replace(`${location.pathname}?sim=${encodeURIComponent(payload.simId)}`); return true; }
+        booted = payload.simId;
+        const asked = new URL(location.href).searchParams.get('sim');
+        if (asked && asked !== payload.simId) {
+          $('linkBar').hidden = false;
+          $('linkText').textContent = `This link is from another sim (${asked}).`;
+          $('linkOpen').hidden = !payload.loadable;
+          return false;
+        }
+        address((q) => q.set('sim', payload.simId));
+        if (crypto.subtle) arrive();
+        return false;
+      },
+    };
+  })();
 
   $('btnRecordMp4').addEventListener('click', async () => {
     const btn = $('btnRecordMp4');

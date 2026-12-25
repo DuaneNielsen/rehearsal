@@ -65,7 +65,8 @@ test('reqs without --out prints to stdout; help and README reflect the command',
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^# Agent mail requirements/);
   const help = spawnSync(process.execPath, [BIN, '--help'], { encoding: 'utf8' });
-  assert.match(help.stdout, /rehearsal reqs\s+<sim\.js>/);
+  assert.match(help.stdout, /^  reqs /m);
+  assert.match(spawnSync(process.execPath, [BIN, 'help', 'reqs'], { encoding: 'utf8' }).stdout, /usage: rehearsal reqs <sim\.js>/);
   const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
   assert.doesNotMatch(readme, /A generated requirements document/);
   assert.match(readme, /\| `reqs` \|/);
