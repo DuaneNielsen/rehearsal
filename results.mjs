@@ -73,7 +73,10 @@ function runDetail(run, title, findings) {
   const d = run.report && run.report.firstDivergence;
   if (d && run.result !== 'on script') out.push(`  Expected: ${d.expected}`, `  What happened: ${d.actual}`);
   if (run.flow) out.push(...detours(run.flow).map((x) => `  - ${x}`));
-  if (run.debrief && run.debrief.reply) out.push('  Asked afterwards, the agent said:', indent(run.debrief.reply.trim(), '    '));
+  const asked = run.debrief || {};
+  const answers = [asked.then && asked.then.reply, asked.reply].filter(Boolean); // the one given with the script in front of it first
+  if (answers.length) out.push('  Asked afterwards, the agent said:', indent(answers[0].trim(), '    '));
+  if (answers[1]) out.push('  Before it saw the script, it said:', indent(answers[1].trim(), '    '));
   const f = findings.find((x) => x.id === run.finding);
   if (f && VERDICT[f.verdict]) out.push(`  The owner says ${VERDICT[f.verdict]}${f.verdictNote ? `: ${f.verdictNote}` : ''}`);
   return out.join('\n');

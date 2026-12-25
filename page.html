@@ -470,12 +470,12 @@
   /* At the last step nothing more is coming, so the ledger ends at its last row. */
   .main:not(.is-demo) #scroller.at-end #rows { padding-bottom: 0; }
   /* The latest human prompt above what is on screen, over the rows and taking no room of its own. The next one pushes it out. */
-  #pin { position: sticky; top: 0; height: 0; z-index: 3; }
-  #pin .row { background: color-mix(in srgb, var(--accent) 16%, var(--panel)); border: 2px solid var(--accent); border-radius: 6px 6px 0 0; box-shadow: 0 6px 12px rgb(0 0 0 / .25); }
-  #pin .kind { color: var(--accent); }
-  #pin .cell > .screen { margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding-block: 0; border-block-width: 6px; border-block-color: var(--term-bg); }
-  #pin .pin-scene { font-family: var(--sans); font-size: 14px; font-weight: 600; padding-block: 6px; white-space: normal; }
-  #pin .pin-said { font-family: var(--mono); font-size: 12px; font-weight: 400; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+  .pin { position: sticky; top: 0; height: 0; z-index: 3; }
+  .pin .row { background: color-mix(in srgb, var(--accent) 16%, var(--panel)); border: 2px solid var(--accent); border-radius: 6px 6px 0 0; box-shadow: 0 6px 12px rgb(0 0 0 / .25); }
+  .pin .kind { color: var(--accent); }
+  .pin .cell > .screen { margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding-block: 0; border-block-width: 6px; border-block-color: var(--term-bg); }
+  .pin .pin-scene { font-family: var(--sans); font-size: 14px; font-weight: 600; padding-block: 6px; white-space: normal; }
+  .pin .pin-said { font-family: var(--mono); font-size: 12px; font-weight: 400; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
   .row.fresh { animation: rowIn .32s ease-out; }
   @keyframes rowIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
   #rows.playing .row { transition: opacity .3s; }
@@ -506,7 +506,6 @@
   .t-bar .t-model { flex: 0 1 230px; min-width: 150px; }
   .t-bar input { width: 100%; }
   .t-go { display: flex; gap: 8px; margin-left: auto; white-space: nowrap; }
-  .t-debrief { margin-top: 8px; }
   #claudeOpen.unset { border-color: var(--hook); }
   #claudeBox { width: min(560px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--fg); padding: 18px 20px; }
   #claudeOpen::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; background: var(--muted); }
@@ -584,7 +583,6 @@
   .path .mark,.path .from{fill:var(--fg);stroke:none}
   .path .goal.on{fill:var(--good)}.path .goal.off{fill:var(--bad)}.path .tick{stroke:var(--panel);stroke-width:1.8}
   .went .old{opacity:.6}
-  #testPaths{border:1px solid var(--line);border-radius:6px;background:var(--panel);margin-bottom:8px;max-height:210px;overflow-y:auto;flex:0 0 auto}
   .lane{display:grid;grid-template-columns:62px 1fr;gap:10px;align-items:center;padding:4px 12px;cursor:pointer}.lane+.lane{border-top:1px solid var(--line)}
   .lane button{font-size:12px;padding:1px 6px}.lane:not(.on) .path{opacity:.55}.lane:not(.on):hover .path{opacity:.85}
   .lane.on button{border-color:var(--accent);color:var(--accent)}.lane.on .quest:hover path{stroke-width:3}
@@ -595,27 +593,37 @@
   .sums .k i.ok{background:var(--good)}.sums .k i.wandered{background:var(--hook)}.sums .k i.error{background:var(--muted)}
   .seg{display:inline-flex}.seg button{border-radius:0;margin-left:-1px}.seg button:first-child{border-radius:4px 0 0 4px;margin-left:0}.seg button:last-child{border-radius:0 4px 4px 0}.seg button:only-child{border-radius:4px}
   .seg button.on{background:var(--accent);border-color:var(--accent);color:var(--panel)}
-  .fcols{display:grid;grid-template-columns:136px minmax(0,1fr) minmax(0,1fr)}
-  .flow .row{grid-template-columns:136px minmax(0,1fr) minmax(0,1fr)}
-  .fcols>div{padding:0 12px 6px}
-  .flow .row>.cell+.cell{border-left:1px solid var(--line)}
-  .flow .msg{grid-template-columns:136px minmax(0,1fr)}
-  .call{width:100%;text-align:left;border:0;background:none;padding:0;font-family:var(--mono);font-size:12.5px;font-weight:600;overflow-wrap:anywhere}
-  .call small{font-weight:400;color:var(--muted);font-size:11.5px}
-  .call:hover{color:var(--accent)}
+  .flow .row,.pin .row{grid-template-columns:136px minmax(0,1fr)}
+  #testFlow{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+  .t-one{flex-wrap:wrap}.t-one h2{flex:1 1 260px;min-width:0;margin:0;font-size:15px;text-transform:none;letter-spacing:0;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #testToDiv{color:var(--bad);background:var(--bad-bg);border-color:var(--bad);font-weight:600}#testToDiv.wandered{color:var(--hook);border-color:var(--hook);background:none}
+  #testNeeds{position:relative;font-size:13px}#testNeeds summary{cursor:pointer;color:var(--muted);white-space:nowrap}
+  #testNeeds .fxspec{position:absolute;right:0;top:calc(100% + 6px);width:min(460px,80vw);max-height:60vh;overflow-y:auto;border:1px solid var(--line);border-radius:6px;box-shadow:0 8px 20px rgb(0 0 0 / .3);z-index:9}
+  #testNeeds.flat{flex:1 1 100%;order:9}#testNeeds.flat summary{display:none}#testNeeds.flat .fxspec{position:static;width:auto;box-shadow:none}
+  /* The run being read stays at the top, with the prompt it is on under it, while the others scroll away. */
+  #testPin{top:var(--lane,0px)}
+  #testPaths{display:contents}.lane{background:var(--bg)}.lane.on{position:sticky;top:0;z-index:4;border-bottom:1px solid var(--line)}
+  .lane [data-u],.lane [data-go]{cursor:pointer}.path .hit{fill:transparent;stroke:none}.path .hit:hover,.path .hit.same{fill:color-mix(in srgb,var(--accent) 22%,transparent)}
+  .calls{display:flex;flex-wrap:wrap;gap:2px 14px;align-items:baseline}
+  .call{border:0;background:none;padding:1px 0;font-family:var(--mono);font-size:12px;text-align:left;overflow-wrap:anywhere;color:var(--c)}.call small{color:var(--muted);font-size:11px;margin-left:5px}.call.refused,.call.refused small{color:var(--bad)}
+  .call:hover,.call[aria-expanded=true]{color:var(--accent)}.call.hit-now{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
+  .flow .calls .det{flex:1 1 100%}
+  .flow .place{display:block;border:1px solid var(--bad);border-left-width:4px;background:var(--panel);padding:12px 16px 14px}
+  .place h3{margin:0 0 4px;font-size:14px;color:var(--bad)}.place h3 span{color:var(--muted);font-weight:400;margin-left:6px}
+  .place h4{margin:12px 0 4px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);display:flex;gap:8px;align-items:center}
+  .place .io{display:grid;grid-template-columns:30px minmax(0,1fr);gap:8px;margin-top:4px}.place .io>b{font:12px/1.7 var(--mono);color:var(--muted)}.place .io>code{font:12px/1.7 var(--mono);overflow-wrap:anywhere}
+  .place .outcome{margin:12px 0 0}.place .outcome>div{padding:6px 12px 8px}.place .outcome dd{font-size:13.5px;margin-top:2px}
+  .quote{font-family:var(--sans);white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px;line-height:1.5;max-height:116px;overflow-y:auto;background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:8px 11px}.quote.raw{font-family:var(--mono);font-size:12px}.quote code,.advice code{font-family:var(--mono);font-size:.92em}.quote i{display:block;font:11.5px var(--mono);color:var(--muted)}
+  /* What the agent would change is what the owner acts on, so it is the one thing here at reading size. */
+  .advice{margin-top:14px;border:1px solid var(--accent);border-left-width:4px;border-radius:6px;background:color-mix(in srgb,var(--accent) 9%,var(--bg));padding:10px 14px}.advice h4{margin:0 0 6px;color:var(--accent)}
+  .advice .said{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.55;max-height:52vh;overflow-y:auto}.advice .first{border-top:1px solid var(--line);margin-top:10px;padding-top:10px;font-size:13.5px}
+  .place .asked{margin-top:8px;font-size:12.5px;color:var(--muted)}.place .asked summary{cursor:pointer}.place .asked .quote{margin-top:6px;color:var(--fg)}
+  .place .acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:12px;font-size:13px}
   .det{margin-top:6px;display:flex;flex-direction:column;gap:6px}
-  .k-made .kind{color:var(--good)}.k-missed .kind,.k-failed .kind{color:var(--bad)}.k-extra .kind,.k-moved .kind,.k-hook .kind{color:var(--hook)}
+  .k-made{--c:var(--good)}.k-never{--c:var(--bad)}.k-extra{--c:var(--hook)}.k-hook{--c:var(--muted)}.flow .row[class*=" k-"]>.kind{color:var(--c)}
   .none-here{color:var(--muted);font-style:italic;font-family:var(--sans);font-size:12.5px}
-  .k-missed .none-here{color:var(--bad);font-style:normal;font-weight:600}
-  .flow .row.div{outline:2px solid var(--bad);outline-offset:-2px}
-  .divnote{grid-column:1/-1;background:var(--bad-bg);border-top:1px solid var(--bad);padding:10px 14px;display:flex;flex-wrap:wrap;gap:10px;font-size:13px}
-  .divnote .b{flex:1 1 100%;min-width:0;overflow-wrap:anywhere}.divnote .pill{color:var(--bad)}.t-why{color:var(--muted)}
-  .divnote .acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
   .scene-btn.on{border-color:var(--accent);color:var(--accent);font-weight:600}
-  .foldx{display:block;width:100%;border:0;border-top:1px solid var(--line);border-radius:0;background:var(--bg);color:var(--hook);padding:6px 12px 6px 148px;text-align:left;font-size:12.5px}
-  .reply{padding:9px 12px;font-size:13px}.reply summary{cursor:pointer;color:var(--muted)}.reply .finding-reply{font-size:13px;max-height:none}
   .crumb{flex:1 1 100%;font-size:13px;font-weight:500}
-  .tests-rail .node{align-items:center}.tests-rail .rbadge{white-space:normal;max-width:72px;text-align:center}
 </style>
 
 <div class="wrap">
@@ -697,7 +705,7 @@
       </div>
 
       <div id="scroller" tabindex="0" aria-label="Replay">
-        <div id="pin" aria-hidden="true" hidden><div class="row"><div class="kind">Prompt</div><div class="cell"><div class="screen"></div></div></div></div>
+        <div id="pin" class="pin" aria-hidden="true" hidden><div class="row"><div class="kind">Prompt</div><div class="cell"><div class="screen"></div></div></div></div>
         <div class="ledger" id="rows"></div>
         <div class="ledger-foot" id="ledgerFoot"></div>
         <div id="spacer"></div>
@@ -777,16 +785,10 @@
       <div class="tally" id="testTally"></div>
       <div class="t-wrap"><table class="t-table"><thead><tr><th>Scenario</th><th>Result</th><th>How it went</th><th></th></tr></thead><tbody id="testRows"></tbody></table></div>
     </div>
-    <div id="testFlow" class="shell" hidden>
-      <nav class="rail tests-rail" aria-label="Tests"><h2>Tests</h2><div id="testRail"></div></nav>
-      <div class="main">
-        <div class="bar"><button type="button" id="testBack">← All tests</button><span id="testState"></span><span class="t-gap"></span><button type="button" id="testRun1">Run</button><button type="button" id="testToDiv">Go to divergence</button><button type="button" id="testToScene" class="primary">Show in scenario →</button></div>
-        <div id="testNeeds" class="fxspec t-box"></div>
-        <div id="testError" class="err-banner" role="alert" hidden></div>
-        <div id="testPaths" hidden></div>
-        <div class="fcols" id="testCols"><div></div><div><h2>The script</h2></div><div><h2>What the agent did</h2></div></div>
-        <div id="testScroll" tabindex="0" aria-label="The run beside the script"><div class="ledger flow" id="testLedger"></div></div>
-      </div>
+    <div id="testFlow" hidden>
+      <div class="bar t-one"><button type="button" id="testBack" aria-label="All tests" title="All tests">←</button><h2 id="testTitle"></h2><button type="button" id="testToDiv" title="Go to where it left the script"></button><span id="testState"></span><details id="testNeeds"><summary></summary><div class="fxspec"></div></details><button type="button" id="testRun1">Run</button><button type="button" id="testToScene" class="primary">Show in scenario →</button></div>
+      <div id="testError" class="err-banner" role="alert" hidden></div>
+      <div id="testScroll" tabindex="0" aria-label="The runs of this test, and one of them step by step"><div id="testPaths"></div><div class="pin" id="testPin" aria-hidden="true" hidden><div class="row"><div class="kind">prompt</div><div class="cell"><div class="screen"></div></div></div></div><div class="ledger flow" id="testLedger"></div></div>
     </div>
   </div>
   <div id="viewIntent" class="intent-view" hidden></div>

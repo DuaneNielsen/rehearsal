@@ -1243,9 +1243,9 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     await waitFor(() => evaluate("document.querySelector('#testRows .t-st').textContent === '✕ diverged'"), 'the result', 30000);
     assert.match(await text('#testRows tr.test'), /Left the script in message 1: pong never called/);
     // The path: the call it made, the mark where it left the script, the one it never came back for, and an end not reached.
-    const path = (sel) => evaluate(`[...document.querySelectorAll('${sel} .path > :not(title)')].map((x) => x.getAttribute('class').trim())`);
+    const path = (sel) => evaluate(`[...document.querySelectorAll('${sel} .path > :not(title, .hit)')].map((x) => x.getAttribute('class').trim())`);
     assert.deepEqual(await path('#testRows'), ['from', 'made', 'mark', 'gone', 'skipped', 'goal off', 'tick']);
-    assert.match(await text('#testRows .sums'), /1 of 2 calls made1 missed/);
+    assert.match(await text('#testRows .sums'), /1 of 2 on script1 never called/);
     await evaluate("[...document.querySelectorAll('#testTally button')].find((b) => b.textContent.startsWith('Not ready')).click()");
     assert.deepEqual((await rows()).map((r) => r[0]), ['Waiting', 'Unwritten']);
     // Opened again with one result in, the table still shows every test.
@@ -1254,11 +1254,26 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     assert.deepEqual((await rows()).map((r) => r[0]), ['Ready', 'Waiting', 'Unwritten']);
     // One run, already at the place it left the script.
     await click('#testRows .name');
-    await waitFor(() => has('#testLedger .row.div'), 'the divergence');
-    assert.equal(await inView('#testLedger .row.div', 'testScroll'), true);
+    await waitFor(() => has('#testLedger [data-place=left]'), 'the divergence');
+    assert.equal(await inView('#testLedger [data-place=left]', 'testScroll'), true);
     assert.deepEqual(await path('#testPaths .lane.on'), ['from', 'made', 'mark', 'gone', 'skipped', 'goal off', 'tick']);
-    assert.match(await text('#testLedger .t-debrief'), /Asked afterwards, the agent said:/);
-    assert.match(await text('#testLedger .row.div'), /missed.*pong.*never called.*Diverged here/s);
+    assert.match(await text('#testLedger .advice'), /Asked afterwards, the agent says/);
+    assert.match(await text('#testLedger [data-place=left]'), /Left the script here.*Last call on script.*ping.*Expected.*pong.*What happened/s);
+    assert.match(await text('#testLedger .k-made'), /on script.*ping/);
+    assert.match(await text('#testLedger .k-never'), /never called.*pong/);
+    // The whole of the last call opens beside it, and red on the drawing goes to what it stands for.
+    await click('#testLedger [data-look]');
+    assert.match(await text('#resultBody'), /ok/);
+    await click('#closeResult');
+    const press = (sel) => evaluate(`document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
+    await press('#testPaths .lane.on .hit[data-u="1"]');
+    assert.equal(await text('#testLedger .hit-now'), 'pong');
+    // Scrolled past its prompt, the prompt stays in view under the run's own path.
+    await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 420, deviceScaleFactor: 1, mobile: false });
+    await click('#testToDiv');
+    assert.equal(await text('#testPin .screen'), '> one');
+    assert.equal(await evaluate("!document.getElementById('testPin').hidden && document.querySelector('#testPin .row').getBoundingClientRect().top >= document.querySelector('.lane.on').getBoundingClientRect().bottom - 1"), true);
+    await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 700, deviceScaleFactor: 1, mobile: false });
     assert.equal(await evaluate("document.querySelector('#testNeeds b b')"), null, 'markup in a spec stays text');
     assert.equal(await text('#testLedger .k-hook'), 'Stop hookGo <b>on</b>');
     // The same place on the scenario, and back.
@@ -1269,17 +1284,17 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     await click('#rows [data-needs]');
     assert.match(await text('#rows .fxspec'), /box ✓ built/);
     await click('#backToTest');
-    await waitFor(() => evaluate("!document.getElementById('testFlow').hidden && !!document.querySelector('#testLedger .row.div')"), 'the run again');
+    await waitFor(() => evaluate("!document.getElementById('testFlow').hidden && !!document.querySelector('#testLedger [data-place=left]')"), 'the run again');
     // A verdict given here is the one the scenario shows.
     await click('#testLedger [data-judge-run=design]');
     await click('#fixBox [type=submit]');
-    await waitFor(() => evaluate("document.querySelector('.divnote').textContent.includes('Flagged, the tool design')"), 'the verdict');
+    await waitFor(() => evaluate("document.querySelector('[data-place=left]').textContent.includes('Flagged, the tool design')"), 'the verdict');
     assert.deepEqual(readFindings(simPath).map((f) => f.verdict), ['design']);
     await click('#testLedger [data-judge-run=""]');
     await waitFor(() => has('#testLedger [data-judge-run=fixtures]'), 'the choice again');
     await click('#testLedger [data-judge-run=fixtures]');
     await click('#fixBox [type=submit]');
-    await waitFor(() => evaluate("document.querySelector('.divnote').textContent.includes('Flagged, the fixtures')"), 'the other verdict');
+    await waitFor(() => evaluate("document.querySelector('[data-place=left]').textContent.includes('Flagged, the fixtures')"), 'the other verdict');
     assert.deepEqual(readFindings(simPath).map((f) => f.verdict), ['fixtures']);
     assert.deepEqual(errors, [], 'console errors: ' + errors.join('\n'));
   } finally {

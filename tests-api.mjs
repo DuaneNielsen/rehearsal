@@ -1,5 +1,5 @@
 // The live page's Test tab: what can run, what the last runs did, and starting and stopping them.
-import { findScene, promptCases } from './agent.mjs';
+import { findScene, placesOf, promptCases } from './agent.mjs';
 import { loadSim } from './build.mjs';
 import { checkAccount } from './check.mjs';
 import { account, clearAccount, keyFile, readAccount, setAccount } from './key.mjs';
@@ -10,7 +10,7 @@ import { removeAll, vmVersion } from './vm.mjs';
 const refuse = (status, message) => Object.assign(new Error(message), { status });
 const brief = ({ id, model, agentVersion, started, ms, result, error, finding, messages, debrief, report, flow }) => ({
   id, model, agentVersion, started, ms, result, error, finding,
-  costUsd: [...messages, debrief || {}].reduce((n, m) => n + (m.costUsd || 0), 0),
+  costUsd: [...messages, debrief || {}, (debrief && debrief.then) || {}].reduce((n, m) => n + (m.costUsd || 0), 0),
   distance: report && report.distance, firstDivergence: report && report.firstDivergence, track: flow && trackOf(flow),
 });
 
@@ -81,7 +81,7 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
     const { loaded } = await known();
     const hit = Object.values(readRuns(simPath, loaded.sha256)).flat().find((r) => r.id === id && sceneKey(r.scene) === scene);
     if (!hit) throw refuse(404, 'no such run');
-    return hit;
+    return { ...hit, places: placesOf(hit) };
   }
 
   async function start({ scenes, runs = 1, model } = {}) {

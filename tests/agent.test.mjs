@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSim } from '../build.mjs';
-import { createPlayer, findScene, findingOf, pathReport, promptCases, readJournal, scriptOf, startTurn } from '../agent.mjs';
+import { createPlayer, findScene, findingOf, flowOf, pathReport, placesOf, promptCases, readJournal, scriptOf, startTurn, whyText } from '../agent.mjs';
 import { addFinding, judgeFinding, readFindings } from '../findings.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -177,6 +177,37 @@ test('a failed check is the divergence when the calls match, unless part of the 
   const d = pathReport(loaded, node, script, readJournal(journal)).firstDivergence;
   eq([d.kind, d.expected], ['check', 'FIND: b is found']);
   assert.equal(pathReport(loaded, node, { ...script, unplayed: ['rest'] }, readJournal(journal)).firstDivergence, undefined);
+}));
+
+// A build read again and again for its step: the same call each time, told apart only by the answer.
+const steps = `(() => { const { scene, steps: s } = AgentSim; AgentSim.define({ name: 'steps-t', server: 'build', requirements: { STEP: 'steps are done' }, worlds: { W: () => ({ n: 0 }) },
+  tools: { read: { doc: 'Read the step', implements: ['STEP'], example: {}, run: (st) => ({ step: st.n }) }, done: { doc: 'Finish a step', implements: ['STEP'], example: {}, run: (st, a) => { st.n += a.n || 1; return { ok: true }; } }, last: { doc: 'Finish', implements: ['STEP'], example: {}, run: () => ({ ok: true }) }, more: { doc: 'More', implements: ['STEP'], example: {}, run: () => ({ ok: true }) }, end: { doc: 'End', implements: ['STEP'], example: {}, run: () => ({ ok: true }) } },
+  scenes: { W: [scene('Build', [s.start('sess'), s.user('go'), s.call('read', {}), s.call('done', {}), s.call('read', {}), s.call('done', {}), s.call('read', {}), s.call('last', {}), s.call('more', {}), s.call('end', {}), s.say('ok')])] } }); })();`;
+
+test('of several scripted calls that are the same, the one that was answered alike is taken', () => withDir((dir) => {
+  const file = join(dir, 'steps.sim.js');
+  writeFileSync(file, steps);
+  const loaded = loadSim(file);
+  const node = findScene(loaded, 'Build');
+  const journal = join(dir, 'j.jsonl');
+  const player = createPlayer(loaded, node, journal);
+  startTurn(loaded, node, journal);
+  callOn(player, 'done', { n: 2 }); // both steps in one call, so its read can stand for the second of the script's or the third
+  callOn(player, 'read', {});
+  const entries = readJournal(journal);
+  const flow = flowOf(loaded, node, entries);
+  eq(flow[0].rows.filter((r) => r.script.tool === 'read').map((r) => r.kind), ['missed', 'missed', 'made']);
+  // It left at the first call and stopped at the last: both places, with what it had last read and what was next.
+  const report = pathReport(loaded, node, scriptOf(loaded, node), entries);
+  const places = placesOf({ flow, report });
+  eq(places.map((p) => [p.kind, p.u, p.last && p.last.tool]), [['left', 0, null], ['stopped', 5, 'read']]);
+  assert.match(places[1].last.result, /2/);
+  assert.match(places[1].expected, /^Calls last\(\{\}\), and 2 more after it/);
+  // The question shows the script to there and two calls on, never the rest.
+  const asked = whyText({ flow, report });
+  assert.match(asked, /1\. read .*\n {2}2\. done[\s\S]*5\. read\n {2}--> you stopped here\.\n {2}6\. last {3}\(expected next\)\n {2}7\. more {3}\(expected next\)\n\nAnswer/);
+  assert.doesNotMatch(asked, /\bend\b/);
+  assert.equal(whyText({ flow, report: { ...report, firstDivergence: null } }), null);
 }));
 
 test('the distance counts scripted calls made and missed, and splits the extra ones', () => withDir((dir) => {

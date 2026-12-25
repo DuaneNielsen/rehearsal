@@ -124,13 +124,14 @@ function turnsRun(script, entries) {
 }
 
 // Pairs the calls made with the scripted ones by tool name, in order (longest common subsequence). Of several calls
-// to one tool, the one whose arguments are closest to the script's is taken.
-function pair(scripted, made) {
+// to one tool, the one whose arguments are closest to the script's is taken, then the one that was answered most like it.
+function pair(scripted, made, alike = () => 0) {
   const best = Array.from({ length: scripted.length + 1 }, () => new Array(made.length + 1).fill(0));
   const score = (i, j) => {
     if (scripted[i].tool !== made[j].tool) return 0;
     const keys = new Set([...Object.keys(scripted[i].args || {}), ...Object.keys(made[j].args || {})]).size;
-    return 1 + (keys ? 1 - differs(scripted[i].args, made[j].args).length / keys : 1) / 1000; // never worth a pair less
+    const args = keys ? 1 - differs(scripted[i].args, made[j].args).length / keys : 1;
+    return 1 + args / 1000 + alike(scripted[i], made[j]) / 1e6; // never worth a pair less
   };
   for (let i = scripted.length - 1; i >= 0; i--) {
     for (let j = made.length - 1; j >= 0; j--) {
@@ -173,7 +174,7 @@ function movedCalls({ S, def }, node, ran, pairs) {
 
 // The engine steps for what has happened so far. World steps in the middle of a turn follow the scripted call they
 // came after, once the agent has made it; the ones it never got to run when the turn is over.
-function replaySteps(loaded, node, script, entries, { checks = false } = {}) {
+function replaySteps(loaded, node, script, entries, { checks = false, alike } = {}) {
   const steps = [];
   const marks = []; // what each step is: { call } or { check }
   const ran = turnsRun(script, entries);
@@ -188,7 +189,7 @@ function replaySteps(loaded, node, script, entries, { checks = false } = {}) {
     if (!turn) return calls.map(() => -1);
     const scripted = callsOf(turn);
     let next = 0;
-    return checks ? pair(scripted, calls) : calls.map((c) => (scripted[next] && scripted[next].tool === c.tool ? next++ : -1));
+    return checks ? pair(scripted, calls, alike) : calls.map((c) => (scripted[next] && scripted[next].tool === c.tool ? next++ : -1));
   });
   const moved = checks ? movedCalls(loaded, node, ran, pairs) : new Map();
   const elsewhere = new Set([...moved.values()].map((x) => x.item));
@@ -355,13 +356,33 @@ export const distanceText = (d) => {
   return `${d.made} of ${d.scripted} scripted calls made${d.moved ? ` (${d.moved} in another place)` : ''}, ${d.missed} missed, ${d.extra} extra${extra ? ` (${extra})` : ''}`;
 };
 
+// A script that makes the same call again and again, to read where it stands, says which one a call stands for only by the
+// answer. This gives how much of the answers' lines two calls share, 0 to 1, or nothing where no tool is scripted twice.
+function answersAlike(loaded, node, script, entries) {
+  const { S, def } = loaded;
+  const twice = new Set(script.turns.flatMap((t) => { const tools = callsOf(t).map((c) => c.tool); return tools.filter((x, i) => tools.indexOf(x) !== i); }));
+  if (!twice.size) return undefined;
+  const { steps, marks } = replaySteps(loaded, node, script, entries, { checks: true });
+  const lines = (events, step) => new Set(answerText(events.filter((e) => e.step === step)).split('\n'));
+  const { events } = S.run(def, node.id, 0, steps);
+  const got = new Map(marks.map((m, i) => [m.call, i]).filter(([call]) => call && twice.has(call.tool)).map(([call, i]) => [call, lines(events, i)]));
+  const scripted = S.run(def, node.id).events;
+  const said = new Map(script.turns.flatMap(callsOf).filter((c) => twice.has(c.tool)).map((c) => [c, lines(scripted, c.at)]));
+  return (item, call) => {
+    const [a, b] = [said.get(item), got.get(call)];
+    if (!a || !b) return 0;
+    const both = [...a].filter((x) => b.has(x)).length;
+    return both / (a.size + b.size - both);
+  };
+}
+
 // What the agent did against what the path scripts. On the path: every scripted call was made, failed only where the
 // script has it fail, and every check on the way holds. A call made in another message or order is reported, and so
 // are calls the script does not have; neither takes the agent off the path.
 // results adds to each call what the sim answered and the scripted step it stands for.
 export function pathReport(loaded, node, script, entries, { allowExtra = 3, results = false } = {}) {
   const { S, def } = loaded;
-  const { steps, marks, ran, notReached, elsewhere } = replaySteps(loaded, node, script, entries, { checks: true });
+  const { steps, marks, ran, notReached, elsewhere } = replaySteps(loaded, node, script, entries, { checks: true, alike: answersAlike(loaded, node, script, entries) });
   const run = S.run(def, node.id, 0, steps);
   const notRun = script.hooks.filter((h) => !entries.some((e) => e.type === 'hook' && e.event === h));
   const errorAt = (i) => (run.events.findLast((e) => e.step === i && e.type === 'tool') || {}).error || null;
@@ -493,6 +514,76 @@ export function flowOf(loaded, node, entries, { allowExtra = 3 } = {}) {
     (turn.rows.find((x) => x.script && x.step === d.step) || turn).diverged = true;
   }
   return turns;
+}
+
+// The calls of a run in order, the script's and the agent's, as the drawing counts them: { t, row }.
+const unitsOf = (flow) => flow.flatMap((turn, t) => turn.rows.filter((row) => row.kind === 'extra' || row.script).map((row) => ({ t, row })));
+
+// Where a run left the script, and where it stopped short of the end if that is somewhere else. Each has the call it falls
+// on (u, counted by unitsOf, or null for a message with none), its message, the last call before it that was on the script,
+// what the script has next and what the agent did.
+export function placesOf({ flow, report, result }) {
+  const d = report && report.firstDivergence;
+  if (!flow || !d || result === 'on script') return [];
+  const units = unitsOf(flow);
+  const place = (kind, u, t, more) => {
+    const before = units.slice(0, u ?? units.findIndex((x) => x.t >= t)).findLast((x) => x.row.kind === 'made');
+    return { kind, u, turn: t, last: before ? { ...before.row.agent, turn: before.t } : null, ...more };
+  };
+  const at = units.findIndex((x) => x.row.diverged);
+  const out = [place('left', at < 0 ? null : at, at < 0 ? d.turn - 1 : units[at].t, { why: d.title, expected: d.expected, actual: d.actual })];
+  const on = units.findLastIndex((x) => x.row.script && !['missed', 'not reached'].includes(x.row.kind));
+  const rest = units.map((x, u) => ({ ...x, u })).slice(on + 1).filter((x) => x.row.script);
+  if (rest.length && at >= 0 && at <= on) {
+    const [{ t, u, row }] = rest;
+    const extra = units.slice(on + 1).filter((x) => x.t === t && x.row.kind === 'extra').map((x) => ({ call: x.row.agent }));
+    out.push(place('stopped', u, t, {
+      why: `${rest.length} scripted call${rest.length === 1 ? '' : 's'} still to go`,
+      expected: `Calls ${shown(row.script.tool, row.script.args)}${rest.length > 1 ? `, and ${rest.length - 1} more after it` : ''}`,
+      actual: extra.length ? `Called ${namedCalls(extra)}, then ended its turn.` : 'Ended its turn.',
+    }));
+  }
+  return out;
+}
+
+// What a run that left the script is shown when it is asked why: the script up to the last place it went another way, with
+// what it did instead, and a little past it. Comes from the comparison alone; nobody judges anything here.
+const PAST = 2;
+export function whyText({ flow, report, result }) {
+  const places = placesOf({ flow, report, result });
+  if (!places.length) return null;
+  const units = unitsOf(flow);
+  const end = places.at(-1);
+  const out = [];
+  let [n, u, past, extra] = [0, 0, 0, []];
+  const flush = () => { if (extra.length) out.push(`  + you called ${namedCalls(extra)}: not in the script`); extra = []; };
+  const mark = (p) => { flush(); out.push(p.kind === 'left' ? `  --> you left the script here. Expected: ${p.expected}. What happened: ${p.actual}` : `  --> you stopped here.${p.actual === 'Ended its turn.' ? '' : ` ${p.actual}`}`); };
+  for (const [t, turn] of flow.entries()) {
+    if (past >= PAST || t > end.turn + 1) break;
+    out.push(`Prompt: "${turn.prompt}"`);
+    for (const p of places) if (p.u === null && p.turn === t) mark(p);
+    for (const { row } of units.filter((x) => x.t === t)) {
+      const here = places.filter((p) => p.u === u);
+      const beyond = end.u !== null && u >= end.u;
+      u += 1;
+      if (row.kind === 'extra') { if (!beyond || here.length) extra.push({ call: row.agent }); here.forEach(mark); continue; }
+      here.forEach(mark);
+      flush();
+      if (beyond && past++ >= PAST) break;
+      const note = { made: '', missed: 'you did not call it', failed: 'it was refused', moved: 'you called it in another place', 'not reached': 'not reached' }[row.kind];
+      n += 1;
+      out.push(`  ${n}. ${row.script.tool}${beyond ? '   (expected next)' : note ? `   (${note})` : ''}`);
+    }
+    flush();
+  }
+  return `This is the script you were tested against, up to where you went another way and a little past it. The test is still over: do not call any tools.
+
+${out.join('\n')}
+
+Answer in a few plain sentences each:
+1. What in what you had read led you to do that instead? Quote it.
+2. What should it have said, and where, for you to make the expected call?
+3. Is the script itself wrong here, or the files and set-up you were given? If so, how?`;
 }
 
 export function reportText(r) {
