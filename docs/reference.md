@@ -125,7 +125,7 @@ and the end is a green tick when it got there or a red cross when it did not. No
 which says how many agent runs it is about to start. **Stop** ends the machines and drops the runs it cut off. Only the
 machine the server is on can start or stop tests.
 
-Open a test to see its runs one under the other, and the chosen one call by call: on script, extra, or never called. What went by the script is one line that opens. Where it left
+Open a test to see its runs one under the other, and the chosen one call by call: on script, extra, or never called. Each call is a line, with a glass that opens the whole of it. Where it left
 the script, and where it stopped if it did not reach the end, the page shows the last call on the script with what came back, what was
 expected, what the agent did and said, and what it said when asked afterwards. Click any part of a path, or the red result, to go there. **Show in scenario** goes to that step in Replay, where
 the same finding is marked, and **Back to test** returns. A run's findings replace those of the test's earlier starts,

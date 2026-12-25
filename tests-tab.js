@@ -248,63 +248,43 @@
     return `<div class="row place" data-place="${p.kind}"><h3>${p.kind === 'left' ? 'Left the script here' : 'Stopped here'} <span>${esc(p.why)}</span></h3>${p.last ? `<h4>Last call on script <button type="button" class="inspect-part" aria-haspopup="dialog" data-look="${i}" title="Inspect the whole call" aria-label="Inspect the whole call">${GLASS}</button></h4><div class="io"><b>in</b><code>${esc(p.last.tool)} ${esc(argsOf(p.last))}</code></div><div class="io"><b>out</b>${answerHTML(p.last.result)}</div>` : '<h4>Last call on script</h4><span class="none-here">No calls yet: this was its first move.</span>'}${replay.outcomeHTML(p)}${lastHere && reply ? `<h4>What it said</h4><div class="quote">${rich(reply)}</div>` : ''}${advice}${asked}${f ? `<div class="acts">${replay.verdictHTML(f, (v) => `data-judge-run="${v}"`)}</div>` : ''}</div>`;
   }
 
-  // The run, message by message. What went by the script is one line that opens: its calls, what hooks said and the reply.
-  // Extra calls and calls never made are listed, each run of them on a line. Each call opens on a click.
-  let ledger = ''; // as last drawn: a refresh that changes nothing leaves what is open, and the scrolling, alone
+  // The run, message by message, a line each for every call, what a hook said and the reply. The glass opens the whole of it, as in the replay.
+  let ledger = ''; // as last drawn: a refresh that changes nothing leaves the scrolling alone
   function drawLedger() {
     let u = 0;
-    const callsHTML = (calls) => `<div class="calls">${calls.join('')}<div class="det" hidden></div></div>`;
+    const line = (cls, label, see, text) => `<div class="row line ${cls}"><div class="kind">${label}</div><div class="cell">${text}<button type="button" class="inspect-part" data-see="${see}" aria-haspopup="dialog" title="Inspect" aria-label="Inspect">${GLASS}</button></div></div>`;
+    const said = (cls, label, see, text) => line(cls, esc(label), see, `<div class="call text">${esc(text.trim().split('\n')[0].replace(/[*`]/g, ''))}</div>`);
     const html = shown.flow.map((t, i) => {
       const here = shown.places.map((p, k) => ({ p, k })).filter(({ p }) => p.turn === i);
-      let out = `<div class="row msg" data-prompt="${i}"><div class="kind">${replay.kind('user')}</div><div class="cell"><div class="screen">&gt; ${esc(t.prompt)}</div></div></div>${here.filter(({ p }) => p.u === null).map(({ p, k }) => placeHTML(p, k)).join('')}`;
-      let group = null; // { kind, calls, places }, and for what went by the script the rest of it: { n, body, open, first }
-      const settle = () => { if (group.calls.length) { group.body += callsHTML(group.calls); group.calls = []; } };
-      const flush = () => {
-        if (!group) return;
-        const { kind, n, first, open, places } = group;
-        let cell;
-        if (kind === 'made') { settle(); cell = `<details${open ? ' open' : ''}><summary>${n ? `${n} call${n === 1 ? '' : 's'}` : esc(first)}</summary>${group.body}</details>`; } else cell = callsHTML(group.calls);
-        out += `<div class="row k-${kind}"><div class="kind">${KIND[kind]}</div><div class="cell">${cell}</div></div>${places.map(({ p, k }) => placeHTML(p, k)).join('')}`;
-        group = null;
-      };
-      const into = (kind) => { if (group && group.kind !== kind) flush(); group ||= { kind, calls: [], places: [], n: 0, body: '', open: false, first: '' }; };
-      const quiet = (cls, label, text, inner) => { into('made'); settle(); group.first ||= `${label}: ${text.split('\n')[0].slice(0, 90)}`; group.body += `<div class="aside ${cls}"><span class="kind">${esc(label)}</span>${inner}</div>`; };
+      const places = (list) => list.map(({ p, k }) => placeHTML(p, k)).join('');
+      let out = `<div class="row msg" data-prompt="${i}"><div class="kind">${replay.kind('user')}</div><div class="cell"><div class="screen">&gt; ${esc(t.prompt)}</div></div></div>${places(here.filter(({ p }) => p.u === null))}`;
       t.rows.forEach((r, k) => {
-        if (r.kind === 'hook') { quiet('k-hook', `${r.event} hook`, r.text, `<div>${esc(r.text)}</div>`); return; }
+        if (r.kind === 'hook') { out += said('k-hook', `${r.event} hook`, `${i} ${k}`, r.text); return; }
         if (r.kind !== 'extra' && !r.script) return; // the other end of a call made in another place, which has its line where the script has it
         const placed = here.filter(({ p }) => p.u === u);
         const kind = kindOf(r);
-        const never = kind === 'never';
-        if (placed.length && never) flush();
-        if (never) out += placed.map(({ p, k: n }) => placeHTML(p, n)).join(''); // it went another way before the calls it never made
-        into(kind);
         const c = r.agent || r.script;
         const notes = [r.kind === 'failed' && 'refused', r.kind === 'moved' && 'in another place', r.argsDiffer && `other ${r.argsDiffer.join(', ')}`].filter(Boolean).join(', ');
-        group.calls.push(`<button type="button" class="call${r.kind === 'failed' ? ' refused' : ''}" data-t="${i}" data-k="${k}" data-n="${u}" aria-expanded="false" title="${esc(argsOf(c))}">${esc(c.tool)}${notes ? `<small>${esc(notes)}</small>` : ''}</button>`);
-        group.n += 1;
-        if (r.kind === 'failed') group.open = true;
-        if (!never) group.places.push(...placed);
+        const one = line(`k-${kind}`, KIND[kind], `${i} ${k}`, `<div class="call${r.kind === 'failed' ? ' refused' : ''}" data-n="${u}"><b>${esc(c.tool)}</b>${notes ? ` <i>${esc(notes)}</i>` : ''} <small>${esc(argsOf(c).slice(0, 300))}</small></div>`);
+        // It went another way before a call it never made, and after one it did make.
+        out += kind === 'never' ? places(placed) + one : one + places(placed);
         u += 1;
-        if (placed.length && !never) flush(); // the calls after it are after it
       });
       const reply = (shown.messages[i] || {}).reply;
-      if (reply && !here.length) quiet('k-reply', replay.kind('say'), reply, `<div class="said">${rich(reply)}</div>`);
-      flush();
-      return out;
+      return reply && !here.length ? out + said('k-reply', replay.kind('say'), i, reply) : out;
     }).join('');
     if (html !== ledger) $('testLedger').innerHTML = html;
     ledger = html;
   }
-  function openCall(button) {
-    const box = button.closest('.calls').querySelector('.det');
-    const close = button.getAttribute('aria-expanded') === 'true';
-    for (const b of box.parentElement.querySelectorAll('.call')) b.setAttribute('aria-expanded', 'false');
-    box.hidden = close;
-    if (close) return;
-    button.setAttribute('aria-expanded', 'true');
-    const r = shown.flow[button.dataset.t].rows[button.dataset.k];
-    const part = (label, c) => `<div class="none-here">${label}</div><pre class="part-pre">${esc(c.tool)} ${esc(JSON.stringify(c.args || {}, null, 2))}</pre><pre class="part-pre console ${c.error ? 't-err' : ''}">${esc(c.result)}</pre>`;
-    box.innerHTML = (r.agent ? part('What the agent called, and the answer', r.agent) : '') + (r.script && r.kind !== 'made' ? part('What the script has here', r.script) : '');
+  // Everything behind one line, in the replay's dialog: a call by message and row, a reply by its message.
+  function inspect(see) {
+    const [t, k] = see.split(' ');
+    if (k === undefined) { replay.look(replay.kind('say'), shown.messages[t].reply); return; }
+    const r = shown.flow[t].rows[k];
+    if (r.kind === 'hook') { replay.look(`${r.event} hook`, r.text); return; }
+    const part = (label, c) => `${label}\n\n${c.tool} ${JSON.stringify(c.args || {}, null, 2)}\n\n${c.result}`;
+    const script = r.script && (!r.agent || r.kind !== 'made' || r.argsDiffer);
+    replay.look((r.agent || r.script).tool, [r.agent && part('What the agent called, and the answer', r.agent), script && part('What the script has here', r.script)].filter(Boolean).join('\n\n\n'));
   }
 
   // Room taken at the top by the run's own path and the prompt under it.
@@ -339,8 +319,6 @@
     if (typeof where === 'string') { scrollTo(where === 'end' ? ledger.lastElementChild : ledger.querySelector(`[data-place=${where}]`) || ledger.querySelector('[data-place]')); return; }
     const call = ledger.querySelector(`[data-n="${where}"]`);
     if (!call) return;
-    const fold = call.closest('details');
-    if (fold) fold.open = true;
     call.classList.add('hit-now');
     scrollTo(call.closest('.row'));
   }
@@ -442,7 +420,7 @@
     }
     if ((x = on('[data-pick]'))) { location.hash = `#test/${route()[1]}/${x.dataset.pick}`; return; }
     if ((x = on('[data-judge-run]'))) { replay.chooseVerdict(shown.finding, x.dataset.judgeRun); return; }
-    if ((x = on('.call'))) { openCall(x); return; }
+    if ((x = on('[data-see]'))) { inspect(x.dataset.see); return; }
     if ((x = on('[data-test]'))) location.hash = `#test/${x.dataset.test}`;
   });
   // Pointing at one call on the script lights the whole stretch it is in.

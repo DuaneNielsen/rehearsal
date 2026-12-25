@@ -1280,10 +1280,11 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     assert.deepEqual(await path('#testPaths .lane.on'), ['from', 'made', 'mark', 'gone', 'skipped', 'goal off', 'tick']);
     assert.match(await text('#testLedger .advice'), /Asked afterwards, the agent says/);
     assert.match(await text('#testLedger [data-place=left]'), /Left the script here.*Last call on script.*ping.*Expected.*pong.*What happened/s);
-    // What went by the script is one line, shut, and opens to its calls.
-    assert.deepEqual(await evaluate("[...document.querySelectorAll('#testLedger .k-made details')].map((d) => [d.open, d.querySelector('summary').textContent])"), [[false, '1 call']]);
-    await click('#testLedger .k-made summary');
-    assert.match(await text('#testLedger .k-made details[open] .calls'), /ping/);
+    // A line for each call, the same for every kind, and the whole of it behind the glass.
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('#testLedger .line')].map((r) => [r.querySelector('.kind').textContent, r.querySelector('.call').textContent.trim(), !!r.querySelector('[data-see]')])"), [['Stop hook', 'Go <b>on</b>', true], ['✓ on script', 'ping', true], ['✕ never called', 'pong', true]]);
+    await click('#testLedger .k-made [data-see]');
+    assert.match(await text('#resultBody'), /What the agent called, and the answer.*ping.*ok/s);
+    await click('#closeResult');
     assert.match(await text('#testLedger .k-never'), /never called.*pong/);
     // The whole of the last call opens beside it, and red on the drawing goes to what it stands for.
     await click('#testLedger [data-look]');
@@ -1291,7 +1292,7 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     await click('#closeResult');
     const press = (sel) => evaluate(`document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
     await press('#testPaths .lane.on .hit[data-u="1"]');
-    assert.equal(await text('#testLedger .hit-now'), 'pong');
+    assert.equal((await text('#testLedger .hit-now')).trim(), 'pong');
     // Scrolled past its prompt, the prompt stays in view under the run's own path.
     await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 420, deviceScaleFactor: 1, mobile: false });
     // The wheel scrolls the page wherever the pointer is on a line of the run.
@@ -1304,7 +1305,6 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     assert.equal(await evaluate("!document.getElementById('testPin').hidden && document.querySelector('#testPin .row').getBoundingClientRect().top >= document.querySelector('.lane.on').getBoundingClientRect().bottom - 1"), true);
     await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 700, deviceScaleFactor: 1, mobile: false });
     assert.equal(await evaluate("document.querySelector('#testNeeds b b')"), null, 'markup in a spec stays text');
-    assert.equal(await text('#testLedger .k-hook'), 'Stop hookGo <b>on</b>');
     // The same place on the scenario, and back.
     await click('#testToScene');
     await waitFor(() => has('#rows [data-finding]'), 'the finding on the scenario');

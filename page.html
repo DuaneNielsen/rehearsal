@@ -604,12 +604,9 @@
   #testPin{top:var(--lane,0px)}
   #testPaths{display:contents}.lane{background:var(--bg)}.lane.on{position:sticky;top:0;z-index:4;border-bottom:1px solid var(--line)}
   .lane [data-u],.lane [data-go]{cursor:pointer}.path .hit{fill:transparent;stroke:none}.path .hit:hover,.path .hit.same{fill:color-mix(in srgb,var(--accent) 22%,transparent)}
-  .calls{display:flex;flex-wrap:wrap;gap:2px 14px;align-items:baseline}
-  .call{border:0;background:none;padding:1px 0;font-family:var(--mono);font-size:12px;text-align:left;overflow-wrap:anywhere;color:var(--c)}.call small{color:var(--muted);font-size:11px;margin-left:5px}.call.refused,.call.refused small{color:var(--bad)}
-  .call:hover,.call[aria-expanded=true]{color:var(--accent)}.call.hit-now{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
-  .flow .calls .det{flex:1 1 100%}
-  .flow .cell>details{border:0;background:none;padding:0;margin:0}.flow .cell>details>summary{cursor:pointer;font-family:var(--sans);font-size:12.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.flow .cell>details[open]>summary{margin-bottom:6px}
-  .aside{margin:8px 0;font-size:12.5px}.aside>.kind{display:block;font:600 11px var(--sans);color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px}.aside .said{font-family:var(--sans);line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+  .flow .line>.kind,.flow .line>.cell{padding-block:4px}.flow .line>.cell{display:flex;align-items:center;gap:8px}.line .inspect-part{flex:none;width:24px;height:22px;color:var(--muted)}.line .inspect-part svg{width:13px;height:13px}.line .inspect-part:hover{color:var(--accent)}
+  .call{flex:1 1 auto;min-width:0;font:12px/1.6 var(--mono);text-align:left;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.call b{color:var(--c)}.call small{font-size:11.5px}.call i{font:11px var(--sans)}.call.refused i{color:var(--bad)}.call.text{font-family:var(--sans)}
+  .call.hit-now{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
   .flow .place{display:block;border:1px solid var(--bad);border-left-width:4px;background:var(--panel);padding:12px 16px 14px}
   .place h3{margin:0 0 4px;font-size:14px;color:var(--bad)}.place h3 span{color:var(--muted);font-weight:400;margin-left:6px}
   .place h4{margin:12px 0 4px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);display:flex;gap:8px;align-items:center}
@@ -621,8 +618,7 @@
   .advice .said{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.55;max-height:52vh;overflow-y:auto}.advice .first{border-top:1px solid var(--line);margin-top:10px;padding-top:10px;font-size:13.5px}
   .place .asked{margin-top:8px;font-size:12.5px;color:var(--muted)}.place .asked summary{cursor:pointer}.place .asked .quote{margin-top:6px;color:var(--fg)}
   .place .acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:12px;font-size:13px}
-  .det{margin-top:6px;display:flex;flex-direction:column;gap:6px}
-  .k-made{--c:var(--good)}.k-never{--c:var(--bad)}.k-extra{--c:var(--hook)}.k-hook{--c:var(--muted)}.flow .row[class*=" k-"]>.kind{color:var(--c)}
+  .k-made{--c:var(--good)}.k-never{--c:var(--bad)}.k-extra{--c:var(--hook)}.k-hook,.k-reply{--c:var(--muted)}.flow .row[class*=" k-"]>.kind{color:var(--c)}
   .none-here{color:var(--muted);font-style:italic;font-family:var(--sans);font-size:12.5px}
   .scene-btn.on{border-color:var(--accent);color:var(--accent);font-weight:600}
   .crumb{flex:1 1 100%;font-size:13px;font-weight:500}
