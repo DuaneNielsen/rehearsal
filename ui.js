@@ -2093,11 +2093,12 @@
     if (e.target.closest('.fbadge')) showFinding(node);
   });
   $('rows').addEventListener('click', (e) => {
-    const inspector = e.target.closest('.inspect-part, .more-lines');
-    if (inspector) {
+    // The payload itself opens too, unless the reader is selecting text in it.
+    const inspector = e.target.closest('.inspect-part, .more-lines, .part-pre');
+    if (inspector && !(inspector.matches('.part-pre') && String(getSelection()))) {
       const part = inspector.closest('.part');
       if (part) openPart(part);
-      else openViewer(inspector.closest('.wire').querySelector('summary').textContent, [document.createTextNode(inspector.previousElementSibling.textContent)]);
+      else openViewer(inspector.closest('.wire').querySelector('summary').textContent, [document.createTextNode(inspector.closest('.wire').querySelector('.part-pre').textContent)]);
       return;
     }
     const loaded = e.target.closest('[data-loaded]');

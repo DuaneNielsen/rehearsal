@@ -144,6 +144,12 @@
   .role .count { margin-left: 8px; color: var(--muted); font-weight: 400; font-size: 12px; letter-spacing: 0; text-transform: none; }
   /* A long payload shows its first lines; the rest is in the viewer. */
   .part-pre.cut { box-sizing: border-box; overflow: hidden; padding-bottom: 0; border-bottom-style: dashed; border-radius: 4px 4px 0 0; }
+  .part-pre { cursor: pointer; }
+  :is(.part, .wire):has(> .part-pre:hover, > .more-lines:hover) > :is(.part-pre, .more-lines) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  :is(.part, .wire):has(> .part-pre:hover, > .more-lines:hover) > .part-pre.cut { clip-path: inset(-1px -1px 0 -1px); }
+  :is(.part, .wire):has(> .part-pre:hover, > .more-lines:hover) > .more-lines { clip-path: inset(0 -1px -1px -1px); }
+  .part > .more-lines { margin-top: -2px; }
+  .wire > .more-lines { display: block; width: 100%; }
   .more-lines { padding: 2px 9px; border-top: 0; border-radius: 0 0 4px 4px; color: var(--accent); font-size: 12px; font-weight: 400; text-align: left; }
   .part-pre { padding: 6px 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; }
   .agent .t-dim { color: var(--muted); }
