@@ -1411,6 +1411,16 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     await click('#fixBox [type=submit]');
     await waitFor(() => evaluate("document.querySelector('[data-place=left]').textContent.includes('Flagged, the fixtures')"), 'the other verdict');
     assert.deepEqual(readFindings(simPath).map((f) => f.verdict), ['fixtures']);
+    // A flag written over the call lands on the scene and step the call stands for, and shows in the dialog.
+    await click('#testLedger .k-made [data-io=in]');
+    await click('#resultActs .flag-btn');
+    await evaluate("document.getElementById('flagPopText').value = 'say more'; document.getElementById('flagPopSave').click()");
+    await waitFor(() => has('#resultNote .row-flag-note'), 'the note in the dialog');
+    assert.match(await text('#resultNote'), /Flagged:.*say more/);
+    const [saved] = Object.values(JSON.parse(readFileSync(reviewFilePath(simPath), 'utf8')).paths);
+    assert.deepEqual([saved.status, saved.note, saved.stepRef.type], ['needs_change', 'say more', 'tool']);
+    await click('#closeResult');
+    await waitFor(() => evaluate("!document.getElementById('flagPopover').closest('dialog')"), 'the note box back on the page'); // a dialog says it closed a moment later
     assert.deepEqual(errors, [], 'console errors: ' + errors.join('\n'));
   } finally {
     await close();
