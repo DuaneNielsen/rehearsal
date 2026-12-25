@@ -97,7 +97,7 @@ export function toolsFor(harnessIds) {
     },
     {
       name: 'rehearsal_test_results',
-      description: 'Show how real agents did on the scenarios: each run drawn in text as a path along its script, with the extra calls it made and where it left. Without scene, every test with its worst run; with scene, every run of that test, what its detours were, what the agent said about it and what the owner judged. Reads kept results; it starts no run.',
+      description: 'Show how real agents did on the scenarios: the trajectory of each run, drawn in text along its script, with the extra calls it made and where it left. Without scene, every test with its worst run; with scene, every run of that test, what its detours were, what the agent said about it and what the owner judged. Reads kept results; it starts no run.',
       inputSchema: {
         type: 'object',
         properties: { scene: { type: 'string', description: 'Node id, pathKey or title of the last scene of the test' } },

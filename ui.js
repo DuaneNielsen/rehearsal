@@ -1370,6 +1370,16 @@
     drawPin();
   }
 
+  // Puts the top of a row right under what is pinned there.
+  function alignUnderPin(el) {
+    alignTop(el);
+    for (let i = 0; i < 2; i += 1) { // the second time for a pin of another height
+      const pin = $('pin').hidden ? 0 : $('pin').firstElementChild.offsetHeight;
+      $('scroller').scrollTop += el.getBoundingClientRect().top - $('scroller').getBoundingClientRect().top - pin;
+      drawPin();
+    }
+  }
+
   function snap() {
     const sc = $('scroller');
     const el = sc.querySelector(`[data-scene="${node.id}"]`);
@@ -1651,11 +1661,11 @@
   function showNote(row) {
     const sc = $('scroller');
     const el = row.closest('[data-step]') || row.closest('.row');
-    // The note sits at the foot of its row: bring the whole row in if it fits, else end on the note.
-    const box = sc.getBoundingClientRect();
-    const foot = $('ledgerFoot').offsetHeight;
-    const r = el.getBoundingClientRect();
-    sc.scrollTop += r.height <= box.height - foot ? r.top - box.top - (box.height - foot - r.height) / 2 : r.bottom - box.bottom + foot;
+    // The note sits at the foot of the step it is about: start at the step. When the two do not fit together, a
+    // finding still starts at the step, where the agent left the script, and a person's note is brought in whole.
+    alignUnderPin(el);
+    const over = el.getBoundingClientRect().bottom - (sc.getBoundingClientRect().bottom - $('ledgerFoot').offsetHeight);
+    if (over > 0 && !row.matches('[data-finding]')) sc.scrollTop += over;
     el.classList.add('hit');
     setTimeout(() => el.classList.remove('hit'), 2400);
     return true;
@@ -2149,7 +2159,7 @@
       requestAnimationFrame(() => {
         const el = $('rows').querySelector(`[data-step="${targetStep}"]`);
         if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          alignUnderPin(el);
           el.classList.add('hit');
           setTimeout(() => el.classList.remove('hit'), 1800);
         }
