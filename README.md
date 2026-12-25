@@ -85,6 +85,8 @@ Run `npx rehearsal <command> <file.sim.js>` to check a design or share it with t
 | `prompts`, `play`, `path` | A [test with a real agent](docs/reference.md#testing-with-a-real-agent): your sim answers its tool calls, and a report shows whether it stayed on the path. |
 | `test` | [Real agent runs](docs/reference.md#testing-with-a-real-agent) of each scenario, every run in a fresh small VM, scored against the script. Requires smolvm. |
 | `record` | An MP4 of the demo. Requires Chrome and FFmpeg. |
+| `ls`, `show` | The sims this machine has served, and one scene of one of them with its review and test runs. `show` takes a link pasted from the page. |
+| `help` | Every command, and `help <command>` for its options. |
 
 ## Explore further
 

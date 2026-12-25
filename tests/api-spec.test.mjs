@@ -191,7 +191,8 @@ test('api-spec rejects invalid --format and help/README document the command', (
   assert.match(bad.stderr, /unknown --format/);
 
   const help = spawnSync(process.execPath, [BIN, '--help'], { encoding: 'utf8' });
-  assert.match(help.stdout, /rehearsal api-spec\s+<sim\.js>/);
+  assert.match(help.stdout, /^  api-spec /m);
+  assert.match(spawnSync(process.execPath, [BIN, 'help', 'api-spec'], { encoding: 'utf8' }).stdout, /usage: rehearsal api-spec <sim\.js>/);
 
   const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
   assert.match(readme, /\| `api-spec` \|/);

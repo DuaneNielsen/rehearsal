@@ -2,7 +2,7 @@
 // Live HTTP + SSE dev server for Rehearsal.
 // Usage: node serve.mjs <file.sim.js> [--port 4173] [--host 127.0.0.1]
 import { createServer } from 'node:http';
-import { existsSync, readFileSync, writeFileSync, renameSync, watch, unlinkSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync, renameSync, watch, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, basename, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +11,7 @@ import { saveBranch, SaveError } from './save.mjs';
 import { currentFindings, findingsFilePath, judgeFinding, readFindings } from './findings.mjs';
 import { settingsPath } from './runner.mjs';
 import { createTests } from './tests-api.mjs';
+import { announce, recent, remember, retract, simById, simId } from './sims.mjs';
 
 // The review file helpers live in build.mjs (the check reads stamps from it); re-exported here.
 export { reviewFilePath, readReview };
@@ -77,8 +78,20 @@ export function isLoopback(addr) {
   return a === '::1' || /^127\./.test(a);
 }
 
-export async function startServer({ simPath, port = 4173, host = '127.0.0.1' }) {
-  const absSim = resolve(simPath);
+// The folders and sims under one folder, for the page's Load dialog.
+function browse(dir) {
+  const entries = readdirSync(dir, { withFileTypes: true }).filter((e) => !e.name.startsWith('.') && e.name !== 'node_modules');
+  const names = (keep) => entries.filter(keep).map((e) => e.name).sort((a, b) => a.localeCompare(b));
+  return { dir, parent: dirname(dir) === dir ? null : dirname(dir), folders: names((e) => e.isDirectory() && !/\.(runs|fixtures)$/.test(e.name)), sims: names((e) => !e.isDirectory() && e.name.endsWith('.sim.js')) };
+}
+
+// A name that resolves to this machine. A page elsewhere can point its own name here, and must not read files.
+const localName = (hostHeader) => /^(localhost|127(\.\d+){3}|\[::1\])(:\d+)?$/.test(String(hostHeader || ''));
+
+// record: keep this sim and server in the list "rehearsal ls" reads. loadable: the page may open another sim.
+export async function startServer({ simPath, port = 4173, host = '127.0.0.1', record = false, loadable = false }) {
+  let absSim = resolve(simPath);
+  let served = null;
   const clients = new Set();
 
   const snapshot = () => {
@@ -87,6 +100,8 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1' }) 
       const loaded = loadSim(absSim);
       return {
         ok: true,
+        simId: simId(absSim),
+        loadable,
         simSource: loaded.source,
         simSha256: loaded.sha256,
         name: loaded.def.name,
@@ -96,6 +111,8 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1' }) 
     } catch (err) {
       return {
         ok: false,
+        simId: simId(absSim),
+        loadable,
         error: String(err && err.message ? err.message : err),
         review,
         updatedAt: new Date().toISOString(),
@@ -111,28 +128,78 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1' }) 
   };
 
   let debounce = null;
-  const revName = basename(reviewFilePath(absSim));
-  const findingsName = basename(findingsFilePath(absSim));
-  const watcher = watch(dirname(absSim), (_evt, filename) => {
-    if (filename === revName) {
-      broadcast('review', readReview(absSim));
-      return;
-    }
-    if (filename === findingsName) {
-      try { broadcast('findings', currentFindings(readFindings(absSim))); } catch {} // half-written or damaged: the page keeps what it shows
-      return;
-    }
-    if (filename === settingsName) { testsChanged(); return; }
-    if (filename && filename !== basename(absSim)) return;
-    clearTimeout(debounce);
-    debounce = setTimeout(() => broadcast('reload', snapshot()), 80);
-  });
-
   // Fired often while tests run; the page reads the list again each time.
   let testsTimer = null;
   const testsChanged = () => { clearTimeout(testsTimer); testsTimer = setTimeout(() => broadcast('tests', {}), 60); };
-  const tests = createTests({ simPath: absSim, onChange: testsChanged });
-  const settingsName = basename(settingsPath(absSim));
+  let watcher = null;
+  let tests = null;
+
+  // Everything that belongs to the one sim being served; called again to serve another.
+  const serveSim = (path) => {
+    absSim = path;
+    clearTimeout(debounce);
+    watcher?.close();
+    const revName = basename(reviewFilePath(absSim));
+    const findingsName = basename(findingsFilePath(absSim));
+    const settingsName = basename(settingsPath(absSim));
+    const simName = basename(absSim);
+    watcher = watch(dirname(absSim), (_evt, filename) => {
+      if (filename === revName) {
+        broadcast('review', readReview(absSim));
+        return;
+      }
+      if (filename === findingsName) {
+        try { broadcast('findings', currentFindings(readFindings(absSim))); } catch {} // half-written or damaged: the page keeps what it shows
+        return;
+      }
+      if (filename === settingsName) { testsChanged(); return; }
+      if (filename && filename !== simName) return;
+      clearTimeout(debounce);
+      debounce = setTimeout(() => broadcast('reload', snapshot()), 80);
+    });
+    tests = createTests({ simPath: absSim, onChange: testsChanged });
+    if (record) {
+      let name = null;
+      try { name = loadSim(absSim).def.name; } catch {} // a sim with an error is still the one being served
+      remember(absSim, name);
+      if (served) announce(served, absSim);
+    }
+  };
+  serveSim(absSim);
+
+  // The Load dialog: lists folders and opens another sim. Opening one runs its code, so only this machine may,
+  // only from the page this server served, and only where the server was started to allow it.
+  const files = (req, res, at) => {
+    const answer = (status, body) => {
+      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(JSON.stringify(body));
+    };
+    const origin = req.headers.origin;
+    if (!loadable) return answer(404, { error: 'this server serves one sim' });
+    if (!isLoopback(req.socket.remoteAddress) || !localName(req.headers.host)) return answer(403, { error: 'sims can only be opened from this machine' });
+    if (origin && origin !== `http://${req.headers.host}`) return answer(403, { error: `cross-origin request refused (${origin})` });
+    if (req.method === 'GET' && at.pathname === '/api/files') {
+      try { return answer(200, { ...browse(resolve(at.searchParams.get('dir') || dirname(absSim))), current: absSim, recent: recent() }); } catch (err) { return answer(400, { error: err.message }); }
+    }
+    if (req.method !== 'POST' || at.pathname !== '/api/load') return answer(404, { error: 'not found' });
+    if (!/^application\/json\b/.test(req.headers['content-type'] || '')) return answer(415, { error: 'content-type must be application/json' });
+    let raw = '';
+    req.on('data', (chunk) => { raw += chunk; if (raw.length > 16384) req.destroy(); });
+    req.on('end', () => {
+      try {
+        const body = JSON.parse(raw || '{}');
+        const path = body.id ? simById(body.id)?.path : typeof body.path === 'string' ? resolve(body.path) : null;
+        if (!path || !path.endsWith('.sim.js') || !existsSync(path)) return answer(404, { error: 'that is not a sim this machine can open' });
+        if (path !== absSim) {
+          if (tests.busy()) return answer(409, { error: 'a test is running; stop it or wait before opening another sim' });
+          loadSim(path); // a sim with an error is refused, and the one being served stays
+          serveSim(path);
+          broadcast('reload', snapshot());
+        }
+        answer(200, { simId: simId(absSim) });
+      } catch (err) { answer(400, { error: String(err.message || err) }); }
+    });
+  };
 
   const server = createServer((req, res) => {
     const url = new URL(req.url || '/', `http://${host}`);
@@ -152,6 +219,8 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1' }) 
       res.end();
       return;
     }
+
+    if (url.pathname === '/api/files' || url.pathname === '/api/load') return void files(req, res, url);
 
     if (req.method === 'GET' && url.pathname === '/api/sim') {
       const snap = snapshot();
@@ -401,18 +470,21 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1' }) 
   const addr = server.address();
   const actualPort = typeof addr === 'object' && addr ? addr.port : port;
   const baseUrl = `http://${host}:${actualPort}`;
+  served = baseUrl;
+  if (record) announce(served, absSim);
 
   return {
     url: baseUrl,
     port: actualPort,
     host,
-    simPath: absSim,
-    stopTests: tests.stop,
+    get simPath() { return absSim; },
+    stopTests: () => tests.stop(),
     close: () => new Promise((done) => {
       if (tests.busy()) tests.stop();
       clearTimeout(debounce);
       clearTimeout(testsTimer);
       watcher.close();
+      if (record) retract();
       for (const res of clients) { try { res.end(); } catch {} }
       clients.clear();
       server.close(() => done());
@@ -439,8 +511,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.error('usage: node serve.mjs <file.sim.js> [--port 4173] [--host 127.0.0.1]');
     process.exit(2);
   }
-  const srv = await startServer(opts);
+  const srv = await startServer({ ...opts, record: true, loadable: true });
   // Do not leave machines behind.
-  for (const s of ['SIGINT', 'SIGTERM']) process.on(s, async () => { await srv.stopTests(); process.exit(0); });
+  for (const s of ['SIGINT', 'SIGTERM']) process.on(s, async () => { await srv.stopTests(); retract(); process.exit(0); });
   console.log(`Rehearsal live server: ${srv.url} (watching ${srv.simPath})`);
 }

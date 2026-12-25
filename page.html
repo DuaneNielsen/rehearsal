@@ -534,6 +534,16 @@
   #claudeOpen.unknown::before { background: var(--hook); }
   #claudeBox .now { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
   #claudeBox .now button { white-space: nowrap; }
+  #loadBox { width: min(640px, calc(100vw - 32px)); max-height: 82dvh; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--fg); padding: 0 16px 14px; overflow: auto; }
+  #loadBox::backdrop { background: rgba(0, 0, 0, .5); }
+  #loadBox header { display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; background: var(--panel); padding: 12px 0 8px; }
+  #loadBox h2 { font-size: 17px; margin: 0; }
+  #loadBox h3 { font: 12px var(--mono); margin: 12px 0 4px; opacity: .7; overflow-wrap: anywhere; }
+  #loadBox ul { list-style: none; margin: 0; padding: 0; }
+  #loadBox li button { display: grid; width: 100%; text-align: left; background: none; border: 0; border-radius: 4px; color: inherit; padding: 4px 8px; cursor: pointer; font: 13px var(--mono); }
+  #loadBox li button:hover, #loadBox li button:focus-visible { background: var(--bg); color: var(--accent); }
+  #loadBox li b { font-weight: 500; }
+  #loadBox li span { font-size: 11px; opacity: .6; overflow-wrap: anywhere; }
   #claudeBox::backdrop { background: rgba(0, 0, 0, .5); }
   #claudeBox h2 { font-size: 17px; margin: 0 0 12px; }
   #claudeBox form { display: grid; gap: 12px; }
@@ -653,12 +663,18 @@
   <div class="head">
     <a class="brand" href="https://github.com/DuaneNielsen/rehearsal" target="_blank" rel="noopener" title="Rehearsal: scripted simulator for agentic CLI experiences"><svg class="brand-mark" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-7l-4 4v-4H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M9.5 8.5 13 10l-3.5 1.5z" fill="currentColor"/></svg><span><b>rehearsal</b> <small>simulator</small></span></a>
     <h1 id="simName"></h1>
+    <button type="button" id="loadSim" title="Open another sim" hidden>Load…</button>
     <select id="harnessSelect" class="chip" aria-label="Target harness"></select>
     <select id="modeSelect" class="chip" aria-label="Harness mode"></select>
     <span class="live-pill" id="liveBadge" hidden>live</span>
     <nav class="tabs" aria-label="Views"><a class="tab" id="tabIntent" href="#intent">Intent</a><a class="tab" id="tabDemo" href="#demo">Demo</a><a class="tab on" id="tabReplay" href="#replay">Replay</a><a class="tab" id="tabTest" href="#test" hidden>Test</a><a class="tab" id="tabTools" href="#tools">Tools &amp; skills</a><a class="tab" id="tabApi" href="#api" hidden>API</a><a class="tab" id="tabProtocol" href="#protocol">Protocol</a></nav>
   </div>
   <div id="reloadError" class="err-banner" role="alert" hidden></div>
+  <div id="linkBar" class="err-banner" role="alert" hidden><span id="linkText"></span> <button type="button" id="linkOpen">Open it</button> <span id="linkNote" hidden></span></div>
+  <dialog id="loadBox" aria-labelledby="loadTitle"><header><h2 id="loadTitle">Open a sim</h2><button type="button" id="loadClose" aria-label="Close">×</button></header>
+    <p id="loadError" class="err-banner" role="alert" hidden></p>
+    <h3 id="loadRecentHead">Recent</h3><ul id="loadRecent"></ul>
+    <h3 id="loadDir"></h3><ul id="loadFiles"></ul></dialog>
 
   <dialog id="claudeBox" aria-labelledby="claudeTitle"><form>
     <h2 id="claudeTitle">Configure Claude</h2>
