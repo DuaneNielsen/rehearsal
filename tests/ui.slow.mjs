@@ -1242,6 +1242,10 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     await click('#testRows .run1');
     await waitFor(() => evaluate("document.querySelector('#testRows .t-st').textContent === '✕ diverged'"), 'the result', 30000);
     assert.match(await text('#testRows tr.test'), /message 1: pong never called/);
+    // Opened again with one result in, the table still shows every test.
+    await evaluate('window.stale = true; location.reload()');
+    await waitFor(() => evaluate("!window.stale && !!document.querySelector('#testRows tr.test')"), 'the table after a reload');
+    assert.deepEqual((await rows()).map((r) => r[0]), ['Ready', 'Waiting', 'Unwritten']);
     // One run, already at the place it left the script.
     await click('#testRows .name');
     await waitFor(() => has('#testLedger .row.div'), 'the divergence');
