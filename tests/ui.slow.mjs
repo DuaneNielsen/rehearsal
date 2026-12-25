@@ -1327,8 +1327,8 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     assert.match(await text('#testLedger .advice'), /Asked afterwards, the agent says/);
     assert.match(await text('#testLedger [data-place=left]'), /Left the script here.*Last call on script.*ping.*Expected.*pong.*What happened/s);
     // A line for each call, the same for every kind, drawn as Replay draws it, and a click opens the whole of it.
-    assert.deepEqual(await evaluate("[...document.querySelectorAll('#testLedger .line:not(.msg)')].map((r) => [r.querySelector('.kind').textContent, r.querySelector('.io-line').textContent.trim(), r.querySelectorAll('.pair.slim [data-io]').length])"), [['Stop hook', 'Go <b>on</b>', 0], ['✓ on script', 'ping', 2], ['✕ never called', 'pong', 2]]);
-    await click('#testLedger .k-made [data-io=in]');
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('#testLedger .line:not(.msg, .last-call)')].map((r) => [r.querySelector('.kind').textContent, r.querySelector('.io-line').textContent.trim(), r.querySelectorAll('.pair.slim [data-io]').length])"), [['Stop hook', 'Go <b>on</b>', 0], ['✓ on script', 'ping', 2], ['✕ never called', 'pong', 2]]);
+    await click('#testLedger .k-made:not(.last-call) [data-io=in]');
     assert.match(await text('#resultBody'), /"name": ".*ping"/);
     assert.match(await text('#resultTitle'), /on script.*ping/);
     assert.equal(await has('#resultActs .flag-btn'), true, 'a call the script has can be flagged from here');
@@ -1382,7 +1382,7 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     await click('#closeResult');
     // The wheel scrolls the page wherever the pointer is on a line of the run.
     await evaluate("document.getElementById('testScroll').scrollTop = 0");
-    const at = await evaluate("(() => { const r = document.querySelector('#testLedger .k-made .cell').getBoundingClientRect(); return { x: r.left + 40, y: r.top + 5 }; })()");
+    const at = await evaluate("(() => { const r = document.querySelector('#testLedger .k-made:not(.last-call) .cell').getBoundingClientRect(); return { x: r.left + 40, y: r.top + 5 }; })()");
     await send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...at, deltaX: 0, deltaY: 120 });
     await waitFor(() => evaluate("document.getElementById('testScroll').scrollTop > 0"), 'the wheel to scroll');
     await click('#testToDiv');
@@ -1414,7 +1414,7 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     await waitFor(() => evaluate("document.querySelector('[data-place=left]').textContent.includes('Flagged, the fixtures')"), 'the other verdict');
     assert.deepEqual(readFindings(simPath).map((f) => f.verdict), ['fixtures']);
     // A flag written over the call lands on the scene and step the call stands for, and shows in the dialog.
-    await click('#testLedger .k-made [data-io=in]');
+    await click('#testLedger .k-made:not(.last-call) [data-io=in]');
     await click('#resultActs .flag-btn');
     await evaluate("document.getElementById('flagPopText').value = 'say more'; document.getElementById('flagPopSave').click()");
     await waitFor(() => has('#resultNote .row-flag-note'), 'the note in the dialog');
