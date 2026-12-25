@@ -9,6 +9,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { miniMail } from './helpers/mini-mail.mjs';
 import { judgeFinding, readFindings } from '../findings.mjs';
+import { createHandler } from '../mcp.mjs';
+import { pathText } from '../results.mjs';
 import { startServer } from '../serve.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -93,6 +95,40 @@ test('started from the page, a test leaves its runs beside the script, and a fin
   assert.ok(listed().includes('nobody asked') && listed().includes('too vague'));
   judgeFinding(sim, found[0].id, 'cleared', 'owner');
   assert.equal(listed().includes('nobody asked'), false);
+}));
+
+test('a run in text: a column for each call, extra calls on the line below, and how it ended', () => {
+  assert.equal(pathText([['made', 2]]), '|== OK');
+  assert.equal(pathText([['extra', 3], ['left', 1], ['extra', 1], ['made', 1], ['failed', 1], ['extra', 1], ['missed', 2]]), '    v\n|    =! .. X\n ++++  +');
+  assert.equal(pathText([['made', 1], ['left', 1], ['not reached', 1]]), '  v\n|=. X');
+  assert.equal(pathText([['left', 1], ['extra', 1]], { left: false }), '|  OK\n +');
+  assert.equal(pathText([['made', 5], ['extra', 1]], { width: 4 }), '|====\n|=  OK\n  +', 'a long run goes on below');
+});
+
+test('an agent reads the results over MCP: every test, then the runs of one', () => live(agent({ [FIRST]: [['read_notes', { unread_only: true }], ['read_notes', {}], ['read_notes', {}]] }), async ({ sim, post, test: one, idle }) => {
+  const handle = createHandler({ simPath: sim });
+  const rpc = (method, params) => handle({ jsonrpc: '2.0', id: 1, method, params });
+  await rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 't', version: '1' } });
+  const results = async (args = {}) => (await rpc('tools/call', { name: 'rehearsal_test_results', arguments: args })).result;
+  assert.match((await results({ scene: FINISH })).content[0].text, /Ready to run, and not run yet/);
+  await post('start', { scenes: [(await one(FINISH)).scene], runs: 2 });
+  await idle();
+  judgeFinding(sim, readFindings(sim)[0].id, 'design', 'owner', 'too vague');
+  const all = await results();
+  assert.equal(all.structuredContent, undefined, 'a client that prefers structured content would hide the drawing');
+  const text = all.content[0].text;
+  assert.match(text, /^\d+ tests: 1 with results/);
+  assert.ok(text.includes('    v\n  |=  . X\n    ++'), text);
+  assert.match(text, /0 of 2 runs on script/);
+  assert.ok(text.includes(`- ${EXPORT}`), text);
+  const detail = (await results({ scene: FINISH })).content[0].text;
+  assert.match(detail, /Run 1 of 2: diverged[\s\S]*Run 2 of 2: diverged/);
+  assert.match(detail, /- message 1, before (\w+): 2 extra: read_notes ×2\n  - message 1: never called \1/);
+  assert.match(detail, /Expected: Calls /);
+  assert.match(detail, /The owner says the tool design is wrong: too vague/);
+  const no = await results({ scene: 'nope' });
+  assert.equal(no.isError, true);
+  assert.ok(no.content[0].text.includes(FINISH), 'the refusal names the tests');
 }));
 
 test('one extra call too many is marked where it happened', () => live(agent({ [FIRST]: [['read_notes', { unread_only: true }], ...Array(5).fill(['read_notes', {}]), ['send_note', { to: 'OPS', text: 'ok' }]] }), async ({ get, post, test: one, idle }) => {

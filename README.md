@@ -68,6 +68,9 @@ Use **Flag** on a step and save your feedback. Ask the agent to read it with
 change and click **Accept** when it works. Rehearsal keeps the review beside
 the simulation and marks affected scenes for another look when their behavior changes.
 
+After you run tests with a real agent, `rehearsal_test_results` shows your coding agent where
+each run left the script.
+
 ## From simulation to implementation
 
 Run `npx rehearsal <command> <file.sim.js>` to check a design or share it with the people building it.

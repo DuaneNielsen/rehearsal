@@ -129,6 +129,18 @@ go to its calls. **Show in scenario** goes to that step in Replay, where
 the same finding is marked, and **Back to test** returns. A run's findings replace those of the test's earlier starts,
 judged or not. What you said to fix is kept in the findings file, and `rehearsal findings` lists it until it is cleared. Opening a test that is not ready shows what it needs and which of that is built.
 
+An agent gets the same over `rehearsal mcp`: `rehearsal_test_results` draws every test's run in text, one column for each call, and
+with `scene` every run of one test, what its extra calls were, what the agent said about it and what you judged. `rehearsal test`
+prints the drawing when a run ends. A run that left the script at its fourth extra call, came back and stopped short:
+
+```text
+      v
+  |    =   .=.==== .============.==.......... X
+   ++++ +++       +
+```
+
+`=` made, `!` refused, `.` never made, `+` extra, `v` where it left the script.
+
 ### Fixtures
 
 A scene may count on things around the agent: a results file, a repository it can commit to. Say what it needs, in plain

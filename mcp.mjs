@@ -12,6 +12,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSim, loadEngine } from './build.mjs';
+import { resultsText } from './results.mjs';
 import { readReview, writeReview, summarizeReview, startServer } from './serve.mjs';
 
 const SERVER_INFO = { name: 'rehearsal', version: '0.2.0' };
@@ -27,7 +28,7 @@ const M = {
   serverInfo: 'io.modelcontextprotocol/serverInfo',
 };
 const CAPABILITIES = { tools: {}, resources: {} };
-const INSTRUCTIONS = 'Rehearsal replays a *.sim.js simulation of an agentic CLI experience. Call rehearsal_open({ simPath }) first unless the server was started with a sim; then rehearsal_status, rehearsal_list_scenes and rehearsal_inspect_scene show what the user and the agent see, and rehearsal_get_feedback returns the owner review.';
+const INSTRUCTIONS = 'Rehearsal replays a *.sim.js simulation of an agentic CLI experience. Call rehearsal_open({ simPath }) first unless the server was started with a sim; then rehearsal_status, rehearsal_list_scenes and rehearsal_inspect_scene show what the user and the agent see, rehearsal_get_feedback returns the owner review, and rehearsal_test_results draws how real agents did on each scenario.';
 // Cache hints are MUST on these complete results (2026-07-28 caching). The sim file can change
 // at any time, so nothing is fresh for long; nothing in them is per-user.
 const CACHEABLE = new Set(['server/discover', 'tools/list', 'resources/list', 'resources/templates/list', 'resources/read']);
@@ -93,6 +94,15 @@ export function toolsFor(harnessIds) {
       name: 'rehearsal_get_feedback',
       description: 'Return owner review feedback from the live Rehearsal UI: paths marked needs_change (with notes), open questions, answered questions, changed paths needing re-review, and unreviewed paths.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    },
+    {
+      name: 'rehearsal_test_results',
+      description: 'Show how real agents did on the scenarios: each run drawn in text as a path along its script, with the extra calls it made and where it left. Without scene, every test with its worst run; with scene, every run of that test, what its detours were, what the agent said about it and what the owner judged. Reads kept results; it starts no run.',
+      inputSchema: {
+        type: 'object',
+        properties: { scene: { type: 'string', description: 'Node id, pathKey or title of the last scene of the test' } },
+        additionalProperties: false,
+      },
     },
     {
       name: 'rehearsal_answer_question',
@@ -215,6 +225,8 @@ export function createHandler({ simPath = null, getLiveUrl = () => null, onOpen 
       };
     }
 
+    if (name === 'rehearsal_test_results') return resultsText(currentSim, loaded, { scene: args.scene });
+
     if (name === 'rehearsal_answer_question') {
       const pathKey = String(args.pathKey || '').trim();
       const answer = String(args.answer || '').trim();
@@ -299,7 +311,8 @@ export function createHandler({ simPath = null, getLiveUrl = () => null, onOpen 
         return {
           jsonrpc: '2.0',
           id,
-          result: { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], structuredContent: out },
+          // A drawing goes out as it is; everything else as JSON.
+          result: typeof out === 'string' ? { content: [{ type: 'text', text: out }] } : { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], structuredContent: out },
         };
       } catch (err) {
         // An unknown tool is a protocol error (-32602); a failing tool is an isError result.
