@@ -729,12 +729,10 @@ test('the latest human prompt stays at the top of the replay, and the next one p
     await scrollBy(-220);
     const out = await pin();
     assert.equal(out.text, `> ${said}`);
-    // The next prompt pushes the scene up by as much as it has come in, then takes its place.
+    // This one opens on a prompt: its title goes up with the prompt right under it, and the prompt takes the place.
     await pick('Export notes via async MCP Task');
     await bring('Export my inbox to a file.', 20);
-    const pushed = await pin();
-    assert.equal(pushed.text, `Export notes via async MCP Task> ${said}`);
-    assert.ok(Math.abs(pushed.bottom - 20) <= 1 && pushed.top < 0, JSON.stringify(pushed));
+    assert.equal(await pin(), null, 'nothing comes back over a prompt on its way to the top');
     await bring('Export my inbox to a file.', -10);
     const locked = await pin();
     assert.deepEqual([locked.text, locked.top], ['> Export my inbox to a file.', 0]);
@@ -753,6 +751,47 @@ test('the latest human prompt stays at the top of the replay, and the next one p
     await evaluate("location.hash = '#demo'");
     await waitFor(() => evaluate("document.querySelector('.main').classList.contains('is-demo')"), 'the demo');
     assert.equal(await pin(), null);
+    assert.deepEqual(errors, [], 'console errors: ' + errors.join('\n'));
+  } finally {
+    await close();
+    await srv.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a scene that opens on a prompt leaves the top to the old prompt until its own one pushes it out', { skip, timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-handover-'));
+  const simPath = join(dir, 'h.sim.js');
+  const pings = Array.from({ length: 8 }, () => "call('ping', {})").join(', ');
+  writeFileSync(simPath, [
+    'const { scene } = AgentSim; const { start, user, call, say, stop, expect } = AgentSim.steps;',
+    "AgentSim.define({ name: 'h', server: 'x', requirements: { A: 'a' }, worlds: { W: () => ({}) }, tools: { ping: { doc: 'p', implements: ['A'], run: () => ({ ok: true }) } },",
+    `  scenes: { W: [scene('Root', [start('s'), user('one'), ${pings}, say('hi'), stop()], [scene('Child', [user('two'), ${pings}, expect('A', 'it pings', () => true), say('more'), stop()])])] } });`,
+  ].join('\n'));
+  const srv = await startServer({ simPath, port: 0 });
+  const { send, evaluate, errors, close } = await openChrome();
+  // The pin with the title of Child, then its prompt, this far below the top of the pane.
+  const at = (px) => evaluate(`(() => { const s = document.getElementById('scroller'); const rows = [...document.querySelectorAll('#rows > .row')]; const t = rows.findIndex((r) => r.dataset.scene && r.textContent.includes('Child')); const top = s.getBoundingClientRect().top; s.scrollTop += rows[t + 1].getBoundingClientRect().top - top - (${px}); s.dispatchEvent(new Event('scroll')); const p = document.getElementById('pin'); const r = p.firstElementChild.getBoundingClientRect(); return p.hidden ? null : [p.querySelector('.cell').textContent, Math.round(r.top - top), Math.round(r.bottom - top)]; })()`);
+  try {
+    await send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 600, deviceScaleFactor: 1, mobile: false });
+    await send('Page.navigate', { url: `${srv.url}/#replay` });
+    await waitFor(() => evaluate("document.querySelectorAll('#tree .node').length > 0"), 'the scenario tree');
+    await evaluate("[...document.querySelectorAll('#tree .node')].find((n) => n.textContent.includes('Child')).click()");
+    // Taken to the title, the reader sees it with nothing over it, and it goes up until its prompt takes the place.
+    assert.equal(await at(40), null);
+    assert.equal(await at(5), null);
+    assert.deepEqual((await at(-5)).slice(0, 2), ['> two', 0]);
+    // Scrolling down to it, the old prompt stays whole until the new one touches it, whatever the title does.
+    const whole = await at(300);
+    assert.deepEqual(whole.slice(0, 2), ['> one', 0]);
+    assert.deepEqual(await at(whole[2] + 2), whole);
+    for (const px of [40, 25, 10]) {
+      const [text, , bottom] = await at(px);
+      assert.equal(text, '> one');
+      assert.ok(Math.abs(bottom - px) <= 1, `the old prompt ends where the new one starts: ${bottom} at ${px}`);
+    }
+    assert.deepEqual((await at(-5)).slice(0, 2), ['> two', 0]);
+    assert.match(await evaluate("document.querySelector('#rows .band.expect').textContent"), /^✓ check/);
     assert.deepEqual(errors, [], 'console errors: ' + errors.join('\n'));
   } finally {
     await close();
