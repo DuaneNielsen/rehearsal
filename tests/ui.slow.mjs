@@ -153,6 +153,15 @@ test('ui.js renders the mail replay page in headless Chrome', { skip, timeout: 6
     const cut = await evaluate(`(() => { const pre = document.querySelector('#rows .pair .console'); document.querySelector('#rows .pair .console + .more-lines').click(); const viewer = document.getElementById('resultViewer'); const all = document.getElementById('resultBody').textContent.endsWith('line 40'); viewer.close(); return { scrolls: getComputedStyle(pre).overflowY, all }; })()`);
     assert.deepEqual(cut, { scrolls: 'hidden', all: true });
 
+    // The payload is as good as its glass, and lights up with its last line as one box.
+    const spot = await evaluate("(() => { const pre = document.querySelector('#rows .pair .console'); pre.scrollIntoView({ block: 'center' }); const r = pre.getBoundingClientRect(); return { x: r.left + 60, y: r.top + 40 }; })()");
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...spot });
+    const lit = await evaluate("(() => { const accent = getComputedStyle(document.querySelector('.brand')).color; return ['.console', '.console + .more-lines'].map((s) => getComputedStyle(document.querySelector('#rows .pair ' + s)).borderLeftColor === accent); })()");
+    assert.deepEqual(lit, [true, true]);
+    for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, ...spot, button: 'left', clickCount: 1 });
+    assert.equal(await evaluate("document.getElementById('resultViewer').open && document.getElementById('resultBody').textContent.endsWith('line 40')"), true, 'a click on the payload opens all of it');
+    await evaluate("document.getElementById('resultViewer').close()");
+
     // The header is one line, the path is one line, and nothing stands under the replay.
     const chrome = await evaluate(`(() => { const tops = [...document.querySelectorAll('.head > *')].filter((x) => x.offsetParent).map((x) => { const r = x.getBoundingClientRect(); return (r.top + r.bottom) / 2; }); return { line: Math.max(...tops) - Math.min(...tops) < 6, path: document.getElementById('path').offsetHeight < 24, inRail: !!document.querySelector('.rail #reviewSum'), last: document.querySelector('#viewReplay .main').getBoundingClientRect().bottom - document.getElementById('scroller').getBoundingClientRect().bottom < 2 }; })()`);
     assert.deepEqual(chrome, { line: true, path: true, inRail: true, last: true });
