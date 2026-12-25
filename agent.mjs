@@ -572,7 +572,7 @@ export function whyText({ flow, report, result }) {
       if (beyond && past++ >= PAST) break;
       const note = { made: '', missed: 'you did not call it', failed: 'it was refused', moved: 'you called it in another place', 'not reached': 'not reached' }[row.kind];
       n += 1;
-      out.push(`  ${n}. ${row.script.tool}${beyond ? '   (expected next)' : note ? `   (${note})` : ''}`);
+      out.push(`  ${n}. ${row.script.tool}${beyond && row.kind !== 'made' ? '   (expected next)' : note ? `   (${note})` : ''}`);
     }
     flush();
   }

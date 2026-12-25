@@ -248,39 +248,52 @@
     return `<div class="row place" data-place="${p.kind}"><h3>${p.kind === 'left' ? 'Left the script here' : 'Stopped here'} <span>${esc(p.why)}</span></h3>${p.last ? `<h4>Last call on script <button type="button" class="inspect-part" aria-haspopup="dialog" data-look="${i}" title="Inspect the whole call" aria-label="Inspect the whole call">${GLASS}</button></h4><div class="io"><b>in</b><code>${esc(p.last.tool)} ${esc(argsOf(p.last))}</code></div><div class="io"><b>out</b>${answerHTML(p.last.result)}</div>` : '<h4>Last call on script</h4><span class="none-here">No calls yet: this was its first move.</span>'}${replay.outcomeHTML(p)}${lastHere && reply ? `<h4>What it said</h4><div class="quote">${rich(reply)}</div>` : ''}${advice}${asked}${f ? `<div class="acts">${replay.verdictHTML(f, (v) => `data-judge-run="${v}"`)}</div>` : ''}</div>`;
   }
 
-  // The run, message by message: calls of one kind that follow each other share a line, and each opens on a click.
+  // The run, message by message. What went by the script is one line that opens: its calls, what hooks said and the reply.
+  // Extra calls and calls never made are listed, each run of them on a line. Each call opens on a click.
+  let ledger = ''; // as last drawn: a refresh that changes nothing leaves what is open, and the scrolling, alone
   function drawLedger() {
     let u = 0;
-    $('testLedger').innerHTML = shown.flow.map((t, i) => {
+    const callsHTML = (calls) => `<div class="calls">${calls.join('')}<div class="det" hidden></div></div>`;
+    const html = shown.flow.map((t, i) => {
       const here = shown.places.map((p, k) => ({ p, k })).filter(({ p }) => p.turn === i);
-      let html = `<div class="row msg" data-prompt="${i}"><div class="kind">${replay.kind('user')}</div><div class="cell"><div class="screen">&gt; ${esc(t.prompt)}</div></div></div>${here.filter(({ p }) => p.u === null).map(({ p, k }) => placeHTML(p, k)).join('')}`;
-      let group = null; // { kind, calls, places }
+      let out = `<div class="row msg" data-prompt="${i}"><div class="kind">${replay.kind('user')}</div><div class="cell"><div class="screen">&gt; ${esc(t.prompt)}</div></div></div>${here.filter(({ p }) => p.u === null).map(({ p, k }) => placeHTML(p, k)).join('')}`;
+      let group = null; // { kind, calls, places }, and for what went by the script the rest of it: { n, body, open, first }
+      const settle = () => { if (group.calls.length) { group.body += callsHTML(group.calls); group.calls = []; } };
       const flush = () => {
         if (!group) return;
-        html += `<div class="row k-${group.kind}"><div class="kind">${KIND[group.kind]}</div><div class="cell calls">${group.calls.join('')}<div class="det" hidden></div></div></div>${group.places.map(({ p, k }) => placeHTML(p, k)).join('')}`;
+        const { kind, n, first, open, places } = group;
+        let cell;
+        if (kind === 'made') { settle(); cell = `<details${open ? ' open' : ''}><summary>${n ? `${n} call${n === 1 ? '' : 's'}` : esc(first)}</summary>${group.body}</details>`; } else cell = callsHTML(group.calls);
+        out += `<div class="row k-${kind}"><div class="kind">${KIND[kind]}</div><div class="cell">${cell}</div></div>${places.map(({ p, k }) => placeHTML(p, k)).join('')}`;
         group = null;
       };
+      const into = (kind) => { if (group && group.kind !== kind) flush(); group ||= { kind, calls: [], places: [], n: 0, body: '', open: false, first: '' }; };
+      const quiet = (cls, label, text, inner) => { into('made'); settle(); group.first ||= `${label}: ${text.split('\n')[0].slice(0, 90)}`; group.body += `<div class="aside ${cls}"><span class="kind">${esc(label)}</span>${inner}</div>`; };
       t.rows.forEach((r, k) => {
-        if (r.kind === 'hook') { flush(); html += `<div class="row msg k-hook"><div class="kind">${esc(r.event)} hook</div><div class="cell">${esc(r.text)}</div></div>`; return; }
-        const counted = r.kind === 'extra' || r.script;
-        const placed = counted ? here.filter(({ p }) => p.u === u) : [];
+        if (r.kind === 'hook') { quiet('k-hook', `${r.event} hook`, r.text, `<div>${esc(r.text)}</div>`); return; }
+        if (r.kind !== 'extra' && !r.script) return; // the other end of a call made in another place, which has its line where the script has it
+        const placed = here.filter(({ p }) => p.u === u);
         const kind = kindOf(r);
         const never = kind === 'never';
-        if (group && (group.kind !== kind || (placed.length && never))) flush();
-        if (never) html += placed.map(({ p, k: n }) => placeHTML(p, n)).join(''); // it went another way before the calls it never made
-        group ||= { kind, calls: [], places: [] };
+        if (placed.length && never) flush();
+        if (never) out += placed.map(({ p, k: n }) => placeHTML(p, n)).join(''); // it went another way before the calls it never made
+        into(kind);
         const c = r.agent || r.script;
         const notes = [r.kind === 'failed' && 'refused', r.kind === 'moved' && 'in another place', r.argsDiffer && `other ${r.argsDiffer.join(', ')}`].filter(Boolean).join(', ');
-        group.calls.push(`<button type="button" class="call${r.kind === 'failed' ? ' refused' : ''}" data-t="${i}" data-k="${k}" ${counted ? `data-n="${u}"` : ''} aria-expanded="false" title="${esc(argsOf(c))}">${esc(c.tool)}${notes ? `<small>${esc(notes)}</small>` : ''}</button>`);
+        group.calls.push(`<button type="button" class="call${r.kind === 'failed' ? ' refused' : ''}" data-t="${i}" data-k="${k}" data-n="${u}" aria-expanded="false" title="${esc(argsOf(c))}">${esc(c.tool)}${notes ? `<small>${esc(notes)}</small>` : ''}</button>`);
+        group.n += 1;
+        if (r.kind === 'failed') group.open = true;
         if (!never) group.places.push(...placed);
-        if (counted) u += 1;
-        if (placed.length && r.kind === 'extra') flush(); // the calls after it are after it
+        u += 1;
+        if (placed.length && !never) flush(); // the calls after it are after it
       });
-      flush();
       const reply = (shown.messages[i] || {}).reply;
-      if (reply && !here.length) html += `<div class="row msg"><div class="kind">${replay.kind('say')}</div><div class="cell"><div class="quote">${rich(reply)}</div></div></div>`;
-      return html;
+      if (reply && !here.length) quiet('k-reply', replay.kind('say'), reply, `<div class="said">${rich(reply)}</div>`);
+      flush();
+      return out;
     }).join('');
+    if (html !== ledger) $('testLedger').innerHTML = html;
+    ledger = html;
   }
   function openCall(button) {
     const box = button.closest('.calls').querySelector('.det');
@@ -326,6 +339,8 @@
     if (typeof where === 'string') { scrollTo(where === 'end' ? ledger.lastElementChild : ledger.querySelector(`[data-place=${where}]`) || ledger.querySelector('[data-place]')); return; }
     const call = ledger.querySelector(`[data-n="${where}"]`);
     if (!call) return;
+    const fold = call.closest('details');
+    if (fold) fold.open = true;
     call.classList.add('hit-now');
     scrollTo(call.closest('.row'));
   }
@@ -343,17 +358,18 @@
     $('testNeeds').classList.toggle('flat', !pick); // nothing else to show yet
     if (!pick) $('testNeeds').open = true;
     else if (flat) $('testNeeds').open = false;
-    $('testState').innerHTML = t.active || (pick && !pick.firstDivergence) ? badge(pick ? pick.result : t.state, t.active) : '';
+    const toRed = Boolean(pick && pick.firstDivergence && pick.result !== 'on script'); // the result is then the way to where it left
+    $('testState').innerHTML = t.active || (pick && !toRed) ? badge(pick ? pick.result : t.state, t.active) : '';
     $('testRun1').disabled = !canRun(t) || Boolean(t.active) || Boolean(data.problem && !needsClaude());
     $('testRun1').dataset.runTest = t.key;
-    $('testToDiv').hidden = !(pick && pick.firstDivergence && pick.result !== 'on script');
+    $('testToDiv').hidden = !toRed;
     $('testToDiv').textContent = pick ? LABEL[pick.result] : '';
     $('testToDiv').className = pick ? CLASS[pick.result] : '';
     $('testToScene').hidden = !pick;
     $('testError').hidden = !(pick && pick.error);
     $('testError').textContent = pick && pick.error ? `This run could not finish, so it says nothing about the script. ${pick.error}` : '';
     $('testScroll').hidden = !pick;
-    if (!pick) { shown = null; drawn = ''; $('testLedger').innerHTML = ''; return; }
+    if (!pick) { shown = null; drawn = ''; $('testLedger').innerHTML = ledger = ''; return; }
     if (!shown || shown.id !== pick.id) {
       const res = await fetch(`/api/tests/runs/${t.key}/${pick.id}`);
       const full = await res.json();
@@ -365,7 +381,7 @@
     const length = Math.max(1, ...t.runs.filter((r) => r.track).map((r) => lengthOf(r.track)));
     const names = shown.flow && shown.flow.flatMap((x) => x.rows).filter((r) => r.kind === 'extra' || r.script).map((r) => (r.agent || r.script).tool);
     $('testPaths').innerHTML = t.runs.map((r, i) => `<div class="lane ${r === pick ? 'on' : ''}" data-pick="${r.id}"><button type="button" title="${esc(about(r))}">Run ${i + 1}</button>${r.track ? pathHTML(r, { width: 1000, length, label: about(r), ...(r === pick ? { names } : {}) }) : `<span class="sub">${LABEL[r.result]}</span>`}</div>`).join('');
-    if (shown.flow) drawLedger(); else $('testLedger').innerHTML = '';
+    if (shown.flow) drawLedger(); else $('testLedger').innerHTML = ledger = '';
     if (drawn !== shown.id || want !== null) { drawn = shown.id; goTo(want ?? 'left'); }
     want = null;
     drawPin();

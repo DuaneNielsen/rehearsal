@@ -1188,6 +1188,27 @@ test('a finding stays on the call or prompt it is about when the script changes 
   }
 });
 
+test('an open page follows its address to another sim, and to a sim changed while the server was away', { skip, timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-swap-'));
+  const sim = (name, title) => {
+    const path = join(dir, `${name}.sim.js`);
+    writeFileSync(path, `const { start } = AgentSim.steps; AgentSim.define({ name: '${name}', server: 'x', requirements: { A: 'a' }, worlds: { W: () => ({}) }, tools: {}, scenes: { W: [AgentSim.scene('${title}', [start('s')])] } });`);
+    return path;
+  };
+  let srv = await startServer({ simPath: sim('first', 'One'), port: 0 });
+  const port = Number(new URL(srv.url).port);
+  const { send, evaluate, close } = await openChrome();
+  const again = async (path) => { await srv.close(); srv = await startServer({ simPath: path, port }); };
+  try {
+    await send('Page.navigate', { url: `${srv.url}/#replay` });
+    await waitFor(() => evaluate("document.title.startsWith('first') && document.getElementById('tree').textContent.includes('One')"), 'the first sim');
+    await again(sim('first', 'Two'));
+    await waitFor(() => evaluate("document.getElementById('tree').textContent.includes('Two')"), 'the changed sim', 15000);
+    await again(sim('second', 'Three'));
+    await waitFor(() => evaluate("document.title.startsWith('second') && document.getElementById('tree').textContent.includes('Three')"), 'the other sim', 15000);
+  } finally { await close(); await srv.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('the Test tab: what can run, a run beside the script at the place it left it, the same place on the scenario, and back', { skip, timeout: 60000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-test-'));
   const simPath = join(dir, 't.sim.js');
@@ -1259,7 +1280,10 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     assert.deepEqual(await path('#testPaths .lane.on'), ['from', 'made', 'mark', 'gone', 'skipped', 'goal off', 'tick']);
     assert.match(await text('#testLedger .advice'), /Asked afterwards, the agent says/);
     assert.match(await text('#testLedger [data-place=left]'), /Left the script here.*Last call on script.*ping.*Expected.*pong.*What happened/s);
-    assert.match(await text('#testLedger .k-made'), /on script.*ping/);
+    // What went by the script is one line, shut, and opens to its calls.
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('#testLedger .k-made details')].map((d) => [d.open, d.querySelector('summary').textContent])"), [[false, '1 call']]);
+    await click('#testLedger .k-made summary');
+    assert.match(await text('#testLedger .k-made details[open] .calls'), /ping/);
     assert.match(await text('#testLedger .k-never'), /never called.*pong/);
     // The whole of the last call opens beside it, and red on the drawing goes to what it stands for.
     await click('#testLedger [data-look]');
@@ -1270,6 +1294,11 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     assert.equal(await text('#testLedger .hit-now'), 'pong');
     // Scrolled past its prompt, the prompt stays in view under the run's own path.
     await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 420, deviceScaleFactor: 1, mobile: false });
+    // The wheel scrolls the page wherever the pointer is on a line of the run.
+    await evaluate("document.getElementById('testScroll').scrollTop = 0");
+    const at = await evaluate("(() => { const r = document.querySelector('#testLedger .k-made .cell').getBoundingClientRect(); return { x: r.left + 40, y: r.top + 5 }; })()");
+    await send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...at, deltaX: 0, deltaY: 120 });
+    await waitFor(() => evaluate("document.getElementById('testScroll').scrollTop > 0"), 'the wheel to scroll');
     await click('#testToDiv');
     assert.equal(await text('#testPin .screen'), '> one');
     assert.equal(await evaluate("!document.getElementById('testPin').hidden && document.querySelector('#testPin .row').getBoundingClientRect().top >= document.querySelector('.lane.on').getBoundingClientRect().bottom - 1"), true);

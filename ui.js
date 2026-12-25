@@ -2515,6 +2515,7 @@
         if (payload.review) { reviewState = payload.review; renderTree(); }
         return;
       }
+      if (payload.ok && payload.name !== def.name) { location.replace(location.pathname); return; } // another sim: nothing on the page is about it
       applySim(payload);
     });
     es.addEventListener('review', (ev) => {
