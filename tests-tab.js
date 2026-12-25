@@ -3,13 +3,13 @@
   const $ = (id) => document.getElementById(id);
   const replay = window.rehearsalReplay;
   const { esc } = replay;
-  const LABEL = { 'on script': '✓ on script', wandered: '! wandered', diverged: '✕ diverged', error: 'could not run', 'not run': 'not run', 'requires fixtures': 'requires fixtures', 'needs a spec': 'needs a spec' };
-  const CLASS = { 'on script': 'ok', wandered: 'wandered', diverged: 'diverged', error: 'error', 'not run': 'none', 'requires fixtures': 'reqfix', 'needs a spec': 'nospec' };
+  const LABEL = { 'on script': '✓ on script', wandered: '! wandered', diverged: '✕ diverged', error: 'could not run', 'not run': 'ready to run', 'requires fixtures': 'not ready', 'needs a spec': 'not ready' };
+  const CLASS = { 'on script': 'ok', wandered: 'wandered', diverged: 'diverged', error: 'error', 'not run': 'none', 'requires fixtures': 'notready', 'needs a spec': 'notready' };
   // What the words mean, on hover.
-  const MEANS = { 'on script': 'Every scripted call was made, with at most 3 extra', wandered: 'Every scripted call was made, with more than 3 extra', diverged: 'A scripted call was missed or refused, or a check failed', error: 'The run could not finish, so it says nothing about the script', 'requires fixtures': 'Its spec is written; some of the fixtures are still to build', 'needs a spec': 'Nobody has written what this scene needs yet' };
+  const MEANS = { 'on script': 'Every scripted call was made, with at most 3 extra', wandered: 'Every scripted call was made, with more than 3 extra', diverged: 'A scripted call was missed or refused, or a check failed', error: 'The run could not finish, so it says nothing about the script' };
   const tip = (state) => (MEANS[state] ? ` title="${MEANS[state]}"` : '');
   const ORDER = ['error', 'diverged', 'wandered', 'on script'];
-  const FILTERS = [['all', 'All'], ['results', 'Has results'], ['on script', 'On script'], ['wandered', 'Wandered'], ['diverged', 'Diverged'], ['error', 'Could not run'], ['not run', 'Not run'], ['requires fixtures', 'Requires fixtures'], ['needs a spec', 'Needs a spec']];
+  const FILTERS = [['all', 'All'], ['results', 'Has results'], ['on script', 'On script'], ['wandered', 'Wandered'], ['diverged', 'Diverged'], ['error', 'Could not run'], ['not run', 'Ready to run'], ['not ready', 'Not ready']];
   let data = null;
   let filter = 'all'; // every test, so one that has not run is never hidden without anyone asking
   let shown = null; // the run on screen, in full
@@ -18,14 +18,14 @@
   let trouble = null; // a request that failed
 
   const canRun = (t) => ['on script', 'wandered', 'diverged', 'error', 'not run'].includes(t.state);
+  const inFilter = (t, f) => (f === 'all' ? true : f === 'results' ? has(t) || Boolean(t.active) : f === 'not ready' ? !canRun(t) : t.state === f);
   const has = (t) => t.runs.length > 0;
   const rank = (r) => [ORDER.indexOf(r.result), -(r.distance ? r.distance.missed : 0), -(r.distance ? r.distance.extra : 0)];
   const worst = (t) => [...t.runs].sort((a, b) => { const [x, y] = [rank(a), rank(b)]; return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; })[0];
   const OLD = 'The sim has changed since this ran';
   const badge = (state, active, old) => (active ? `<span class="t-st running">running, ${active.done} of ${active.of} done</span>` : `<span class="t-st ${CLASS[state]} ${old ? 'old' : ''}"${old ? ` title="${OLD}"` : tip(state)}>${LABEL[state]}</span>`);
-  const fixtures = (t) => (t.state === 'needs a spec' ? '<span class="sub">no spec yet</span>'
-    : !t.needs.length ? '<span class="fx yes">✓ none needed</span>'
-      : `<span class="fx ${t.missing.length ? '' : 'yes'}">${t.missing.length ? '' : '✓ '}${t.needs.length - t.missing.length} of ${t.needs.length} built</span>`);
+  // Why a test cannot run yet, or nothing.
+  const notReady = (t) => (t.state === 'needs a spec' ? 'Nobody has written down what this scene needs' : t.state === 'requires fixtures' ? `No set-up code yet for ${t.missing.join(', ')}` : '');
   const about = (r) => [LABEL[r.result], r.model, `${r.started.slice(0, 16).replace('T', ' ')} UTC`, r.costUsd && `$${r.costUsd.toFixed(2)}`, r.distance && `${r.distance.made} of ${r.distance.scripted} calls made, ${r.distance.missed} missed, ${r.distance.extra} extra`].filter(Boolean).join(' · ');
 
   function where(run) {
@@ -35,24 +35,96 @@
     const tool = (/^Calls ([^(]+)\(/.exec(d.expected) || [])[1];
     const name = tool ? `<code>${esc(tool)}</code> ` : 'a call ';
     const what = { missed: `${name}never called`, extra: 'too many extra calls', moved: `${name}called in another place`, failed: `${name}refused`, check: 'a check failed' }[d.kind];
-    return `message ${d.turn}: ${what}`;
+    return `Left the script in message ${d.turn}: ${what}`;
+  }
+
+  // A run's path: on the line while it follows the script, down in the lane below for calls the script does not have, dashed
+  // where it skipped scripted calls. As long as the run was, so a run with detours is longer than one without.
+  function legsOf(track) {
+    const legs = [];
+    let quest = null;
+    let firstExtra = 0; // how many extra calls came before this detour: finds its calls in the run
+    let left = false;
+    for (const [kind, n] of track) {
+      if (kind === 'left') { if (quest) quest.left = true; else left = true; continue; }
+      if (kind === 'extra' || kind === 'missed' || kind === 'not reached') {
+        quest ||= { extra: 0, missed: 0, 'not reached': 0, first: firstExtra, left };
+        left = false;
+        quest[kind] += n;
+        if (kind === 'extra') firstExtra += n;
+        continue;
+      }
+      if (quest) legs.push({ ...quest, back: true });
+      quest = null;
+      for (let i = 0; i < n; i++) { legs.push({ on: kind, left }); left = false; }
+    }
+    if (quest) legs.push({ ...quest, back: !quest.missed && !quest['not reached'] });
+    return legs;
+  }
+  const spanOf = (l) => (l.on ? 1 : l.back ? l.extra + 1 : l.extra + l.missed + l['not reached']);
+  const lengthOf = (track) => legsOf(track).reduce((sum, l) => sum + spanOf(l), 0);
+  function pathHTML(run, { width, length = lengthOf(run.track), label }) {
+    const legs = legsOf(run.track);
+    const r1 = (x) => Math.round(x * 10) / 10;
+    const unit = Math.min(28, (width - 32) / Math.max(1, length)); // one call
+    const [top, low] = [14, 32];
+    let x = 8;
+    let out = '';
+    const line = (cls, a, b) => (b > a ? `<path class="${cls}" d="M${r1(a)} ${top}H${r1(b)}"/>` : '');
+    const gone = (cx, cy) => `<circle class="gone" cx="${r1(cx)}" cy="${cy}" r="3.5"/>`;
+    for (const l of legs) {
+      if (l.left && run.result !== 'on script') out += `<path class="mark" d="M${r1(x)} ${top - 5}l-4 -7h8z"><title>Left the script here</title></path>`;
+      const end = x + unit * spanOf(l);
+      if (l.on) out += line(l.on, x, end);
+      else {
+        const down = x + (l.extra ? unit * (l.back ? l.extra + 1 : l.extra) : 0);
+        if (l.extra) {
+          const c = Math.min(6, (down - x) / 3);
+          const dots = Array.from({ length: l.extra }, (_, i) => `<circle cx="${r1(x + ((i + (l.back ? 1 : 0.7)) * unit))}" cy="${low}" r="${r1(Math.min(2.4, unit * 0.32))}"/>`).join('');
+          out += `<g class="quest" data-quest="${l.first}"><title>${l.extra} extra call${l.extra === 1 ? '' : 's'}</title><path d="M${r1(x)} ${top}C${r1(x + c)} ${top} ${r1(x)} ${low} ${r1(x + c)} ${low}H${r1(down - c)}${l.back ? `C${r1(down)} ${low} ${r1(down - c)} ${top} ${r1(down)} ${top}` : ''}"/>${dots}<text x="${r1((x + down) / 2)}" y="${low + 13}">${l.extra}</text></g>`;
+        }
+        if (l.back) out += l.missed || l['not reached'] ? line('skipped', x, end) : '';
+        else {
+          out += l.extra ? gone(down - 2, low) : gone(x + 4, top);
+          const missed = down + unit * l.missed;
+          out += line('skipped', l.extra ? down : x + 9, missed) + line('later', missed, end);
+        }
+      }
+      x = end;
+    }
+    const there = !legs.length || Boolean(legs.at(-1).on || legs.at(-1).back);
+    out += `<circle class="goal ${there ? 'on' : 'off'}" cx="${r1(x + 9)}" cy="${top}" r="6.5"><title>${there ? 'Got to the end' : 'Never got to the end'}</title></circle><path class="tick" d="M${there ? `${r1(x + 6)} ${top}l2.2 2.4 3.8 -4.8` : `${r1(x + 6.4)} ${top - 2.6}l5.2 5.2m0-5.2l-5.2 5.2`}"/>`;
+    return `<svg class="path" viewBox="0 0 ${width} ${legs.some((l) => l.extra) ? low + 16 : top + 10}" style="max-width:${width}px" role="img" aria-label="${esc(label)}"><circle class="from" cx="8" cy="${top}" r="3.5"/>${out}</svg>`;
+  }
+
+  // How a run went: its path, where it left the script, and what it adds up to.
+  function went(t) {
+    if (!has(t)) return notReady(t) ? `<span class="sub">${esc(notReady(t))}</span>` : '';
+    const w = worst(t);
+    const parts = [];
+    let path = '';
+    if (where(w)) parts.push(`<span class="where">${where(w)}</span>`);
+    if (w.track) {
+      const n = (kind) => w.track.reduce((sum, [k, x]) => sum + (k === kind ? x : 0), 0);
+      const calls = n('made') + n('missed') + n('failed') + n('not reached');
+      const counts = [['made', `${n('made')} of ${calls} calls made`], ['missed', n('missed') && `${n('missed')} missed`], ['failed', n('failed') && `${n('failed')} refused`], ['later', n('not reached') && `${n('not reached')} not reached`], ['extra', n('extra') && `${n('extra')} extra`]].filter((x) => x[1]);
+      path = `<div class="${t.stale ? 'old' : ''}">${pathHTML(w, { width: 560, label: counts.map((x) => x[1]).join(', ') })}</div>`;
+      parts.push(...counts.map(([kind, text]) => `<span class="k ${kind}">${text}</span>`));
+    }
+    if (t.runs.length > 1) parts.push(`<span class="k">${t.runs.map((r) => `<i class="${CLASS[r.result]}" title="${esc(about(r))}"></i>`).join('')}${t.runs.filter((r) => r.result === 'on script').length} of ${t.runs.length} runs on script</span>`);
+    return `${path}<div class="sums">${parts.join('')}</div>`;
   }
 
   function drawTable() {
-    const count = (f) => data.tests.filter((t) => (f === 'all' ? true : f === 'results' ? has(t) || t.active : t.state === f)).length;
+    const count = (f) => data.tests.filter((t) => inFilter(t, f)).length;
     $('testTally').innerHTML = FILTERS.filter(([k]) => k === 'all' || k === filter || count(k)).map(([k, label]) => `<button type="button" data-filter="${k}"${tip(k)} class="${filter === k ? 'on' : ''}">${label} <b>${count(k)}</b></button>`).join('');
     let group = null;
-    $('testRows').innerHTML = data.tests.filter((t) => filter === 'all' || (filter === 'results' ? has(t) || t.active : t.state === filter)).map((t) => {
-      const head = t.group === group ? '' : `<tr class="grp"><td colspan="9">${esc(t.group)}</td></tr>`;
+    $('testRows').innerHTML = data.tests.filter((t) => inFilter(t, filter)).map((t) => {
+      const head = t.group === group ? '' : `<tr class="grp"><td colspan="4">${esc(t.group)}</td></tr>`;
       group = t.group;
-      const w = has(t) && worst(t);
-      const d = w && w.distance;
-      const numbers = w
-        ? `<td class="n" data-l="on script">${t.runs.filter((r) => r.result === 'on script').length} of ${t.runs.length}</td>${d ? `<td class="n" data-l="made">${d.made} of ${d.scripted}</td><td class="n ${d.missed ? 'is-bad' : ''}" data-l="missed">${d.missed}</td><td class="n ${w.result === 'wandered' ? 'is-warn' : ''}" data-l="extra">${d.extra}</td>` : '<td></td><td></td><td></td>'}<td class="where">${where(w)}</td>`
-        : `<td></td><td class="n">${t.calls} scripted</td><td></td><td></td><td></td>`;
-      const why = t.active ? 'Already running' : t.state === 'needs a spec' ? 'Write its fixture spec first' : t.state === 'requires fixtures' ? 'Build its fixtures first' : (!needsClaude() && data.problem) || '';
-      return `${head}<tr class="test has" data-test="${t.key}"><td><button type="button" class="name">${esc(t.title)}</button></td><td>${fixtures(t)}</td><td>${badge(t.state, t.active, t.stale)}</td>${numbers}<td><button type="button" class="run1" data-run-test="${t.key}" ${why ? `disabled title="${esc(why)}"` : ''}>Run</button></td></tr>`;
-    }).join('') || '<tr><td colspan="9" class="sub">No tests here yet.</td></tr>';
+      const why = t.active ? 'Already running' : notReady(t) || (!needsClaude() && data.problem) || '';
+      return `${head}<tr class="test has" data-test="${t.key}"><td><button type="button" class="name">${esc(t.title)}</button></td><td>${badge(t.state, t.active, t.stale)}</td><td class="went">${went(t)}</td><td><button type="button" class="run1" data-run-test="${t.key}" ${why ? `disabled title="${esc(why)}"` : ''}>Run</button></td></tr>`;
+    }).join('') || '<tr><td colspan="4" class="sub">No tests here yet.</td></tr>';
     drawBar();
   }
 
@@ -162,9 +234,17 @@
       return html;
     }).join('');
   }
-  function toDivergence() {
+  const toDivergence = () => scrollTo($('testLedger').querySelector('.div'));
+  // The nth extra call of the run on screen, opened if it is folded away.
+  function toCall(n) {
+    const el = $('testLedger').querySelectorAll('.k-extra')[n];
+    if (!el) return;
+    const fold = el.parentElement;
+    if (fold.hidden) { fold.hidden = false; fold.previousElementSibling.remove(); }
+    scrollTo(el);
+  }
+  function scrollTo(el) {
     const box = $('testScroll');
-    const el = $('testLedger').querySelector('.div');
     box.scrollTop = el ? box.scrollTop + el.getBoundingClientRect().top - box.getBoundingClientRect().top - 90 : 0;
   }
 
@@ -182,8 +262,11 @@
       return w.result === 'wandered' ? ['changed', `${w.distance.extra} extra`] : ['needs_change', w.distance.missed ? `${w.distance.missed} missed` : 'diverged'];
     };
     $('testRail').innerHTML = [...list].sort((a, b) => order(a) - order(b)).map((x) => { const [cls, text] = tag(x); return `<button type="button" class="node ${x === t ? 'on' : ''}" data-test="${x.key}"><span class="ntitle">${esc(x.title)}</span><span class="rbadge ${cls} ${x.stale ? 'old' : ''}"${x.stale ? ` title="${OLD}"` : ''}>${esc(text)}</span></button>`; }).join('');
-    $('testNeeds').innerHTML = `<b>What this scene assumes is in place</b> ${fixtures(t)}${replay.needsHTML({ specified: t.state !== 'needs a spec', list: t.needs })}`;
-    $('testRunPick').innerHTML = t.runs.length > 1 ? t.runs.map((r, i) => `<button type="button" data-pick="${r.id}" class="${r === pick ? 'on' : ''}" title="${esc(about(r))}">Run ${i + 1}</button>`).join('') : '';
+    $('testNeeds').innerHTML = `<b>What this scene assumes is in place</b> ${replay.needsHTML({ specified: t.state !== 'needs a spec', list: t.needs })}`;
+    // Every run of the test, one under the other and to one scale.
+    const length = Math.max(1, ...t.runs.filter((r) => r.track).map((r) => lengthOf(r.track)));
+    $('testPaths').innerHTML = t.runs.map((r, i) => `<div class="lane ${r === pick ? 'on' : ''}" data-pick="${r.id}"><button type="button" title="${esc(about(r))}">Run ${i + 1}</button>${r.track ? pathHTML(r, { width: 1000, length, label: about(r) }) : `<span class="sub">${LABEL[r.result]}</span>`}</div>`).join('');
+    $('testPaths').hidden = !t.runs.length;
     $('testState').innerHTML = t.active || (pick && pick.error) ? badge(pick ? pick.result : t.state, t.active) : '';
     $('testNeeds').hidden = t.state !== 'needs a spec' && !t.needs.length;
     $('testRun1').disabled = !canRun(t) || Boolean(t.active) || Boolean(data.problem && !needsClaude());
@@ -251,6 +334,7 @@
     if (on('#testBack')) { location.hash = '#test'; return; }
     if (on('#testToDiv')) { toDivergence(); return; }
     if (on('#testToScene')) { if (shown) replay.show(shown.scene, shown.finding, `${route()[1]}/${shown.id}`); return; }
+    if ((x = on('.lane.on [data-quest]'))) { toCall(Number(x.dataset.quest)); return; }
     if ((x = on('[data-pick]'))) { location.hash = `#test/${route()[1]}/${x.dataset.pick}`; return; }
     if ((x = on('[data-judge-run]'))) { replay.chooseVerdict(shown.finding, x.dataset.judgeRun); return; }
     if ((x = on('.call'))) { const d = x.nextElementSibling; d.hidden = !d.hidden; x.setAttribute('aria-expanded', String(!d.hidden)); return; }

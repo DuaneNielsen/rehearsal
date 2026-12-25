@@ -7,10 +7,25 @@ import { claude, currentRuns, DEFAULT_MODEL, loadSettings, readiness, readRuns, 
 import { removeAll, vmVersion } from './vm.mjs';
 
 const refuse = (status, message) => Object.assign(new Error(message), { status });
-const brief = ({ id, model, agentVersion, started, ms, result, error, finding, messages, debrief, report }) => ({
+// The calls of a run in order, as [kind, how many in a row]: each scripted call as made, missed, failed or not reached,
+// the calls the script does not have as extra, and left where the run left the script.
+function trackOf(flow) {
+  const out = [];
+  const add = (kind) => { const last = out.at(-1); if (last && last[0] === kind) last[1] += 1; else out.push([kind, 1]); };
+  for (const t of flow) {
+    if (t.diverged) add('left');
+    for (const r of t.rows) {
+      if (r.diverged) add('left');
+      if (r.kind === 'extra') add('extra');
+      else if (r.script) add(r.kind === 'moved' ? 'made' : r.kind); // made somewhere else is made
+    }
+  }
+  return out;
+}
+const brief = ({ id, model, agentVersion, started, ms, result, error, finding, messages, debrief, report, flow }) => ({
   id, model, agentVersion, started, ms, result, error, finding,
   costUsd: [...messages, debrief || {}].reduce((n, m) => n + (m.costUsd || 0), 0),
-  distance: report && report.distance, firstDivergence: report && report.firstDivergence,
+  distance: report && report.distance, firstDivergence: report && report.firstDivergence, track: flow && trackOf(flow),
 });
 
 export function createTests({ simPath, onChange = () => {}, runner = runTests }) {

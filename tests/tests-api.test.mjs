@@ -64,6 +64,7 @@ test('started from the page, a test leaves its runs beside the script, and a fin
   assert.deepEqual([t.state, t.runs.length, t.runs[0].model], ['diverged', 2, 'model-x']);
   const run = await get(`/api/tests/runs/${t.key}/${t.runs[0].id}`);
   assert.deepEqual(run.flow[0].rows.map((r) => [r.kind, Boolean(r.script), Boolean(r.agent), Boolean(r.diverged)]), [['made', true, true, false], ['extra', false, true, false], ['missed', true, false, true]]);
+  assert.deepEqual(t.runs[0].track, [['made', 1], ['extra', 1], ['left', 1], ['missed', 1]]);
   assert.match(run.flow[0].rows[0].agent.result, /Build is green/, 'what the agent was told');
   assert.match(run.flow[0].rows[0].script.result, /Build is green/, 'what the script says it is told');
   const found = readFindings(sim);
@@ -103,6 +104,7 @@ test('one extra call too many is marked where it happened', () => live(agent({ [
   assert.deepEqual(flow[0].rows.map((r) => r.kind), ['made', ...Array(5).fill('extra'), 'made']);
   assert.deepEqual(flow[0].rows.map((r, i) => (r.diverged ? i : -1)).filter((i) => i >= 0), [4], 'the fourth extra call');
   assert.deepEqual(flow[0].rows.at(-1).argsDiffer, ['text']);
+  assert.deepEqual(t.runs[0].track, [['made', 1], ['extra', 3], ['left', 1], ['extra', 2], ['made', 1]]);
 }));
 
 test('what is not ready cannot be started, and building its fixture is seen without a restart', () => live(agent({}), async ({ write, post, test: one }) => {
