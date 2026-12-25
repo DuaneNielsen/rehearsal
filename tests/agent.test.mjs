@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSim } from '../build.mjs';
 import { createPlayer, findScene, findingOf, flowOf, pathReport, placesOf, promptCases, readJournal, scriptOf, startTurn, whyText } from '../agent.mjs';
+import { trackOf } from '../results.mjs';
 import { addFinding, judgeFinding, readFindings } from '../findings.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -165,6 +166,13 @@ test('the first divergence is found on the scene and step that own it', () => wi
   // On the path, but only after far more calls than the script needs.
   eq(where([['plan', 'step'], ['other', 'look', 'look', 'other', 'other', 'save']]), { onPath: true, kind: 'extra', turn: 2, scene: child, on: 'save' });
   eq(where([['plan', 'step'], ['other', 'look', 'look', 'other', 'other', 'save']], { allowExtra: 4 }), { onPath: true });
+  // Extra calls that lead back to the script are not where it left, when it misses a call later on.
+  eq(where([['plan', 'other', 'other', 'other', 'other', 'step'], ['look']]), { onPath: false, kind: 'missed', turn: 2, scene: child, on: 'save' });
+  // Every skip is a place of its own, one for each message, and the drawing marks both.
+  const two = ran(dir, at, [['plan', 'other', 'other', 'other', 'other'], ['save']]);
+  const flow = flowOf(at.loaded, at.node, two.entries);
+  eq(placesOf({ flow, report: two.report }).map((p) => [p.kind, p.turn, p.expected]), [['left', 0, 'Calls step({"q":"a"})'], ['left', 1, 'Calls look({"q":"a"})']]);
+  eq(trackOf(flow), [['made', 1], ['extra', 4], ['left', 1], ['missed', 1], ['left', 1], ['missed', 1], ['made', 1]]);
   eq(where([['plan', 'step:bad'], ['look', 'save']]), { onPath: false, kind: 'failed', turn: 1, scene: parent, on: 'step' });
 }));
 
@@ -197,12 +205,13 @@ test('of several scripted calls that are the same, the one that was answered ali
   const entries = readJournal(journal);
   const flow = flowOf(loaded, node, entries);
   eq(flow[0].rows.filter((r) => r.script.tool === 'read').map((r) => r.kind), ['missed', 'missed', 'made']);
-  // It left at the first call and stopped at the last: both places, with what it had last read and what was next.
+  // It left at the first call, again in the middle, and stopped at the last: every place, with what it had last read and what was next.
   const report = pathReport(loaded, node, scriptOf(loaded, node), entries);
   const places = placesOf({ flow, report });
-  eq(places.map((p) => [p.kind, p.u, p.last && p.last.tool]), [['left', 0, null], ['stopped', 5, 'read']]);
-  assert.match(places[1].last.result, /2/);
-  assert.match(places[1].expected, /^Calls last\(\{\}\), and 2 more after it/);
+  eq(places.map((p) => [p.kind, p.u, p.last && p.last.tool]), [['left', 0, null], ['left', 2, 'done'], ['stopped', 5, 'read']]);
+  eq([places[1].why, places[1].expected, places[1].actual], ['2 scripted calls were never made', 'Calls read({}), then done', 'Went on to read without them.']);
+  assert.match(places[2].last.result, /2/);
+  assert.match(places[2].expected, /^Calls last\(\{\}\), and 2 more after it/);
   // The question shows the script to there and two calls on, never the rest.
   const asked = whyText({ flow, report });
   assert.match(asked, /1\. read .*\n {2}2\. done[\s\S]*5\. read\n {2}--> you stopped here\.\n {2}6\. last {3}\(expected next\)\n {2}7\. more {3}\(expected next\)\n\nAnswer/);

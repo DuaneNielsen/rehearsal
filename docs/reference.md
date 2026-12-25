@@ -120,12 +120,12 @@ faded, until the test runs again.
 
 `rehearsal serve x.sim.js` has a **Test** tab with every test: ready to run, not ready and why, or how its last run went. A run is
 drawn as its trajectory, as long as the run was. It stays on the line while it follows the script, and drops to the lane below for calls
-the script does not have, one dot each. A dashed stretch is a scripted call it skipped, the small arrow is where it left the script,
-and the end is a green tick when it got there or a red cross when it did not. Nothing runs until you press **Run** or **Run all**,
+the script does not have, one dot each. A dashed red stretch is scripted calls it skipped, with a dot for each and how many under it. A small arrow marks each place it left
+the script: calls it skipped, or one that was refused. Extra calls that lead back to the script are a detour, not a place it left. The end is a green tick when it got there or a red cross when it did not. Nothing runs until you press **Run** or **Run all**,
 which says how many agent runs it is about to start. **Stop** ends the machines and drops the runs it cut off. Only the
 machine the server is on can start or stop tests.
 
-Open a test to see its runs one under the other, and the chosen one call by call: on script, extra, or never called. Each call is a line, with a glass that opens the whole of it. Where it left
+Open a test to see its runs one under the other, and the chosen one call by call: on script, extra, or never called. Each call is a line, with a glass that opens the whole of it. At each place it left
 the script, and where it stopped if it did not reach the end, the page shows the last call on the script with what came back, what was
 expected, what the agent did and said, and what it said when asked afterwards. Click any part of a path, or the red result, to go there. **Show in scenario** goes to that step in Replay, where
 the same finding is marked, and **Back to test** returns. A run's findings replace those of the test's earlier starts,
@@ -133,15 +133,15 @@ judged or not. What you said to fix is kept in the findings file, and `rehearsal
 
 An agent gets the same over `rehearsal mcp`: `rehearsal_test_results` draws every test's run in text, one column for each call, and
 with `scene` every run of one test, what its extra calls were, what the agent said about it and what you judged. `rehearsal test`
-prints the trajectory when a run ends. A run that left the script at its fourth extra call, came back and stopped short:
+prints the trajectory when a run ends. A run that skipped calls in five places and stopped short:
 
 ```text
-      v
+           v v     v            v  v
   |    =   .=.==== .============.==.......... X
    ++++ +++       +
 ```
 
-`=` made, `!` refused, `.` never made, `+` extra, `v` where it left the script.
+`=` made, `!` refused, `.` never made, `+` extra, `v` each place it left the script.
 
 ### Fixtures
 
@@ -222,9 +222,9 @@ another message or order with `~`, calls the script does not have with `+`, miss
 that differ. It counts them (`Distance`), names the first point where the run leaves the script, and lists the hooks whose
 output the agent did not get. It does not judge what the agent says.
 
-The first point is the first scripted call the agent missed, made somewhere else or had refused, or the point where the
-calls the script does not have pass the allowance (3; `--allow-extra N`), whichever comes first. A run can stay on the path
-and still have one.
+The first point is the first scripted call the agent missed or had refused. When there is none, it is the first call made somewhere
+else, a check that failed, or the point where the calls the script does not have pass the allowance (3; `--allow-extra N`). A run
+can stay on the path and still have one.
 
 ### Findings on the review page
 

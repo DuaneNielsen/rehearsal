@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createPlayer, findingOf, findScene, flowOf, hookAnswer, HOOKS, pathReport, promptCases, readJournal, scriptOf, startTurn, whyText } from './agent.mjs';
+import { createPlayer, findingOf, findScene, flowOf, hookAnswer, HOOKS, pathReport, placesOf, promptCases, readJournal, scriptOf, startTurn, whyText } from './agent.mjs';
 import { loadSim, readReview } from './build.mjs';
 import { addFinding, replaceFindings } from './findings.mjs';
 import { account } from './key.mjs';
@@ -298,9 +298,9 @@ export async function runTests(simPath, { scenes, runs = 1, model, parallel = 2,
 const secs = (ms) => `${Math.round(ms / 1000)}s`;
 export function runText(run) {
   const d = run.report && run.report.distance;
-  const f = run.report && run.report.firstDivergence;
+  const [p] = placesOf(run);
   return [run.result, d && `${d.made} of ${d.scripted} scripted calls made, ${d.missed} missed, ${d.extra} extra`, secs(run.ms),
-    run.error ? run.error : f && run.result !== 'on script' ? `left the script in message ${f.turn}: ${f.title.toLowerCase()}` : null].filter(Boolean).join('; ');
+    run.error ? run.error : p ? `${p.kind === 'wandered' ? 'wandered' : 'left the script'} in message ${p.turn + 1}: ${p.why[0].toLowerCase()}${p.why.slice(1)}` : null].filter(Boolean).join('; ');
 }
 
 async function main(argv) {

@@ -491,7 +491,7 @@
   /* The Test tab: a table of tests, and one run beside the script. */
   .test-view { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
   .test-view[hidden], .test-view [hidden] { display: none !important; }
-  .t-page { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-bottom: 24px; }
+  .t-page { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
   .t-page > * { flex: 0 0 auto; }
   .t-bar label { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
   .t-bar .t-model { flex: 0 1 230px; min-width: 150px; }
@@ -547,7 +547,9 @@
     .t-table tr.test td:last-child { order: -1; }
     .t-table tr.test td.went { flex: 1 1 260px; white-space: normal; }
   }
-  .t-wrap{border:1px solid var(--line);border-radius:6px;background:var(--panel);overflow-x:auto}
+  /* Only the list scrolls: the controls, the filters and its header row stay. */
+  .t-page>.t-wrap{flex:0 1 auto;min-height:0;border:1px solid var(--line);border-radius:6px;background:var(--panel);overflow:auto}
+  .t-table thead th{position:sticky;top:0;z-index:1;box-shadow:0 1px 0 var(--line)}
   .t-table th,.t-table td{padding:7px 12px}
   .t-table thead th{background:var(--bg);white-space:nowrap}
   .t-table .n{text-align:right;font-variant-numeric:tabular-nums;font-family:var(--mono);font-size:12.5px;white-space:nowrap}
@@ -568,8 +570,8 @@
   .path{display:block;width:100%;height:auto;margin:3px 0}
   .path path{fill:none;stroke:var(--good);stroke-width:4}
   .path .failed{stroke:var(--bad)}.path .gone{fill:var(--bad)}
-  .path .skipped,.path .later{stroke:var(--bad);stroke-width:1.5;stroke-dasharray:3 3}.path .later{stroke:var(--muted)}
   .path .quest path{stroke:var(--hook);stroke-width:2;fill:color-mix(in srgb,var(--hook) 9%,transparent)}
+  .path .skip path{stroke:var(--bad);stroke-width:1.5;stroke-dasharray:3 3}.path .skip circle{fill:var(--bg);stroke:var(--bad);stroke-width:1.5}.path .skip text{fill:var(--bad);font:600 10.5px var(--sans);text-anchor:middle}
   .path .quest circle{fill:var(--hook)}.path .quest text{fill:var(--hook);font:600 10.5px var(--sans);text-anchor:middle}
   .path .mark,.path .from{fill:var(--fg);stroke:none}
   .path .goal.on{fill:var(--good)}.path .goal.off{fill:var(--bad)}.path .tick{stroke:var(--panel);stroke-width:1.8}

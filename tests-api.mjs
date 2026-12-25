@@ -11,7 +11,7 @@ const refuse = (status, message) => Object.assign(new Error(message), { status }
 const brief = ({ id, model, agentVersion, started, ms, result, error, finding, messages, debrief, report, flow }) => ({
   id, model, agentVersion, started, ms, result, error, finding,
   costUsd: [...messages, debrief || {}, (debrief && debrief.then) || {}].reduce((n, m) => n + (m.costUsd || 0), 0),
-  distance: report && report.distance, firstDivergence: report && report.firstDivergence, track: flow && trackOf(flow),
+  distance: report && report.distance, places: placesOf({ flow, report, result }).map(({ kind, cause, turn, expected }) => ({ kind, cause, turn, expected })), track: flow && trackOf(flow),
 });
 
 export function createTests({ simPath, onChange = () => {}, runner = runTests }) {

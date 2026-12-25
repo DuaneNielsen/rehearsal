@@ -1303,7 +1303,8 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     assert.match(await text('#testRows tr.test'), /Left the script in message 1: pong never called/);
     // The path: the call it made, the mark where it left the script, the one it never came back for, and an end not reached.
     const path = (sel) => evaluate(`[...document.querySelectorAll('${sel} .path > :not(title, .hit)')].map((x) => x.getAttribute('class').trim())`);
-    assert.deepEqual(await path('#testRows'), ['from', 'made', 'mark', 'gone', 'skipped', 'goal off', 'tick']);
+    assert.deepEqual(await path('#testRows'), ['from', 'made', 'mark', 'gone', 'skip', 'goal off', 'tick']);
+    assert.equal(await text('#testRows .skip text'), '1', 'how many it skipped');
     assert.match(await text('#testRows .sums'), /1 of 2 on script1 never called/);
     await evaluate("[...document.querySelectorAll('#testTally button')].find((b) => b.textContent.startsWith('Not ready')).click()");
     assert.deepEqual((await rows()).map((r) => r[0]), ['Waiting', 'Unwritten']);
@@ -1315,7 +1316,7 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     await click('#testRows .name');
     await waitFor(() => has('#testLedger [data-place=left]'), 'the divergence');
     assert.equal(await inView('#testLedger [data-place=left]', 'testScroll'), true);
-    assert.deepEqual(await path('#testPaths .lane.on'), ['from', 'made', 'mark', 'gone', 'skipped', 'goal off', 'tick']);
+    assert.deepEqual(await path('#testPaths .lane.on'), ['from', 'made', 'mark', 'gone', 'skip', 'goal off', 'tick']);
     assert.match(await text('#testLedger .advice'), /Asked afterwards, the agent says/);
     assert.match(await text('#testLedger [data-place=left]'), /Left the script here.*Last call on script.*ping.*Expected.*pong.*What happened/s);
     // A line for each call, the same for every kind, and the whole of it behind the glass.
@@ -1351,7 +1352,7 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     // The call it never made goes to the top of where it left the script, right under the pinned prompt, as the mark does.
     const gap = (sel) => evaluate(`(() => { const el = document.querySelector('${sel}').closest('.row'); return Math.round(el.getBoundingClientRect().top - el.closest('section').querySelector('.msg').getBoundingClientRect().bottom); })()`);
     const stuck = () => evaluate("Math.abs(document.querySelector('#testLedger .msg').getBoundingClientRect().top - document.querySelector('.lane.on').getBoundingClientRect().bottom) <= 1");
-    for (const sel of ['.hit[data-u="1"]', '[data-go=left]']) {
+    for (const sel of ['.hit[data-u="1"]', '[data-go^=at]']) {
       await evaluate("document.getElementById('testScroll').scrollTop = 0");
       await press(`#testPaths .lane.on ${sel}`);
       assert.equal(await text('#testLedger .msg .screen'), '> one');

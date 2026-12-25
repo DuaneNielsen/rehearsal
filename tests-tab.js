@@ -31,39 +31,38 @@
 
   function where(run) {
     if (run.error) return esc(run.error.split('\n')[0]);
-    const d = run.firstDivergence;
-    if (!d || run.result === 'on script') return '';
+    const [d, ...more] = run.places || [];
+    if (!d) return '';
     const tool = (/^Calls ([^(]+)\(/.exec(d.expected) || [])[1];
     const name = tool ? `<code>${esc(tool)}</code> ` : 'a call ';
-    const what = { missed: `${name}never called`, extra: 'too many extra calls', moved: `${name}called in another place`, failed: `${name}refused`, check: 'a check failed' }[d.kind];
-    return `Left the script in message ${d.turn}: ${what}`;
+    const what = { missed: `${name}never called`, extra: 'too many extra calls', moved: `${name}called in another place`, failed: `${name}refused`, check: 'a check failed' }[d.cause];
+    const then = [...new Set(more.map((p) => p.turn).filter((t) => t !== d.turn))].map((t) => t + 1);
+    return `${d.kind === 'wandered' ? 'Wandered' : 'Left the script'} in message ${d.turn + 1}: ${what}${then.length ? `, and again in message ${then.join(', ')}` : ''}`;
   }
 
   // A run's trajectory: on the line while it follows the script, down in the lane below for calls the script does not have, dashed
-  // where it skipped scripted calls. As long as the run was, so a run with detours is longer than one without.
+  // where it skipped scripted calls, with a dot for each call and how many under it. As long as the run was, so a run with detours is longer than one without.
   function legsOf(track) {
     const legs = [];
-    let quest = null;
     let left = false;
     let u = 0; // the number of the call, counted as the track does
     for (const [kind, n] of track) {
-      if (kind === 'left') { if (quest) quest.left = true; else left = true; continue; }
-      if (kind === 'extra' || kind === 'missed' || kind === 'not reached') {
-        quest ||= { extra: 0, missed: 0, 'not reached': 0, left, u, gap: null };
-        left = false;
-        if (kind !== 'extra') quest.gap ??= u;
-        quest[kind] += n;
-        u += n;
-        continue;
-      }
-      if (quest) legs.push({ ...quest, back: true });
-      quest = null;
-      for (let i = 0; i < n; i++) { legs.push({ on: kind, left, u: u++ }); left = false; }
+      if (kind === 'left') { left = true; continue; }
+      const last = legs.at(-1);
+      const skip = kind === 'missed' || kind === 'not reached';
+      if (kind === 'extra') { if (last && last.extra) { last.extra += n; last.left ||= left; } else legs.push({ extra: n, u, left }); } else if (skip) {
+        if (last && last.skip && !left) last.skip += n; else legs.push({ skip: n, u, left });
+      } else for (let i = 0; i < n; i++) legs.push({ on: kind, u: u + i, left: left && !i });
+      left = false;
+      u += n;
     }
-    if (quest) legs.push({ ...quest, back: !quest.missed && !quest['not reached'] });
+    const on = legs.findLastIndex((l) => l.on);
+    const short = legs.slice(on + 1).some((l) => l.skip); // calls it never got to
+    legs.forEach((l, i) => { l.back = i < on || !short; });
     return legs;
   }
-  const spanOf = (l) => (l.on ? 1 : l.back ? l.extra + 1 : l.extra + l.missed + l['not reached']);
+  // One for each call, and the way back from extra ones.
+  const spanOf = (l) => (l.on ? 1 : l.extra ? l.extra + (l.back ? 1 : 0) : l.skip);
   const lengthOf = (track) => legsOf(track).reduce((sum, l) => sum + spanOf(l), 0);
   function pathHTML(run, { width, length = lengthOf(run.track), label, names }) {
     const legs = legsOf(run.track);
@@ -74,44 +73,37 @@
     let out = '';
     const line = (cls, a, b) => (b > a ? `<path class="${cls}" d="M${r1(a)} ${top}H${r1(b)}"/>` : '');
     const gone = (cx, cy) => `<circle class="gone" cx="${r1(cx)}" cy="${cy}" r="3.5"/>`;
+    const dots = (n, from, cy) => Array.from({ length: n }, (_, i) => `<circle cx="${r1(from + i * unit)}" cy="${cy}" r="${r1(Math.min(2.4, unit * 0.32))}"/>`).join('');
     // Every part of the path goes to its calls. Runs of calls on the script count as one part when pointed at.
     let hits = '';
     let part = 0;
     const said = (from, n) => { const list = (names || []).slice(from, from + n); return list.length ? `: ${list.slice(0, 8).join(', ')}${n > 8 ? ` and ${n - 8} more` : ''}` : ''; };
-    const hit = (a, b, u, title, y = 0, h = low + 14) => { hits += `<rect class="hit" data-u="${u}" data-part="${part}" x="${r1(a)}" y="${y}" width="${r1(Math.max(b - a, 4))}" height="${h}"><title>${esc(title)}</title></rect>`; };
+    const hit = (a, b, u, title) => { hits += `<rect class="hit" data-u="${u}" data-part="${part}" x="${r1(a)}" y="0" width="${r1(Math.max(b - a, 4))}" height="${low + 14}"><title>${esc(title)}</title></rect>`; };
     for (const [i, l] of legs.entries()) {
-      if (l.on && !(i && legs[i - 1].on)) part += 1;
-      if (!l.on) part += 1;
-      if (l.left && run.result !== 'on script') out += `<path class="mark" data-go="left" d="M${r1(x)} ${top - 5}l-4 -7h8z"><title>Left the script here</title></path>`;
+      if (!l.on || !(i && legs[i - 1].on)) part += 1;
       const end = x + unit * spanOf(l);
+      if (l.left && run.result !== 'on script') out += `<path class="mark" data-go="at ${l.u}" d="M${r1(x + (l.skip ? unit / 2 : 0))} ${top - 5}l-4 -7h8z"><title>${l.extra ? 'More calls than the script needs' : 'Left the script here'}</title></path>`;
       if (l.on) {
         out += line(l.on, x, end);
         let [a, b] = [i, i];
         while (a && legs[a - 1].on) a -= 1;
         while (legs[b + 1] && legs[b + 1].on) b += 1;
         hit(x, end, l.u, `On script, ${b - a + 1} call${b === a ? '' : 's'}${said(legs[a].u, b - a + 1)}`);
+      } else if (l.extra) {
+        const c = Math.min(6, (end - x) / 3);
+        out += `<g class="quest"><path d="M${r1(x)} ${top}C${r1(x + c)} ${top} ${r1(x)} ${low} ${r1(x + c)} ${low}H${r1(end - c)}${l.back ? `C${r1(end)} ${low} ${r1(end - c)} ${top} ${r1(end)} ${top}` : ''}"/>${dots(l.extra, x + unit * (l.back ? 1 : 0.7), low)}<text x="${r1((x + end) / 2)}" y="${low + 13}">${l.extra}</text></g>`;
+        if (!l.back) out += gone(end - 2, low);
+        hit(x, end, l.u, `${l.extra} extra call${l.extra === 1 ? '' : 's'}${said(l.u, l.extra)}`);
       } else {
-        const down = x + (l.extra ? unit * (l.back ? l.extra + 1 : l.extra) : 0);
-        if (l.extra) {
-          const c = Math.min(6, (down - x) / 3);
-          const dots = Array.from({ length: l.extra }, (_, i) => `<circle cx="${r1(x + ((i + (l.back ? 1 : 0.7)) * unit))}" cy="${low}" r="${r1(Math.min(2.4, unit * 0.32))}"/>`).join('');
-          out += `<g class="quest"><path d="M${r1(x)} ${top}C${r1(x + c)} ${top} ${r1(x)} ${low} ${r1(x + c)} ${low}H${r1(down - c)}${l.back ? `C${r1(down)} ${low} ${r1(down - c)} ${top} ${r1(down)} ${top}` : ''}"/>${dots}<text x="${r1((x + down) / 2)}" y="${low + 13}">${l.extra}</text></g>`;
-        }
-        const gap = l.missed + l['not reached'];
-        if (l.extra) hit(x, down, l.u, `${l.extra} extra call${l.extra === 1 ? '' : 's'}${l.gap === null ? said(l.u, l.extra) : ''}`, gap ? top + 6 : 0);
-        if (gap) hit(l.back ? x : l.extra ? down : x, end, l.gap, `${gap} never called${l.extra ? '' : said(l.gap, gap)}`, 0, l.extra && l.back ? top + 6 : undefined);
-        if (l.back) out += gap ? line('skipped', x, end) : '';
-        else {
-          out += l.extra ? gone(down - 2, low) : gone(x + 4, top);
-          const missed = down + unit * l.missed;
-          out += line('skipped', l.extra ? down : x + 9, missed) + line('later', missed, end);
-        }
+        if (!l.back && !(i && legs[i - 1].extra)) out += gone(x, top);
+        out += `<g class="skip"><path d="M${r1(x)} ${top}H${r1(end)}"/>${dots(l.skip, x + unit / 2, top)}<text x="${r1((x + end) / 2)}" y="${top + 15}">${l.skip}</text></g>`;
+        hit(x, end, l.u, `${l.skip} never called${said(l.u, l.skip)}`);
       }
       x = end;
     }
-    const there = !legs.length || Boolean(legs.at(-1).on || legs.at(-1).back);
+    const there = !legs.length || legs.at(-1).back;
     out += `<circle data-go="${there ? 'end' : 'stopped'}" class="goal ${there ? 'on' : 'off'}" cx="${r1(x + 9)}" cy="${top}" r="6.5"><title>${there ? 'Got to the end' : 'Never got to the end'}</title></circle><path class="tick" d="M${there ? `${r1(x + 6)} ${top}l2.2 2.4 3.8 -4.8` : `${r1(x + 6.4)} ${top - 2.6}l5.2 5.2m0-5.2l-5.2 5.2`}"/>`;
-    return `<svg class="path" viewBox="0 0 ${width} ${legs.some((l) => l.extra) ? low + 16 : top + 10}" style="max-width:${width}px" role="img" aria-label="${esc(label)}"><circle class="from" cx="8" cy="${top}" r="3.5"/>${out}${hits}</svg>`;
+    return `<svg class="path" viewBox="0 0 ${width} ${legs.some((l) => l.extra) ? low + 16 : legs.some((l) => l.skip) ? top + 20 : top + 10}" style="max-width:${width}px" role="img" aria-label="${esc(label)}"><circle class="from" cx="8" cy="${top}" r="3.5"/>${out}${hits}</svg>`;
   }
 
   // How a run went: its path, where it left the script, and what it adds up to.
@@ -251,7 +243,7 @@
     const second = d && d.then && d.then.reply;
     const advice = d && (second || d.reply) ? `<div class="advice"><h4>Asked afterwards, the agent says</h4><div class="said">${rich(second || d.reply)}${second && d.reply ? `<div class="first"><b>Before it saw the script:</b> ${rich(d.reply)}</div>` : ''}</div></div>` : `<h4>Asked afterwards</h4><div class="unasked"><span class="none-here">${d && d.error ? `It did not answer: ${esc(d.error)}` : 'This run was never asked why.'}</span>${again()}</div>`;
     const asked = d ? `<details class="asked"><summary>What it was asked</summary><div class="quote">${esc([d.prompt, d.then && d.then.prompt].filter(Boolean).join('\n\n'))}</div></details>` : '';
-    return `<div class="row place" data-place="${p.kind}"><h3>${p.kind === 'left' ? 'Left the script here' : 'Stopped here'} <span>${esc(p.why)}</span></h3>${p.last ? `<h4>Last call on script <button type="button" class="inspect-part" aria-haspopup="dialog" data-look="${i}" title="Inspect the whole call" aria-label="Inspect the whole call">${GLASS}</button></h4><div class="io"><b>in</b><code>${esc(p.last.tool)} ${esc(argsOf(p.last))}</code></div><div class="io"><b>out</b>${answerHTML(p.last.result)}</div>` : '<h4>Last call on script</h4><span class="none-here">No calls yet: this was its first move.</span>'}${replay.outcomeHTML(p)}${lastHere && reply ? `<h4>What it said</h4><div class="quote">${rich(reply)}</div>` : ''}${advice}${asked}${f ? `<div class="acts">${replay.verdictHTML(f, (v) => `data-judge-run="${v}"`)}</div>` : ''}</div>`;
+    return `<div class="row place" data-place="${p.kind}" data-at="${p.u}"><h3>${{ left: 'Left the script here', wandered: 'Wandered here' }[p.kind] || 'Stopped here'} <span>${esc(p.why)}</span></h3>${p.last ? `<h4>Last call on script <button type="button" class="inspect-part" aria-haspopup="dialog" data-look="${i}" title="Inspect the whole call" aria-label="Inspect the whole call">${GLASS}</button></h4><div class="io"><b>in</b><code>${esc(p.last.tool)} ${esc(argsOf(p.last))}</code></div><div class="io"><b>out</b>${answerHTML(p.last.result)}</div>` : '<h4>Last call on script</h4><span class="none-here">No calls yet: this was its first move.</span>'}${replay.outcomeHTML(p)}${lastHere && reply ? `<h4>What it said</h4><div class="quote">${rich(reply)}</div>` : ''}${advice}${asked}${f ? `<div class="acts">${replay.verdictHTML(f, (v) => `data-judge-run="${v}"`)}</div>` : ''}</div>`;
   }
 
   // The run, message by message, a line each for every call, what a hook said and the reply. The glass opens the whole of it, as in the replay.
@@ -318,13 +310,14 @@
     const ledger = $('testLedger');
     for (const b of ledger.querySelectorAll('.hit-now')) b.classList.remove('hit-now');
     if (where === 'end') { scrollTo(null); $('testScroll').scrollTop = $('testScroll').scrollHeight; return; }
-    if (typeof where === 'string') { scrollTo(ledger.querySelector(`[data-place=${where}]`) || ledger.querySelector('[data-place]')); return; }
+    if (typeof where === 'string') { scrollTo(where.startsWith('at ') ? ledger.querySelector(`[data-at="${where.slice(3)}"]`) : ledger.querySelector(`[data-place=${where}]`) || [...ledger.querySelectorAll('[data-place]')].at(where === 'stopped' ? -1 : 0)); return; }
     const call = ledger.querySelector(`[data-n="${where}"]`);
     if (!call) return;
     call.classList.add('hit-now');
     const row = call.closest('.row');
     // Where it left before a call it never made, that is what happened here: the call is the line after it.
-    const before = row.previousElementSibling;
+    let before = row.previousElementSibling; // the first of the calls it skipped there has it
+    while (before && before.matches('.k-never')) before = before.previousElementSibling;
     scrollTo(row.matches('.k-never') && before && before.matches('.place') ? before : row);
   }
 
@@ -341,7 +334,7 @@
     $('testNeeds').classList.toggle('flat', !pick); // nothing else to show yet
     if (!pick) $('testNeeds').open = true;
     else if (flat) $('testNeeds').open = false;
-    const toRed = Boolean(pick && pick.firstDivergence && pick.result !== 'on script'); // the result is then the way to where it left
+    const toRed = Boolean(pick && pick.places && pick.places.length); // the result is then the way to where it left
     $('testState').innerHTML = t.active || (pick && !toRed) ? badge(pick ? pick.result : t.state, t.active) : '';
     $('testRun1').disabled = !canRun(t) || Boolean(t.active) || Boolean(data.problem && !needsClaude());
     $('testRun1').dataset.runTest = t.key;
