@@ -584,7 +584,7 @@
   .sums .k i.ok{background:var(--good)}.sums .k i.wandered{background:var(--hook)}.sums .k i.error{background:var(--muted)}
   .seg{display:inline-flex}.seg button{border-radius:0;margin-left:-1px}.seg button:first-child{border-radius:4px 0 0 4px;margin-left:0}.seg button:last-child{border-radius:0 4px 4px 0}.seg button:only-child{border-radius:4px}
   .seg button.on{background:var(--accent);border-color:var(--accent);color:var(--panel)}
-  .flow .row,.pin .row{grid-template-columns:136px minmax(0,1fr)}
+  .flow .row{grid-template-columns:136px minmax(0,1fr)}
   #testFlow{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
   .t-one{flex-wrap:wrap}.t-one h2{flex:1 1 260px;min-width:0;margin:0;font-size:15px;text-transform:none;letter-spacing:0;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #testToDiv{color:var(--bad);background:var(--bad-bg);border-color:var(--bad);font-weight:600}#testToDiv.wandered{color:var(--hook);border-color:var(--hook);background:none}
@@ -592,7 +592,9 @@
   #testNeeds .fxspec{position:absolute;right:0;top:calc(100% + 6px);width:min(460px,80vw);max-height:60vh;overflow-y:auto;border:1px solid var(--line);border-radius:6px;box-shadow:0 8px 20px rgb(0 0 0 / .3);z-index:9}
   #testNeeds.flat{flex:1 1 100%;order:9}#testNeeds.flat summary{display:none}#testNeeds.flat .fxspec{position:static;width:auto;box-shadow:none}
   /* The run being read stays at the top, with the prompt it is on under it, while the others scroll away. */
-  #testPin{top:var(--lane,0px)}
+  #testLedger{overflow:clip}
+  .flow .msg{position:sticky;top:var(--lane,0px);z-index:3;background:color-mix(in srgb,var(--accent) 16%,var(--panel));border:2px solid var(--accent);box-shadow:0 6px 12px rgb(0 0 0 / .25)}
+  .flow .msg .kind{color:var(--accent)}.flow .msg .screen{flex:1 1 auto;min-width:0;margin:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;padding-block:0;border-block:6px solid var(--term-bg)}
   #testPaths{display:contents}.lane{background:var(--bg)}.lane.on{position:sticky;top:0;z-index:4;border-bottom:1px solid var(--line)}
   .lane [data-u],.lane [data-go]{cursor:pointer}.path .hit{fill:transparent;stroke:none}.path .hit:hover,.path .hit.same{fill:color-mix(in srgb,var(--accent) 22%,transparent)}
   .flow .line>.kind,.flow .line>.cell{padding-block:4px}.flow .line>.cell{display:flex;align-items:center;gap:8px}.line .inspect-part{flex:none;width:24px;height:22px;color:var(--muted)}.line .inspect-part svg{width:13px;height:13px}.line .inspect-part:hover{color:var(--accent)}
@@ -725,7 +727,7 @@
     <div id="testFlow" hidden>
       <div class="bar t-one"><button type="button" id="testBack" aria-label="All tests" title="All tests">←</button><h2 id="testTitle"></h2><button type="button" id="testToDiv" title="Go to where it left the script"></button><span id="testState"></span><details id="testNeeds"><summary></summary><div class="fxspec"></div></details><button type="button" id="testRun1">Run</button><button type="button" id="testToScene" class="primary">Show in scenario →</button></div>
       <div id="testError" class="err-banner" role="alert" hidden></div>
-      <div id="testScroll" tabindex="0" aria-label="The runs of this test, and one of them step by step"><div id="testPaths"></div><div class="pin" id="testPin" aria-hidden="true" hidden><div class="row"><div class="kind">prompt</div><div class="cell"><div class="screen"></div></div></div></div><div class="ledger flow" id="testLedger"></div></div>
+      <div id="testScroll" tabindex="0" aria-label="The runs of this test, and one of them step by step"><div id="testPaths"></div><div class="ledger flow" id="testLedger"></div></div>
     </div>
   </div>
   <div id="viewIntent" class="intent-view" hidden></div>

@@ -252,12 +252,13 @@
   let ledger = ''; // as last drawn: a refresh that changes nothing leaves the scrolling alone
   function drawLedger() {
     let u = 0;
-    const line = (cls, label, see, text) => `<div class="row line ${cls}"><div class="kind">${label}</div><div class="cell">${text}<button type="button" class="inspect-part" data-see="${see}" aria-haspopup="dialog" title="Inspect" aria-label="Inspect">${GLASS}</button></div></div>`;
+    const glass = (see) => `<button type="button" class="inspect-part" data-see="${see}" aria-haspopup="dialog" title="Inspect" aria-label="Inspect">${GLASS}</button>`;
+    const line = (cls, label, see, text) => `<div class="row line ${cls}"><div class="kind">${label}</div><div class="cell">${text}${glass(see)}</div></div>`;
     const said = (cls, label, see, text) => line(cls, esc(label), see, `<div class="call text">${esc(text.trim().split('\n')[0].replace(/[*`]/g, ''))}</div>`);
     const html = shown.flow.map((t, i) => {
       const here = shown.places.map((p, k) => ({ p, k })).filter(({ p }) => p.turn === i);
       const places = (list) => list.map(({ p, k }) => placeHTML(p, k)).join('');
-      let out = `<div class="row msg" data-prompt="${i}"><div class="kind">${replay.kind('user')}</div><div class="cell"><div class="screen">&gt; ${esc(t.prompt)}</div></div></div>${places(here.filter(({ p }) => p.u === null))}`;
+      let out = `<section><div class="row line msg" data-prompt="${i}"><div class="kind">${replay.kind('user')}</div><div class="cell"><div class="screen">&gt; ${esc(t.prompt)}</div>${glass(`${i} prompt`)}</div></div>${places(here.filter(({ p }) => p.u === null))}`;
       t.rows.forEach((r, k) => {
         if (r.kind === 'hook') { out += said('k-hook', `${r.event} hook`, `${i} ${k}`, r.text); return; }
         if (r.kind !== 'extra' && !r.script) return; // the other end of a call made in another place, which has its line where the script has it
@@ -271,7 +272,7 @@
         u += 1;
       });
       const reply = (shown.messages[i] || {}).reply;
-      return reply && !here.length ? out + said('k-reply', replay.kind('say'), i, reply) : out;
+      return `${reply && !here.length ? out + said('k-reply', replay.kind('say'), i, reply) : out}</section>`;
     }).join('');
     if (html !== ledger) $('testLedger').innerHTML = html;
     ledger = html;
@@ -280,6 +281,7 @@
   function inspect(see) {
     const [t, k] = see.split(' ');
     if (k === undefined) { replay.look(replay.kind('say'), shown.messages[t].reply); return; }
+    if (k === 'prompt') { replay.look(replay.kind('user'), shown.flow[t].prompt); return; }
     const r = shown.flow[t].rows[k];
     if (r.kind === 'hook') { replay.look(`${r.event} hook`, r.text); return; }
     const part = (label, c) => `${label}\n\n${c.tool} ${JSON.stringify(c.args || {}, null, 2)}\n\n${c.result}`;
@@ -287,41 +289,30 @@
     replay.look((r.agent || r.script).tool, [r.agent && part('What the agent called, and the answer', r.agent), script && part('What the script has here', r.script)].filter(Boolean).join('\n\n\n'));
   }
 
-  // Room taken at the top by the run's own path and the prompt under it.
-  const laneHeight = () => { const lane = $('testPaths').querySelector('.lane.on'); return lane ? lane.offsetHeight : 0; };
-  // As in the replay: the prompt the steps on screen belong to stays in view, and the next one pushes it out.
-  function drawPin() {
-    const lane = laneHeight();
-    $('testScroll').style.setProperty('--lane', `${lane}px`);
-    const top = $('testScroll').getBoundingClientRect().top + lane;
-    const prompts = [...$('testLedger').querySelectorAll('[data-prompt]')];
-    const at = prompts.findLastIndex((el) => el.getBoundingClientRect().top < top - 1);
-    $('testPin').hidden = at < 0;
-    if (at < 0) return;
-    $('testPin').querySelector('.kind').textContent = replay.kind('user');
-    $('testPin').querySelector('.screen').textContent = `> ${shown.flow[at].prompt}`;
-    const row = $('testPin').firstElementChild;
-    const room = prompts[at + 1] ? prompts[at + 1].getBoundingClientRect().top - top - row.offsetHeight : 0;
-    row.style.transform = room < 0 ? `translateY(${room}px)` : '';
+  // Room taken at the top by the run's own path. The prompt sticks under it for as long as its message lasts (page.html).
+  function setLane() {
+    const lane = $('testPaths').querySelector('.lane.on');
+    $('testScroll').style.setProperty('--lane', `${lane ? lane.offsetHeight : 0}px`);
+    return lane ? lane.offsetHeight : 0;
   }
-  // Puts the top of a row right under them, with as much room below the run as that takes.
+  // Puts the top of a row right under the prompt it belongs to, with as much room below the run as that takes.
   function scrollTo(el) {
     const box = $('testScroll');
     const ledger = $('testLedger');
+    const lane = setLane();
     ledger.style.paddingBottom = '';
-    if (el === ledger.lastElementChild) { box.scrollTop = box.scrollHeight; drawPin(); return; }
-    if (el) ledger.style.paddingBottom = `${Math.max(0, box.clientHeight - (ledger.getBoundingClientRect().bottom - el.getBoundingClientRect().top))}px`;
-    for (let i = 0; i < 2; i += 1) { // the second time for the prompt that is then pinned over it
-      const pin = $('testPin').hidden ? 0 : $('testPin').firstElementChild.offsetHeight;
-      box.scrollTop = el ? box.scrollTop + el.getBoundingClientRect().top - box.getBoundingClientRect().top - laneHeight() - pin - 8 : 0;
-      drawPin();
-    }
+    if (!el) { box.scrollTop = 0; return; }
+    const over = lane + el.parentElement.firstElementChild.offsetHeight;
+    const { top } = el.getBoundingClientRect();
+    ledger.style.paddingBottom = `${Math.max(0, box.clientHeight - over - (ledger.getBoundingClientRect().bottom - top))}px`;
+    box.scrollTop += top - box.getBoundingClientRect().top - over;
   }
   // To a call by its number, or to a place the run went another way. A run that stopped where it left has the one place.
   function goTo(where) {
     const ledger = $('testLedger');
     for (const b of ledger.querySelectorAll('.hit-now')) b.classList.remove('hit-now');
-    if (typeof where === 'string') { scrollTo(where === 'end' ? ledger.lastElementChild : ledger.querySelector(`[data-place=${where}]`) || ledger.querySelector('[data-place]')); return; }
+    if (where === 'end') { scrollTo(null); $('testScroll').scrollTop = $('testScroll').scrollHeight; return; }
+    if (typeof where === 'string') { scrollTo(ledger.querySelector(`[data-place=${where}]`) || ledger.querySelector('[data-place]')); return; }
     const call = ledger.querySelector(`[data-n="${where}"]`);
     if (!call) return;
     call.classList.add('hit-now');
@@ -370,7 +361,7 @@
     if (shown.flow) drawLedger(); else $('testLedger').innerHTML = ledger = '';
     if (drawn !== shown.id || want !== null) { drawn = shown.id; goTo(want ?? 'left'); }
     want = null;
-    drawPin();
+    setLane();
   }
 
   const route = () => location.hash.slice(1).split('/');
@@ -437,8 +428,7 @@
     const hit = e.target.closest('.path .hit');
     if (hit) for (const x of hit.parentElement.querySelectorAll(`[data-part="${hit.dataset.part}"]`)) x.classList.add('same');
   });
-  $('testScroll').addEventListener('scroll', drawPin, { passive: true });
-  window.addEventListener('resize', () => { if (shown) drawPin(); });
+  window.addEventListener('resize', () => { if (shown) setLane(); });
   $('claudeOpen').addEventListener('click', openClaude);
   $('claudeCancel').addEventListener('click', closeClaude);
   $('claudeBox').addEventListener('close', closeClaude);

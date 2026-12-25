@@ -1319,7 +1319,7 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     assert.match(await text('#testLedger .advice'), /Asked afterwards, the agent says/);
     assert.match(await text('#testLedger [data-place=left]'), /Left the script here.*Last call on script.*ping.*Expected.*pong.*What happened/s);
     // A line for each call, the same for every kind, and the whole of it behind the glass.
-    assert.deepEqual(await evaluate("[...document.querySelectorAll('#testLedger .line')].map((r) => [r.querySelector('.kind').textContent, r.querySelector('.call').textContent.trim(), !!r.querySelector('[data-see]')])"), [['Stop hook', 'Go <b>on</b>', true], ['✓ on script', 'ping', true], ['✕ never called', 'pong', true]]);
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('#testLedger .line:not(.msg)')].map((r) => [r.querySelector('.kind').textContent, r.querySelector('.call').textContent.trim(), !!r.querySelector('[data-see]')])"), [['Stop hook', 'Go <b>on</b>', true], ['✓ on script', 'ping', true], ['✕ never called', 'pong', true]]);
     await click('#testLedger .k-made [data-see]');
     assert.match(await text('#resultBody'), /What the agent called, and the answer.*ping.*ok/s);
     await click('#closeResult');
@@ -1348,21 +1348,33 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     writeFileSync(kept, whole);
     await reopen();
     // The call it never made goes to the top of where it left the script, right under the pinned prompt, as the mark does.
-    const gap = () => evaluate("Math.round(document.querySelector('#testLedger [data-place=left]').getBoundingClientRect().top - document.querySelector('#testPin .row').getBoundingClientRect().bottom)");
+    const gap = (sel) => evaluate(`(() => { const el = document.querySelector('${sel}').closest('.row'); return Math.round(el.getBoundingClientRect().top - el.closest('section').querySelector('.msg').getBoundingClientRect().bottom); })()`);
+    const stuck = () => evaluate("Math.abs(document.querySelector('#testLedger .msg').getBoundingClientRect().top - document.querySelector('.lane.on').getBoundingClientRect().bottom) <= 1");
     for (const sel of ['.hit[data-u="1"]', '[data-go=left]']) {
       await evaluate("document.getElementById('testScroll').scrollTop = 0");
       await press(`#testPaths .lane.on ${sel}`);
-      assert.equal(await text('#testPin .screen'), '> one');
-      assert.ok(Math.abs(await gap() - 8) <= 1, `${sel}: ${await gap()}`);
+      assert.equal(await text('#testLedger .msg .screen'), '> one');
+      assert.ok(Math.abs(await gap('#testLedger [data-place=left]')) <= 1, sel);
+      assert.equal(await stuck(), true);
     }
+    // A call goes right under its prompt, however often it is pressed: the prompt is always there and never over it.
+    for (let i = 0; i < 3; i += 1) {
+      await press('#testPaths .lane.on .hit[data-u="0"]');
+      assert.equal((await text('#testLedger .hit-now')).trim(), 'ping');
+      assert.ok(Math.abs(await gap('#testLedger .hit-now')) <= 1, `press ${i + 1}: ${await gap('#testLedger .hit-now')}`);
+      assert.equal(await stuck(), true);
+    }
+    await click('#testLedger .msg [data-see]');
+    assert.equal(await text('#resultBody'), 'one');
+    await click('#closeResult');
     // The wheel scrolls the page wherever the pointer is on a line of the run.
     await evaluate("document.getElementById('testScroll').scrollTop = 0");
     const at = await evaluate("(() => { const r = document.querySelector('#testLedger .k-made .cell').getBoundingClientRect(); return { x: r.left + 40, y: r.top + 5 }; })()");
     await send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...at, deltaX: 0, deltaY: 120 });
     await waitFor(() => evaluate("document.getElementById('testScroll').scrollTop > 0"), 'the wheel to scroll');
     await click('#testToDiv');
-    assert.equal(await text('#testPin .screen'), '> one');
-    assert.equal(await evaluate("!document.getElementById('testPin').hidden && document.querySelector('#testPin .row').getBoundingClientRect().top >= document.querySelector('.lane.on').getBoundingClientRect().bottom - 1"), true);
+    assert.equal(await text('#testLedger .msg .screen'), '> one');
+    assert.equal(await stuck(), true);
     await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 700, deviceScaleFactor: 1, mobile: false });
     assert.equal(await evaluate("document.querySelector('#testNeeds b b')"), null, 'markup in a spec stays text');
     // The same place on the scenario, and back. In a short window, where the step and its finding only just fit.
