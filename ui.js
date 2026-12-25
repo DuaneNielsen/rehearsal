@@ -2047,12 +2047,10 @@
     const withFeedback = leaf.chain.filter(hasFeedback);
     const blocked = withFeedback.length > 0;
     const next = nextUnreviewedScene();
-    const label = leaf.chain.map((n) => n.title).join(' › ');
     const nextBtn = next
       ? `<button type="button" id="btnReviewNext" title="Jump to ${esc(next.title)} at its parent branch point and play it">Review next →</button>`
       : `<span class="sub">No other paths awaiting review</span>`;
-    $('ledgerFoot').innerHTML = `<span class="sub">End of path: <strong>${esc(label)}</strong></span>
-      <span class="scene-actions">
+    $('ledgerFoot').innerHTML = `<span class="scene-actions">
         <button type="button" class="${allApproved ? 'scene-btn done' : 'primary'}" id="btnApproveFullPath" ${blocked ? `disabled title="Resolve the feedback first"` : ''}>${allApproved ? '✓ Full path approved' : '✓ Approve full path'}</button>
         ${blocked ? `<span class="warn" id="approveBlocked" data-feedback-scenes>${withFeedback.length} scene${withFeedback.length === 1 ? '' : 's'} on this path ${withFeedback.length === 1 ? 'has' : 'have'} feedback to address: ${withFeedback.map((n) => esc(n.title)).join(', ')}</span>` : ''}
         ${blocked ? `<button type="button" class="scene-btn tick" id="btnAcceptFeedback" title="Approve these scenes at their current trace and keep the notes as resolved history">✓ Accept feedback on this path</button>` : ''}
