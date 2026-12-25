@@ -1107,7 +1107,7 @@
       const checkScene = leaf ? sceneAt(ev.step) : null;
       const reworded = checkScene && staleOf(checkScene).some((x) => x.req === ev.req && x.label === ev.label);
       const reviewTag = reworded ? ` <span class="rbadge needs_review" title="${esc(ev.req)} was reworded since this scene was approved; re-approve to refresh the stamp">needs review</span>` : '';
-      return `<div class="row band expect ${ev.pass ? 'pass' : 'fail'}"><span class="pill">${ev.pass ? 'holds' : 'broken'}</span> ${chips([ev.req])} ${esc(ev.label)}${ev.error ? ` <span class="t-dimtext">(${esc(ev.error)})</span>` : ''}${reviewTag}</div>`;
+      return `<div class="row band expect ${ev.pass ? 'pass' : 'fail'}"><span class="pill">${ev.pass ? '✓ check' : '✕ check failed'}</span> ${chips([ev.req])} ${esc(ev.label)}${ev.error ? ` <span class="t-dimtext">(${esc(ev.error)})</span>` : ''}${reviewTag}</div>`;
     }
     if (ev.type === 'world') {
       const errs = ev.log.filter((l) => l.error).map((l) => l.error).concat(ev.error ? [ev.error] : []);
@@ -1281,7 +1281,7 @@
     $('reqPanel').hidden = !row;
     if (!row) return;
     const scenes = [...new Map(row.tests.map((t) => [t.node, t.title])).entries()];
-    $('reqPanel').innerHTML = `<div><span class="pill">Tag in focus</span><b>${esc(row.id)}</b> <span class="state ${row.state}">${row.state}</span></div>
+    $('reqPanel').innerHTML = `<div><span class="pill">Tag in focus</span><b>${esc(row.id)}</b> <span class="state ${row.state}">${{ holds: 'checks pass', broken: 'check failed' }[row.state] || row.state}</span></div>
       <div class="sub">Tagged on ${esc(row.implementedBy.join(', ') || 'nothing')}.</div>
       <div class="sub">Asserted in ${scenes.length ? scenes.map(([id, t]) => `<button type="button" class="jump" data-node="${id}">${esc(t)}</button>`).join(' ') : 'no scene'}</div>
       <div><button type="button" id="clearReq" data-clear="1">Clear focus</button></div>`;
@@ -1299,6 +1299,9 @@
 
   // What the steps on screen are for stays at the top of the replay while they scroll under it: the latest human prompt,
   // or the title of the scene until it has a prompt of its own. The next one pushes it out and takes its place.
+  // A scene that opens on a prompt leaves that to its prompt: its title goes by underneath. Only when the reader is
+  // taken to such a title (`cleared`) does it push the old prompt out itself, so that nothing covers it.
+  let cleared = null;
   let pins = []; // { step, kind, text, said } in order: what is pinned from that step on; said is the prompt a scene carries on from
   let sceneStep = {}; // a scene's title row carries the scene, not its step
   function findPins(events) {
@@ -1306,26 +1309,27 @@
     sceneStep = {};
     let scene = null;
     let said = '';
+    const opensOnPrompt = (i) => (events.slice(i + 1).find((e) => e.type !== 'note') || {}).type === 'user';
     const pinScene = (step) => pins.push({ step, kind: said ? (scene.node === node.id ? 'Selected scene' : 'Scene') : 'Session start', text: scene.title, said });
-    for (const ev of events) {
+    for (const [i, ev] of events.entries()) {
       if (ev.type === 'user') {
         said = ev.text;
         pins.push({ step: ev.step, kind: 'Prompt', text: ev.text });
       } else if (ev.type === 'scene') {
         scene = ev;
         sceneStep[ev.node] = ev.step;
-        pinScene(ev.step);
+        if (said && opensOnPrompt(i)) pins.push({ step: ev.step, opens: ev.node });
+        else pinScene(ev.step);
       } else if (ev.type === 'session' && !ev.actor && said) {
         said = '';
         pinScene(ev.step);
       }
     }
   }
-  const pinBefore = (step) => pins.filter((p) => p.step < step).pop() || null;
   const stepOf = (el) => (el.dataset.step !== undefined ? Number(el.dataset.step) : sceneStep[el.dataset.scene] ?? null);
   function setPin(p) {
-    $('pin').hidden = !p;
-    if (!p) return 0;
+    $('pin').hidden = !p || !!p.opens;
+    if ($('pin').hidden) return 0;
     const human = p.kind === 'Prompt';
     $('pin').querySelector('.kind').textContent = p.kind;
     const box = $('pin').querySelector('.cell').firstElementChild;
@@ -1338,14 +1342,22 @@
     if (isDemoMode()) { setPin(null); return; }
     const top = $('scroller').getBoundingClientRect().top;
     const rows = [...$('rows').children];
+    if (cleared) {
+      // Back to the usual way where both show the same: the old prompt whole again, or the new one in its place.
+      const title = rows.findIndex((el) => el.dataset.scene === cleared);
+      const own = rows.slice(title + 1).find((el) => pins.some((p) => p.kind && p.step === stepOf(el)));
+      if (title < 0 || rows[title].getBoundingClientRect().top - top > 200 || (own && own.getBoundingClientRect().top < top - 1)) cleared = null;
+    }
+    const active = pins.filter((p) => !p.opens || p.opens === cleared);
     const at = rows.findIndex((el) => el.getBoundingClientRect().bottom > top + 1);
     if (at < 0 || (at === 0 && rows[0].getBoundingClientRect().top >= top)) { setPin(null); return; }
     // A title or prompt that is still whole at the top speaks for itself.
-    if (rows[at].getBoundingClientRect().top >= top - 1 && pins.some((p) => p.step === stepOf(rows[at]))) { setPin(null); return; }
+    if (rows[at].getBoundingClientRect().top >= top - 1 && active.some((p) => p.step === stepOf(rows[at]))) { setPin(null); return; }
     // A row that is no step of its own (a fold, the end of a scene) belongs to the steps before the next one.
     const next = rows.slice(at + 1).map(stepOf).find((x) => x !== null);
-    const height = setPin(pinBefore(stepOf(rows[at]) !== null ? stepOf(rows[at]) + 1 : next ?? Infinity));
-    const coming = rows.slice(at + 1).find((el) => pins.some((p) => p.step === stepOf(el)));
+    const until = stepOf(rows[at]) !== null ? stepOf(rows[at]) + 1 : next ?? Infinity;
+    const height = setPin(active.filter((p) => p.step < until).pop());
+    const coming = rows.slice(at + 1).find((el) => active.some((p) => p.step === stepOf(el)));
     const room = coming ? coming.getBoundingClientRect().top - top - height : 0;
     $('pin').firstElementChild.style.transform = room < 0 ? `translateY(${room}px)` : '';
   }
@@ -1353,6 +1365,7 @@
   window.addEventListener('resize', drawPin);
   function alignTop(el) {
     const sc = $('scroller');
+    if (el.dataset.scene) cleared = el.dataset.scene;
     sc.scrollTop += el.getBoundingClientRect().top - sc.getBoundingClientRect().top;
     drawPin();
   }
@@ -1504,10 +1517,10 @@
     window.__REHEARSAL_DEMO_POS__ = pos;
     window.__REHEARSAL_DEMO_TOTAL__ = r.total;
     $('play').textContent = (timer || typeTimer) ? 'Pause' : 'Play';
-    // Failure-only: silent while every check holds, names the count when any is broken.
+    // Failure-only: silent while every check passes, names the count when any fails.
     const bad = r.checks.filter((c) => !c.pass).length;
     $('verdict').hidden = !bad;
-    $('verdict').textContent = bad ? `${bad} check${bad === 1 ? '' : 's'} broken` : '';
+    $('verdict').textContent = bad ? `${bad} check${bad === 1 ? '' : 's'} failed` : '';
     const atEnd = pos >= r.total;
     $('scroller').classList.toggle('at-end', atEnd);
     if (atEnd) $('spacer').style.height = '0px';
