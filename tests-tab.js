@@ -9,9 +9,9 @@
   const MEANS = { 'on script': 'Every scripted call was made, with at most 3 extra', wandered: 'Every scripted call was made, with more than 3 extra', diverged: 'A scripted call was missed or refused, or a check failed', error: 'The run could not finish, so it says nothing about the script', 'requires fixtures': 'Its spec is written; some of the fixtures are still to build', 'needs a spec': 'Nobody has written what this scene needs yet' };
   const tip = (state) => (MEANS[state] ? ` title="${MEANS[state]}"` : '');
   const ORDER = ['error', 'diverged', 'wandered', 'on script'];
-  const FILTERS = [['results', 'Has results'], ['all', 'All'], ['on script', 'On script'], ['wandered', 'Wandered'], ['diverged', 'Diverged'], ['error', 'Could not run'], ['not run', 'Not run'], ['requires fixtures', 'Requires fixtures'], ['needs a spec', 'Needs a spec']];
+  const FILTERS = [['all', 'All'], ['results', 'Has results'], ['on script', 'On script'], ['wandered', 'Wandered'], ['diverged', 'Diverged'], ['error', 'Could not run'], ['not run', 'Not run'], ['requires fixtures', 'Requires fixtures'], ['needs a spec', 'Needs a spec']];
   let data = null;
-  let filter = null;
+  let filter = 'all'; // every test, so one that has not run is never hidden without anyone asking
   let shown = null; // the run on screen, in full
   let drawn = ''; // which run the ledger holds, so a refresh does not scroll it
   let asked = false; // Run all was pressed once: say what it starts
@@ -40,7 +40,6 @@
 
   function drawTable() {
     const count = (f) => data.tests.filter((t) => (f === 'all' ? true : f === 'results' ? has(t) || t.active : t.state === f)).length;
-    if (filter === null) filter = count('results') ? 'results' : 'all';
     $('testTally').innerHTML = FILTERS.filter(([k]) => k === 'all' || k === filter || count(k)).map(([k, label]) => `<button type="button" data-filter="${k}"${tip(k)} class="${filter === k ? 'on' : ''}">${label} <b>${count(k)}</b></button>`).join('');
     let group = null;
     $('testRows').innerHTML = data.tests.filter((t) => filter === 'all' || (filter === 'results' ? has(t) || t.active : t.state === filter)).map((t) => {
