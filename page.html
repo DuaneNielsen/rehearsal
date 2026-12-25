@@ -253,7 +253,7 @@
   .row-flag-note.is-finding .qa-body { flex: 1 1 100%; }
   .row-flag-note.is-finding .note-actions { margin-left: 0; flex-wrap: wrap; flex-shrink: 1; }
   .finding-meta { color: var(--muted); font-size: 11.5px; }
-  .finding-reply { white-space: pre-wrap; margin-top: 4px; padding: 8px; background: var(--bg); border-radius: 4px; max-height: 240px; overflow: auto; }
+  .finding-reply { white-space: pre-wrap; margin-top: 4px; padding: 8px; background: var(--bg); border-radius: 4px; }
   .fbadge { flex: 0 0 auto; margin-left: auto; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding: 0 5px; border-radius: 3px; color: var(--hook); border: 1px dashed currentColor; white-space: nowrap; }
   .node .fbadge:hover { border-style: solid; }
   .fbadge + .rbadge { margin-left: 4px; }
@@ -563,8 +563,7 @@
   #claudeError { color: var(--bad); }
   .t-note[hidden] { display: none; }
   .t-note { border: 1px solid var(--line); border-left: 4px solid var(--hook); border-radius: 4px; background: var(--panel); padding: 8px 12px; font-size: 13px; overflow-wrap: anywhere; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .t-box { border: 1px solid var(--line); border-radius: 6px; flex: 0 0 auto; max-height: 34vh; overflow-y: auto; }
-  #testScroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
+  #testScroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: none; }
   .test-view button:disabled { opacity: .45; cursor: not-allowed; }
   .t-table .sub { white-space: nowrap; }
   .t-st.old, .rbadge.old { opacity: .55; } /* the sim has changed since */
@@ -649,10 +648,10 @@
   .place h4{margin:12px 0 4px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);display:flex;gap:8px;align-items:center}
   .unasked{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}.unasked button{font-size:12px}
   .place .outcome{margin:12px 0 0}.place .outcome>div{padding:6px 12px 8px}.place .outcome dd{font-size:13.5px;margin-top:2px}
-  .quote{font-family:var(--sans);white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px;line-height:1.5;max-height:116px;overflow-y:auto;background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:8px 11px}.quote code,.advice code{font-family:var(--mono);font-size:.92em}.quote i{display:block;font:11.5px var(--mono);color:var(--muted)}
+  .quote{font-family:var(--sans);white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px;line-height:1.5;background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:8px 11px}.quote code,.advice code{font-family:var(--mono);font-size:.92em}.quote i{display:block;font:11.5px var(--mono);color:var(--muted)}
   /* What the agent would change is what the owner acts on, so it is the one thing here at reading size. */
   .advice{margin-top:14px;border:1px solid var(--accent);border-left-width:4px;border-radius:6px;background:color-mix(in srgb,var(--accent) 9%,var(--bg));padding:10px 14px}.advice h4{margin:0 0 6px;color:var(--accent)}
-  .advice .said{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.55;max-height:52vh;overflow-y:auto}.advice .first{border-top:1px solid var(--line);margin-top:10px;padding-top:10px;font-size:13.5px}
+  .advice .said{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.55}.advice .first{border-top:1px solid var(--line);margin-top:10px;padding-top:10px;font-size:13.5px}
   .place .asked{margin-top:8px;font-size:12.5px;color:var(--muted)}.place .asked summary{cursor:pointer}.place .asked .quote{margin-top:6px;color:var(--fg)}
   .place .acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:12px;font-size:13px}
   .k-made{--c:var(--good)}.k-never{--c:var(--bad)}.k-extra{--c:var(--hook)}.k-hook,.k-reply{--c:var(--muted)}.flow .row[class*=" k-"]>.kind{color:var(--c)}

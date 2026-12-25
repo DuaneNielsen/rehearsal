@@ -1457,6 +1457,8 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     assert.deepEqual([saved.status, saved.note, saved.stepRef.type], ['needs_change', 'say more', 'tool']);
     await click('#closeResult');
     await waitFor(() => evaluate("!document.getElementById('flagPopover').closest('dialog')"), 'the note box back on the page'); // a dialog says it closed a moment later
+    // Nothing on the page scrolls by itself inside the part that scrolls: no box is capped in height there.
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('#testScroll *, #scroller *')].filter((e) => /(auto|scroll)/.test(getComputedStyle(e).overflowY) && getComputedStyle(e).maxHeight !== 'none').map((e) => e.className)"), []);
     // The title of the test opens its whole scenario, with the scene it ends on marked.
     await click('#testTitle');
     assert.match(await text('#resultBody .scenario .here'), /Ready.*> one/s);
