@@ -902,6 +902,7 @@ AgentSim.define({ name: 'approve-fb', server: 'x', requirements: { A: 'a' },
       assert.equal(await evaluate("document.getElementById('btnApproveFullPath').disabled"), true, 'disabled with feedback on the path');
       const foot = await evaluate("document.getElementById('ledgerFoot').textContent");
       assert.match(foot, /2 scenes on this path have feedback to address/);
+      assert.doesNotMatch(foot, /End of path/, 'the path is named at the top, not again at the foot');
       assert.match(foot, /Root/);
       assert.match(foot, /Child/);
       const before = await stored();
