@@ -309,10 +309,11 @@ const DIVERGED = {
   check: 'A check of the script failed',
 };
 
-// The first point where the run leaves the script, or null: a scripted call missed, made elsewhere or refused, or the
-// extra calls passing the allowance, whichever is first. Without any of those, the first check that failed.
+// The first point where the run leaves the script, or null: the first scripted call missed or refused. Without one, the first
+// call made elsewhere or the extra calls passing the allowance; a failed check comes before too many extra calls.
 function firstDivergence({ ran, made, elsewhere, failedChecks, allowExtra }) {
   let extras = 0;
+  let mild = null; // it came back to the script from this one
   for (let t = 0; t < ran.length; t++) {
     const { turn } = ran[t];
     if (!turn) continue;
@@ -333,19 +334,19 @@ function firstDivergence({ ran, made, elsewhere, failedChecks, allowExtra }) {
       if (skipped.length) {
         const s = skipped[0];
         const at = made.find((x) => x.moved && x.moved.item === s);
-        return say('moved', s, `Calls ${shown(s.tool, s.args)} here`, at.turn === t ? 'Called it in this message, in another order.' : `Called it in message ${at.turn + 1}.`);
+        mild ||= say('moved', s, `Calls ${shown(s.tool, s.args)} here`, at.turn === t ? 'Called it in this message, in another order.' : `Called it in message ${at.turn + 1}.`);
       }
       const early = gap.find((x) => x.moved && x.moved.turn !== t);
-      if (early) return say('moved', here, `Calls ${early.call.tool} in message ${early.moved.turn + 1}`, `Called it already in message ${t + 1}: ${shown(early.call.tool, early.call.args)}`);
+      if (early) mild ||= say('moved', here, `Calls ${early.call.tool} in message ${early.moved.turn + 1}`, `Called it already in message ${t + 1}: ${shown(early.call.tool, early.call.args)}`);
       extras += gap.filter((x) => !x.moved).length;
-      if (extras > allowExtra) return say('extra', here, scripted[i] ? `Calls ${shown(scripted[i].tool, scripted[i].args)}` : 'Makes no more calls in this message', `${did}. That is ${extras} calls the script does not have (${allowExtra} allowed).`);
+      if (extras > allowExtra) mild ||= say('extra', here, scripted[i] ? `Calls ${shown(scripted[i].tool, scripted[i].args)}` : 'Makes no more calls in this message', `${did}. That is ${extras} calls the script does not have (${allowExtra} allowed).`);
       if (m && m.error && !m.scripted.error) return say('failed', m.scripted, `Calls ${shown(m.scripted.tool, m.scripted.args)}`, `${shown(m.call.tool, m.call.args)} was refused: ${clip(m.error.split('\n')[0], 300)}`);
       done = i;
       gap = [];
     }
   }
   const c = failedChecks[0];
-  if (!c) return null;
+  if (!c || (mild && mild.kind === 'moved')) return mild;
   const turn = ran.map((x) => x.turn).find((x) => x && x.items.includes(c)) || ran.findLast((x) => x.turn).turn;
   const at = turn.items.slice(0, Math.max(0, turn.items.indexOf(c))).findLast((x) => x.kind === 'call') || turn;
   return { kind: 'check', title: DIVERGED.check, turn: ran.findIndex((x) => x.turn === turn) + 1, scene: at.scene, step: at.at, type: at === turn ? 'user' : 'tool', expected: `${c.req}: ${c.label}`, actual: 'Made the scripted calls, but this does not hold.' };
@@ -519,9 +520,28 @@ export function flowOf(loaded, node, entries, { allowExtra = 3 } = {}) {
 // The calls of a run in order, the script's and the agent's, as the drawing counts them: { t, row }.
 const unitsOf = (flow) => flow.flatMap((turn, t) => turn.rows.filter((row) => row.kind === 'extra' || row.script).map((row) => ({ t, row })));
 
-// Where a run left the script, and where it stopped short of the end if that is somewhere else. Each has the call it falls
-// on (u, counted by unitsOf, or null for a message with none), its message, the last call before it that was on the script,
-// what the script has next and what the agent did.
+// Every place a run left the script, as { u, n, end }: n scripted calls in a row from u on that it never made, within one
+// message, or one that was refused. end: it made no scripted call after them.
+export function leftAt(flow) {
+  const units = unitsOf(flow);
+  const never = (x) => ['missed', 'not reached'].includes(x.row.kind);
+  const on = units.findLastIndex((x) => x.row.script && !never(x));
+  const out = [];
+  units.forEach((x, u) => {
+    if (x.row.kind === 'failed') { out.push({ u, n: 1, end: false }); return; }
+    if (!never(x)) return;
+    const last = out.at(-1);
+    const end = u > on;
+    if (last && last.end && end) last.n += 1;
+    else if (last && last.end === end && last.u + last.n === u && units[u - 1].t === x.t && never(units[u - 1])) last.n += 1;
+    else out.push({ u, n: 1, end });
+  });
+  return out;
+}
+
+// Those places in words, or the one place a run that missed nothing went another way. Each has the call it falls on (u, counted
+// by unitsOf, or null for a message with none), its message, the last call before it that was on the script, what the script
+// has next and what the agent did.
 export function placesOf({ flow, report, result }) {
   const d = report && report.firstDivergence;
   if (!flow || !d || result === 'on script') return [];
@@ -530,20 +550,30 @@ export function placesOf({ flow, report, result }) {
     const before = units.slice(0, u ?? units.findIndex((x) => x.t >= t)).findLast((x) => x.row.kind === 'made');
     return { kind, u, turn: t, last: before ? { ...before.row.agent, turn: before.t } : null, ...more };
   };
-  const at = units.findIndex((x) => x.row.diverged);
-  const out = [place('left', at < 0 ? null : at, at < 0 ? d.turn - 1 : units[at].t, { why: d.title, expected: d.expected, actual: d.actual })];
-  const on = units.findLastIndex((x) => x.row.script && !['missed', 'not reached'].includes(x.row.kind));
-  const rest = units.map((x, u) => ({ ...x, u })).slice(on + 1).filter((x) => x.row.script);
-  if (rest.length && at >= 0 && at <= on) {
-    const [{ t, u, row }] = rest;
-    const extra = units.slice(on + 1).filter((x) => x.t === t && x.row.kind === 'extra').map((x) => ({ call: x.row.agent }));
-    out.push(place('stopped', u, t, {
-      why: `${rest.length} scripted call${rest.length === 1 ? '' : 's'} still to go`,
-      expected: `Calls ${shown(row.script.tool, row.script.args)}${rest.length > 1 ? `, and ${rest.length - 1} more after it` : ''}`,
-      actual: extra.length ? `Called ${namedCalls(extra)}, then ended its turn.` : 'Ended its turn.',
-    }));
+  const left = leftAt(flow);
+  if (!left.length) {
+    const at = units.findIndex((x) => x.row.diverged);
+    return [place(d.kind === 'extra' ? 'wandered' : 'left', at < 0 ? null : at, at < 0 ? d.turn - 1 : units[at].t, { cause: d.kind, why: d.title, expected: d.expected, actual: d.actual })];
   }
-  return out;
+  return left.map(({ u, n, end }, i) => {
+    const { t, row } = units[u];
+    if (row.kind === 'failed') return place('left', u, t, { cause: 'failed', why: DIVERGED.failed, expected: `Calls ${shown(row.script.tool, row.script.args)}`, actual: `${shown(row.agent.tool, row.agent.args)} was refused: ${clip(String(row.agent.result).split('\n')[0], 300)}` });
+    const { rows } = flow[t];
+    const at = rows.indexOf(row);
+    const from = rows.slice(0, at).findLastIndex((r) => r.script && r.agent) + 1;
+    const other = rows.slice(from, at).filter((r) => r.agent).map((r) => ({ call: r.agent }));
+    const next = rows.slice(at).find((r) => r.script && r.agent);
+    const did = (then) => (other.length ? `Called ${namedCalls(other)}, then ${then}` : `${then[0].toUpperCase()}${then.slice(1)}`);
+    const first = shown(row.script.tool, row.script.args);
+    if (end && i) return place('stopped', u, t, { cause: 'missed', why: `${n} scripted call${n === 1 ? '' : 's'} still to go`, expected: `Calls ${first}${n > 1 ? `, and ${n - 1} more after it` : ''}`, actual: did('ended its turn.') });
+    const more = units.slice(u + 1, u + n).map((x) => ({ call: x.row.script }));
+    const them = n > 1 ? 'them' : 'it';
+    return place('left', u, t, {
+      cause: 'missed', why: n > 1 ? `${n} scripted calls were never made` : DIVERGED.missed,
+      expected: `Calls ${first}${more.length ? `, then ${namedCalls(more)}` : ''}`,
+      actual: did(next ? `went on to ${next.agent.tool} without ${them}.` : rows.some((r) => r.agent) ? `ended its turn without ${them}.` : 'made no calls and ended its turn.'),
+    });
+  });
 }
 
 // What a run that left the script is shown when it is asked why: the script up to the last place it went another way, with
@@ -557,7 +587,7 @@ export function whyText({ flow, report, result }) {
   const out = [];
   let [n, u, past, extra] = [0, 0, 0, []];
   const flush = () => { if (extra.length) out.push(`  + you called ${namedCalls(extra)}: not in the script`); extra = []; };
-  const mark = (p) => { flush(); out.push(p.kind === 'left' ? `  --> you left the script here. Expected: ${p.expected}. What happened: ${p.actual}` : `  --> you stopped here.${p.actual === 'Ended its turn.' ? '' : ` ${p.actual}`}`); };
+  const mark = (p) => { flush(); out.push(p.kind !== 'stopped' ? `  --> you left the script here. Expected: ${p.expected}. What happened: ${p.actual}` : `  --> you stopped here.${p.actual === 'Ended its turn.' ? '' : ` ${p.actual}`}`); };
   for (const [t, turn] of flow.entries()) {
     if (past >= PAST || t > end.turn + 1) break;
     out.push(`Prompt: "${turn.prompt}"`);
@@ -581,8 +611,8 @@ export function whyText({ flow, report, result }) {
 ${out.join('\n')}
 
 Answer in a few plain sentences each:
-1. What in what you had read led you to do that instead? Quote it.
-2. What should it have said, and where, for you to make the expected call?
+1. ${places.length > 1 ? 'For each place marked -->, what' : 'What'} in what you had read led you to do that instead? Quote it.
+2. What should it have said, and where, for you to make the expected call${places.length > 1 ? 's' : ''}?
 3. Is the script itself wrong here, or the files and set-up you were given? If so, how?`;
 }
 

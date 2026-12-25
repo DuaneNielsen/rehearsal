@@ -1,19 +1,22 @@
 // How the runs of a test went, for the page's drawing and as text for an agent or a terminal.
-import { findScene, namedCalls, promptCases } from './agent.mjs';
+import { findScene, leftAt, namedCalls, placesOf, promptCases } from './agent.mjs';
 import { readFindings } from './findings.mjs';
 import { currentRuns, loadSettings, readiness, readRuns, runText, worst } from './runner.mjs';
 
 // The calls of a run in order, as [kind, how many in a row]: each scripted call as made, missed, failed or not reached,
-// the calls the script does not have as extra, and left where the run left the script.
+// the calls the script does not have as extra, and left at each place the run left the script.
 export function trackOf(flow) {
   const out = [];
   const add = (kind) => { const last = out.at(-1); if (last && last[0] === kind) last[1] += 1; else out.push([kind, 1]); };
+  const left = new Set(leftAt(flow).map((x) => x.u));
+  let u = 0; // as leftAt counts
   for (const t of flow) {
-    if (t.diverged) add('left');
+    if (t.diverged && !left.size) add('left');
     for (const r of t.rows) {
-      if (r.diverged) add('left');
-      if (r.kind === 'extra') add('extra');
-      else if (r.script) add(r.kind === 'moved' ? 'made' : r.kind); // made somewhere else is made
+      if (r.kind !== 'extra' && !r.script) continue;
+      if (left.size ? left.has(u) : r.diverged) add('left');
+      u += 1;
+      add(r.kind === 'moved' ? 'made' : r.kind); // made somewhere else is made
     }
   }
   return out;
@@ -22,7 +25,7 @@ export function trackOf(flow) {
 // The path in text, one column for each call: the script on the upper line, extra calls on the lower.
 const MARK = { made: '=', failed: '!', missed: '.', 'not reached': '.' };
 const indent = (text, by = '  ') => text.split('\n').map((l) => by + l).join('\n');
-export const LEGEND = 'One column is one call. = made as scripted, ! made but refused, . in the script but never made, + extra (lower line), v where the run left the script. The line ends in OK when the run made the last scripted call, X when it did not.';
+export const LEGEND = 'One column is one call. = made as scripted, ! made but refused, . in the script but never made, + extra (lower line), v each place the run left the script. The line ends in OK when the run made the last scripted call, X when it did not.';
 export function pathText(track, { width = 96, left = true } = {}) {
   let [mark, line, extra] = ['', '', ''];
   let end = 'OK';
@@ -70,8 +73,7 @@ const VERDICT = { script: 'the script is wrong', design: 'the tool design is wro
 function runDetail(run, title, findings) {
   const out = [`${title}: ${runText(run)}`];
   if (run.flow) out.push('', drawn(run), '');
-  const d = run.report && run.report.firstDivergence;
-  if (d && run.result !== 'on script') out.push(`  Expected: ${d.expected}`, `  What happened: ${d.actual}`);
+  for (const p of placesOf(run)) out.push(`  Message ${p.turn + 1}: ${p.why}`, `    Expected: ${p.expected}`, `    What happened: ${p.actual}`);
   if (run.flow) out.push(...detours(run.flow).map((x) => `  - ${x}`));
   const asked = run.debrief || {};
   const answers = [asked.then && asked.then.reply, asked.reply].filter(Boolean); // the one given with the script in front of it first
