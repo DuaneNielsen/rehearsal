@@ -319,6 +319,7 @@ async function main(argv) {
     return;
   }
   if (!cases.length) throw new Error('that scene has no user message, so there is nothing to give an agent');
+  const { drawn, LEGEND } = await import('./results.mjs'); // it reads the runs this file keeps
   const say = json ? () => {} : (text) => console.log(text);
   // --all runs what can run. A scene asked for by name is refused in runTests when it cannot.
   const can = argv.includes('--scene') ? cases : cases.filter((c) => c.state === 'ready');
@@ -330,12 +331,12 @@ async function main(argv) {
     timeoutMs: number('--timeout', 10, { min: 0.1, whole: false }) * 60_000, rebuild: argv.includes('--rebuild-image'), ...(argv.includes('--no-debrief') ? { debrief: false } : {}),
     onEvent: (e) => {
       if (e.type === 'image') say(`Building the agent image from ${e.base}. This happens once.`);
-      if (e.type === 'end') say(`${e.title} (run ${e.n} of ${e.runs}): ${runText(e.run)}`);
+      if (e.type === 'end') say(`${e.title} (run ${e.n} of ${e.runs}): ${runText(e.run)}${e.run.flow ? `\n${drawn(e.run)}` : ''}`);
       if (e.type === 'end' && e.run.debrief && e.run.debrief.reply) say(`  Asked afterwards, it said: ${e.run.debrief.reply.trim().replaceAll('\n', '\n  ')}`);
     },
   });
   if (json) console.log(JSON.stringify(done, null, 2));
-  else say(`\nKept in ${runsDir(simPath)}`);
+  else say(`\n${done.some((r) => r.flow) ? `${LEGEND}\n` : ''}Kept in ${runsDir(simPath)}`);
   if (done.some((r) => r.result !== 'on script')) process.exitCode = done.some((r) => r.result === 'error') ? 2 : 1;
 }
 

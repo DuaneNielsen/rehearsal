@@ -15,6 +15,7 @@
     "findings.mjs",
     "key.mjs",
     "runner.mjs",
+    "results.mjs",
     "vm.mjs",
     "tests-api.mjs",
     "tests-tab.js",

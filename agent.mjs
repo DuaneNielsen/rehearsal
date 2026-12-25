@@ -289,7 +289,7 @@ const differs = (a, b) => [...new Set([...Object.keys(a || {}), ...Object.keys(b
 
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 const shown = (tool, args) => `${tool}(${clip(JSON.stringify(args || {}), 300)})`;
-const named = (calls) => {
+export const namedCalls = (calls) => {
   const out = [];
   for (const c of calls) { // the same tool several times running is said once, with the count
     const last = out[out.length - 1];
@@ -326,7 +326,7 @@ function firstDivergence({ ran, made, elsewhere, failedChecks, allowExtra }) {
       const skipped = scripted.slice(done + 1, i);
       const here = scripted[i] || scripted[done] || turn;
       const then = m ? `went on to ${m.call.tool}` : 'ended its turn';
-      const did = gap.length ? `Called ${named(gap)}, then ${then}` : `${then[0].toUpperCase()}${then.slice(1)}`;
+      const did = gap.length ? `Called ${namedCalls(gap)}, then ${then}` : `${then[0].toUpperCase()}${then.slice(1)}`;
       const missed = skipped.find((s) => !elsewhere.has(s));
       if (missed) return say('missed', missed, `Calls ${shown(missed.tool, missed.args)}`, `${did} without it.`);
       if (skipped.length) {
