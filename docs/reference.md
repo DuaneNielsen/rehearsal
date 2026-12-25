@@ -125,7 +125,7 @@ the script: calls it skipped, or one that was refused. Extra calls that lead bac
 which says how many agent runs it is about to start. **Stop** ends the machines and drops the runs it cut off. Only the
 machine the server is on can start or stop tests.
 
-Open a test to see its runs one under the other, and the chosen one call by call: on script, extra, or never called. Each call is a line, with a glass that opens the whole of it. At each place it left
+Open a test to see its runs one under the other, and the chosen one call by call: on script, extra, or never called. Each call is drawn as in Replay, a line with what went in and what came out; click either to open it, with the tool's description, the script's version where the agent sent something else, and **Question** and **Flag** for the step it belongs to. At each place it left
 the script, and where it stopped if it did not reach the end, the page shows the last call on the script with what came back, what was
 expected, what the agent did and said, and what it said when asked afterwards. Click any part of a path, or the red result, to go there. **Show in scenario** goes to that step in Replay, where
 the same finding is marked, and **Back to test** returns. A run's findings replace those of the test's earlier starts,

@@ -138,25 +138,26 @@ test('ui.js renders the mail replay page in headless Chrome', { skip, timeout: 6
     await waitFor(() => evaluate(`document.querySelectorAll('#rows .row').length > 0`), 'rows after selecting a scene');
     assert.equal(await evaluate(`!!document.querySelector('#rows [data-scene="${pick}"]')`), true, 'rows should contain the selected scene band');
 
-    // What is loaded at the start is a button each, and one opens that one alone; the glass still has all of it.
-    const loaded = await evaluate(`(() => { for (const n of document.querySelectorAll('#tree .node:not(.goto-stub)')) { n.click(); const box = document.querySelector('#rows .loaded[data-of="tool"]'); if (!box) continue; const part = box.closest('.part'); const names = JSON.parse(part.querySelector('pre').textContent).map((t) => t.name); const body = document.getElementById('resultBody'); const viewer = document.getElementById('resultViewer'); box.children[1].click(); const one = { title: document.getElementById('resultTitle').textContent, others: body.textContent.includes(names[0]) }; viewer.close(); part.querySelector('.inspect-part').click(); const all = names.every((x) => body.textContent.includes(x)); viewer.close(); return { names, buttons: box.children.length, count: part.querySelector('.count').textContent, hidden: part.querySelector('pre').offsetParent === null, one, all }; } return null; })()`);
+    // What is loaded at the start is a button each, and one opens that one alone; their count opens all of them.
+    const loaded = await evaluate(`(() => { for (const n of document.querySelectorAll('#tree .node:not(.goto-stub)')) { n.click(); const box = document.querySelector('#rows .loaded[data-of="tool"]'); if (!box) continue; const part = box.closest('.part'); const names = JSON.parse(part.querySelector('pre').textContent).map((t) => t.name); const body = document.getElementById('resultBody'); const viewer = document.getElementById('resultViewer'); box.children[1].click(); const one = { title: document.getElementById('resultTitle').textContent, others: body.textContent.includes(names[0]) }; viewer.close(); part.querySelector('.count').click(); const all = names.every((x) => body.textContent.includes(x)); viewer.close(); return { names, buttons: box.children.length, count: part.querySelector('.count').textContent, hidden: part.querySelector('pre').offsetParent === null, one, all }; } return null; })()`);
     assert.equal(loaded.buttons, loaded.names.length);
     assert.equal(loaded.count, `${loaded.names.length} tools`);
     assert.equal(loaded.hidden, true, 'the full JSON is not on the page');
     assert.deepEqual(loaded.one, { title: loaded.names[1], others: false });
-    assert.equal(loaded.all, true, 'the glass shows every definition');
+    assert.equal(loaded.all, true, 'the count shows every definition');
 
     // A long payload is cut to 12 lines and says how many are left; they are in the viewer.
-    await evaluate("document.querySelector('#rows .pair .console').textContent = Array.from({ length: 40 }, (_, i) => 'line ' + (i + 1)).join('\\n')");
+    const long = "[...document.querySelectorAll('#rows .part > .part-pre:not([data-io])')].find((p) => p.offsetParent)";
+    await evaluate(`(() => { const pre = ${long}; pre.id = 'longOne'; pre.textContent = Array.from({ length: 40 }, (_, i) => 'line ' + (i + 1)).join('\\n'); })()`);
     await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
-    await waitFor(() => evaluate("document.querySelector('#rows .pair .console + .more-lines')?.textContent === '28 more lines'"), 'the long result cut');
-    const cut = await evaluate(`(() => { const pre = document.querySelector('#rows .pair .console'); document.querySelector('#rows .pair .console + .more-lines').click(); const viewer = document.getElementById('resultViewer'); const all = document.getElementById('resultBody').textContent.endsWith('line 40'); viewer.close(); return { scrolls: getComputedStyle(pre).overflowY, all }; })()`);
+    await waitFor(() => evaluate("document.querySelector('#longOne + .more-lines')?.textContent === '28 more lines'"), 'the long payload cut');
+    const cut = await evaluate(`(() => { const pre = document.getElementById('longOne'); document.querySelector('#longOne + .more-lines').click(); const viewer = document.getElementById('resultViewer'); const all = document.getElementById('resultBody').textContent.endsWith('line 40'); viewer.close(); return { scrolls: getComputedStyle(pre).overflowY, all }; })()`);
     assert.deepEqual(cut, { scrolls: 'hidden', all: true });
 
-    // The payload is as good as its glass, and lights up with its last line as one box.
-    const spot = await evaluate("(() => { const pre = document.querySelector('#rows .pair .console'); pre.scrollIntoView({ block: 'center' }); const r = pre.getBoundingClientRect(); return { x: r.left + 60, y: r.top + 40 }; })()");
+    // Pointing at the payload lights it up with its last line as one box, and a click opens all of it.
+    const spot = await evaluate("(() => { const pre = document.getElementById('longOne'); pre.scrollIntoView({ block: 'center' }); const r = pre.getBoundingClientRect(); return { x: r.left + 60, y: r.top + 40 }; })()");
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...spot });
-    const lit = await evaluate("(() => { const accent = getComputedStyle(document.querySelector('.brand')).color; return ['.console', '.console + .more-lines'].map((s) => getComputedStyle(document.querySelector('#rows .pair ' + s)).borderLeftColor === accent); })()");
+    const lit = await evaluate("(() => { const accent = getComputedStyle(document.querySelector('.brand')).color; return ['#longOne', '#longOne + .more-lines'].map((s) => getComputedStyle(document.querySelector(s)).borderLeftColor === accent); })()");
     assert.deepEqual(lit, [true, true]);
     for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, ...spot, button: 'left', clickCount: 1 });
     assert.equal(await evaluate("document.getElementById('resultViewer').open && document.getElementById('resultBody').textContent.endsWith('line 40')"), true, 'a click on the payload opens all of it');
@@ -166,10 +167,14 @@ test('ui.js renders the mail replay page in headless Chrome', { skip, timeout: 6
     const chrome = await evaluate(`(() => { const tops = [...document.querySelectorAll('.head > *')].filter((x) => x.offsetParent).map((x) => { const r = x.getBoundingClientRect(); return (r.top + r.bottom) / 2; }); return { line: Math.max(...tops) - Math.min(...tops) < 6, path: document.getElementById('path').offsetHeight < 24, inRail: !!document.querySelector('.rail #reviewSum'), last: document.querySelector('#viewReplay .main').getBoundingClientRect().bottom - document.getElementById('scroller').getBoundingClientRect().bottom < 2 }; })()`);
     assert.deepEqual(chrome, { line: true, path: true, inRail: true, last: true });
 
-    // A tool call offers the tool's description, the thing the agent has to go on.
-    const shown = await evaluate(`(() => { for (const n of document.querySelectorAll('#tree .node:not(.goto-stub)')) { n.click(); const b = document.querySelector('#rows [data-tool-doc]'); if (b) { b.click(); const d = document.getElementById('resultViewer'); const r = { open: d.open, name: b.dataset.toolDoc, body: document.getElementById('resultBody').textContent }; d.close(); return r; } } return null; })()`);
-    assert.ok(shown && shown.open, 'the description pops up from a tool call');
-    assert.ok(shown.body.startsWith(sim.def.tools[shown.name].doc), 'it shows that tool description');
+    // A click on either half of a call opens that half, and from there the other, the tool's description, and the owner's notes.
+    const whole = await evaluate(`(() => { const out = {}; const body = document.getElementById('resultBody'); const viewer = document.getElementById('resultViewer'); const go = (s) => viewer.querySelector(s).click(); const call = document.querySelector('#rows .pair.slim'); out.tool = call.dataset.call; call.querySelector('[data-io=out]').click(); out.out = [viewer.open, body.className, body.textContent.length > 0, !!body.querySelector('[class^=json-]')]; go('[data-io=in]'); out.in = [body.className, JSON.parse(body.textContent).name.endsWith(out.tool)]; out.switch = !!viewer.querySelector('[data-from]'); go('[data-io=doc]'); out.doc = body.textContent; out.title = document.getElementById('resultTitle').textContent; go('.flag-btn'); const pop = document.getElementById('flagPopover'); out.flag = [viewer.contains(pop), pop.hidden, document.activeElement.id]; document.getElementById('flagPopCancel').click(); viewer.close(); return out; })()`);
+    assert.deepEqual(whole.out, [true, 'console', true, true]);
+    assert.deepEqual(whole.in, ['', true]);
+    assert.equal(whole.switch, false, 'Replay has the one side: the script');
+    assert.ok(whole.doc.startsWith(sim.def.tools[whole.tool].doc), 'it shows that tool description');
+    assert.ok(whole.title.endsWith(whole.tool));
+    assert.deepEqual(whole.flag, [true, false, 'flagPopText'], 'the note is written over the dialog');
 
     // Replay shows a call beside its result; the terminal's copy of the call is Demo's job.
     await send('Emulation.setDeviceMetricsOverride', { width: 1500, height: 900, deviceScaleFactor: 1, mobile: false });
@@ -177,13 +182,13 @@ test('ui.js renders the mail replay page in headless Chrome', { skip, timeout: 6
     assert.deepEqual(look.tabs, ['Intent', 'Demo', 'Replay']);
     assert.equal(look.beside, true, 'the result sits to the right of its call');
     assert.equal(look.copies, 0, 'no terminal copy of the result');
-    const fit = await evaluate(`(() => { const box = (e) => e.getBoundingClientRect(); const [use, result] = [...document.querySelector('#rows .pair').children].map(box); const [ask, flag] = [...document.querySelectorAll('#rows .kind .row-actions')][0].children; return { wider: result.width > use.width, oneLine: Math.abs(box(ask).top - box(flag).top) < 2 }; })()`);
-    const con = await evaluate(`(() => { const [use, result] = [...document.querySelectorAll('#rows .pair')][0].querySelectorAll('.part-pre'); const key = result.querySelector('.json-key'); return { result: result.classList.contains('console'), use: use.classList.contains('console'), elbow: getComputedStyle(result, '::before').content, plain: !key || getComputedStyle(key).color === getComputedStyle(result).color, text: result.textContent.includes('⎿') }; })()`);
-    assert.deepEqual(con, { result: true, use: false, elbow: '"⎿"', plain: true, text: false }, 'the result looks like console output, and the elbow is not part of its text');
+    const fit = await evaluate(`(() => { const box = (e) => e.getBoundingClientRect(); const [use, result] = [...document.querySelector('#rows .pair').children].map(box); const [ask, flag] = [...document.querySelectorAll('#rows .kind .row-actions')][0].children; return { slim: result.height < 30 && use.height < 30, oneLine: Math.abs(box(ask).top - box(flag).top) < 2 }; })()`);
+    const con = await evaluate(`(() => { const [use, result] = [...document.querySelectorAll('#rows .pair')][0].querySelectorAll('.io-line'); const key = result.querySelector('.json-key'); return { result: result.classList.contains('console'), use: use.classList.contains('console'), elbow: getComputedStyle(result, '::before').content, coloured: !key || getComputedStyle(key).color !== getComputedStyle(result).color, text: result.textContent.includes('⎿') }; })()`);
+    assert.deepEqual(con, { result: true, use: false, elbow: '"⎿ "', coloured: true, text: false }, 'the result looks like console output, and the elbow is not part of its text');
     const roles = await evaluate("[...document.querySelectorAll('#rows .role')].map((r) => r.textContent)");
-    assert.ok(roles.includes('agent · tool_use'), 'a call is labelled as the agent\'s');
     assert.ok(!roles.some((r) => /assistant/.test(r)), 'the API word assistant is not shown');
-    assert.equal(fit.wider, true, 'the result gets more width than the call');
+    assert.equal(fit.slim, true, 'a call is a line, and so is its result');
+    assert.equal(await evaluate("document.querySelectorAll('.inspect-part').length"), 0);
     assert.equal(fit.oneLine, true, 'Question and Flag share a line, so short rows stay short');
     await send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
     assert.equal(await evaluate("(() => { const [use, result] = [...document.querySelector('#rows .pair').children].map((e) => e.getBoundingClientRect()); return result.top >= use.bottom; })()"), true, 'in a narrow pane the result stacks under its call');
@@ -1319,19 +1324,23 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     assert.deepEqual(await path('#testPaths .lane.on'), ['from', 'made', 'mark', 'gone', 'skip', 'goal off', 'tick']);
     assert.match(await text('#testLedger .advice'), /Asked afterwards, the agent says/);
     assert.match(await text('#testLedger [data-place=left]'), /Left the script here.*Last call on script.*ping.*Expected.*pong.*What happened/s);
-    // A line for each call, the same for every kind, and the whole of it behind the glass.
-    assert.deepEqual(await evaluate("[...document.querySelectorAll('#testLedger .line:not(.msg)')].map((r) => [r.querySelector('.kind').textContent, r.querySelector('.call').textContent.trim(), !!r.querySelector('[data-see]')])"), [['Stop hook', 'Go <b>on</b>', true], ['✓ on script', 'ping', true], ['✕ never called', 'pong', true]]);
-    await click('#testLedger .k-made [data-see]');
-    assert.match(await text('#resultBody'), /What the agent called, and the answer.*ping.*ok/s);
+    // A line for each call, the same for every kind, drawn as Replay draws it, and a click opens the whole of it.
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('#testLedger .line:not(.msg)')].map((r) => [r.querySelector('.kind').textContent, r.querySelector('.io-line').textContent.trim(), r.querySelectorAll('.pair.slim [data-io]').length])"), [['Stop hook', 'Go <b>on</b>', 0], ['✓ on script', 'ping', 2], ['✕ never called', 'pong', 2]]);
+    await click('#testLedger .k-made [data-io=in]');
+    assert.match(await text('#resultBody'), /"name": ".*ping"/);
+    assert.match(await text('#resultTitle'), /on script.*ping/);
+    assert.equal(await has('#resultActs .flag-btn'), true, 'a call the script has can be flagged from here');
+    await click('#resultActs [data-io=out]');
+    assert.match(await text('#resultBody'), /ok/);
     await click('#closeResult');
     assert.match(await text('#testLedger .k-never'), /never called.*pong/);
     // The whole of the last call opens beside it, and red on the drawing goes to what it stands for.
-    await click('#testLedger [data-look]');
+    await click('#testLedger .place [data-io=out]');
     assert.match(await text('#resultBody'), /ok/);
     await click('#closeResult');
     const press = (sel) => evaluate(`document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
     await press('#testPaths .lane.on .hit[data-u="1"]');
-    assert.equal((await text('#testLedger .hit-now')).trim(), 'pong');
+    assert.equal((await text('#testLedger .hit-now .io-line')).trim(), 'pong');
     // Scrolled past its prompt, the prompt stays in view under the run's own path.
     await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 420, deviceScaleFactor: 1, mobile: false });
     // A run with no answer says so, and offers the run that would get one.
@@ -1362,7 +1371,7 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     // A call goes right under its prompt, however often it is pressed: the prompt is always there and never over it.
     for (let i = 0; i < 3; i += 1) {
       await press('#testPaths .lane.on .hit[data-u="0"]');
-      assert.equal((await text('#testLedger .hit-now')).trim(), 'ping');
+      assert.equal((await text('#testLedger .hit-now .io-line')).trim(), 'ping');
       assert.ok(Math.abs(await gap('#testLedger .hit-now')) <= 1, `press ${i + 1}: ${await gap('#testLedger .hit-now')}`);
       assert.equal(await stuck(), true);
     }
@@ -1402,6 +1411,16 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     await click('#fixBox [type=submit]');
     await waitFor(() => evaluate("document.querySelector('[data-place=left]').textContent.includes('Flagged, the fixtures')"), 'the other verdict');
     assert.deepEqual(readFindings(simPath).map((f) => f.verdict), ['fixtures']);
+    // A flag written over the call lands on the scene and step the call stands for, and shows in the dialog.
+    await click('#testLedger .k-made [data-io=in]');
+    await click('#resultActs .flag-btn');
+    await evaluate("document.getElementById('flagPopText').value = 'say more'; document.getElementById('flagPopSave').click()");
+    await waitFor(() => has('#resultNote .row-flag-note'), 'the note in the dialog');
+    assert.match(await text('#resultNote'), /Flagged:.*say more/);
+    const [saved] = Object.values(JSON.parse(readFileSync(reviewFilePath(simPath), 'utf8')).paths);
+    assert.deepEqual([saved.status, saved.note, saved.stepRef.type], ['needs_change', 'say more', 'tool']);
+    await click('#closeResult');
+    await waitFor(() => evaluate("!document.getElementById('flagPopover').closest('dialog')"), 'the note box back on the page'); // a dialog says it closed a moment later
     assert.deepEqual(errors, [], 'console errors: ' + errors.join('\n'));
   } finally {
     await close();
