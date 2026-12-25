@@ -1,3 +1,4 @@
+// A Rehearsal simulation. Read it with "npx github:DuaneNielsen/rehearsal show <this file>"; every command: "... help".
 // Authorization — MCP authorization (spec 2026-07-28), HTTP transports only.
 //   The user sees the browser sign-in; the agent sees nothing: the token never enters its context.
 //   authorize() replays 401 + WWW-Authenticate -> RFC 9728 metadata -> registration -> OAuth 2.1 code

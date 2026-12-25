@@ -1,3 +1,4 @@
+// A Rehearsal simulation. Read it with "npx github:DuaneNielsen/rehearsal show <this file>"; every command: "... help".
 // Elicitation — MCP elicitation (spec 2026-07-28), modelled as a mid-call question to the user.
 //   A tool call returns input_required carrying an elicitation/create request; the client shows the
 //   form (or the URL and its host), the user answers accept / decline / cancel, and the retried call

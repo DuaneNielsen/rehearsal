@@ -1,3 +1,4 @@
+// A Rehearsal simulation. Read it with "npx github:DuaneNielsen/rehearsal show <this file>"; every command: "... help".
 // Pagination — MCP list pagination and list caching (spec 2026-07-28).
 //   tools/list, prompts/list and resources/list return a page and an opaque nextCursor; the
 //   client follows nextCursor until it is ABSENT. Every complete list result carries ttlMs and

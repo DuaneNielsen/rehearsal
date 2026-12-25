@@ -1,3 +1,4 @@
+// A Rehearsal simulation. Read it with "npx github:DuaneNielsen/rehearsal show <this file>"; every command: "... help".
 // Mini Mail — minimal cut-down simulation covering every Efficient MCP architectural pillar:
 //   1. Stateful MCP tools (subscribe, send_note, read_notes)
 //   2. Server-side HTTP lifecycle hooks (SessionStart with AGENT_MAIL_INBOX, Stop with block + quiet)

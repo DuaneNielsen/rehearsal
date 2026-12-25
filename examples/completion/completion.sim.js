@@ -1,3 +1,4 @@
+// A Rehearsal simulation. Read it with "npx github:DuaneNielsen/rehearsal show <this file>"; every command: "... help".
 // Completion — MCP argument completion (spec 2026-07-28), modelled as a user-side step.
 //   While the user fills a prompt argument or a resource-template variable, the harness asks
 //   completion/complete and shows the suggestions. The user sees the dropdown; the agent sees nothing.

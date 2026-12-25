@@ -1,3 +1,4 @@
+// A Rehearsal simulation. Read it with "npx github:DuaneNielsen/rehearsal show <this file>"; every command: "... help".
 // Prompts — MCP prompts (spec 2026-07-28), modelled as a user-side step, not an agent tool call.
 //   The user invokes a server prompt (a slash command); the harness calls prompts/get and the
 //   returned messages enter the conversation. The user sees the command; the agent sees the messages.

@@ -1,3 +1,4 @@
+// A Rehearsal simulation. Read it with "npx github:DuaneNielsen/rehearsal show <this file>"; every command: "... help".
 // Skills over MCP — io.modelcontextprotocol/skills (SEP-2640), spec 2026-07-28.
 //   The server lists skills (frontmatter + a manifest of {uri, sha256 digest, size}); the host loads
 //   one on demand, reads supporting files only when asked, verifies size and digest before use, and

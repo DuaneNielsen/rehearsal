@@ -1,3 +1,4 @@
+// A Rehearsal simulation. Read it with "npx github:DuaneNielsen/rehearsal show <this file>"; every command: "... help".
 // Deploy Desk — the MCP 2026-07-28 stateless core, as the user and the agent see it.
 //
 // No initialize handshake: the client probes with server/discover, every request carries

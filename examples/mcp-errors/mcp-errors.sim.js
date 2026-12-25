@@ -1,3 +1,4 @@
+// A Rehearsal simulation. Read it with "npx github:DuaneNielsen/rehearsal show <this file>"; every command: "... help".
 // Ledger — MCP 2026-07-28 error code policy, as the user and the agent see it.
 //
 // Two kinds of failure: a tool that ran and failed is an isError result (the model reads it and

@@ -1,3 +1,4 @@
+// A Rehearsal simulation. Read it with "npx github:DuaneNielsen/rehearsal show <this file>"; every command: "... help".
 // Resources — MCP resources (spec 2026-07-28), modelled as context the HOST or USER picks.
 //   Listing fills the user's picker and puts nothing in the agent's context. A read is what attaches
 //   content: by the user (an @-mention) it arrives as user context, by the agent it is a tool result.

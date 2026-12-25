@@ -1,3 +1,4 @@
+// A Rehearsal simulation. Read it with "npx github:DuaneNielsen/rehearsal show <this file>"; every command: "... help".
 // Apps — MCP Apps (extension io.modelcontextprotocol/ui), modelled as a tool whose result the host
 //   renders as an interactive page. The user sees the sandboxed app; the agent sees only the tool's
 //   text result plus whatever the app pushes with ui/update-model-context (latest only). A tool the

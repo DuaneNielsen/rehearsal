@@ -1,3 +1,4 @@
+// A Rehearsal simulation. Read it with "npx github:DuaneNielsen/rehearsal show <this file>"; every command: "... help".
 // Progress and cancellation — MCP progress (spec 2026-07-28) on a long-running export.
 //   A call opts in with _meta.progressToken; the tool reports through ctx.progress(n, {total, message});
 //   the user sees the progress lines, the agent sees only the final result. The user may interrupt: on

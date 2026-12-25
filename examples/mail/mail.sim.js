@@ -1,3 +1,4 @@
+// A Rehearsal simulation. Read it with "npx github:DuaneNielsen/rehearsal show <this file>"; every command: "... help".
 // Agent mail. This file is the requirements, the model and the scenarios in one structure.
 const { start, user, call, say, stop, meanwhile, note, expect, taskComplete, goto, subscribe: subEvent, push } = AgentSim.steps;
 const scene = AgentSim.scene;

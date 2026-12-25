@@ -1,3 +1,4 @@
+// A Rehearsal simulation. Read it with "npx github:DuaneNielsen/rehearsal show <this file>"; every command: "... help".
 // Deploy Desk — what MCP 2026-07-28 deprecated and removed, as the user and the agent see it.
 //
 // Deprecated, still working: roots and sampling (only as inputRequests inside an input_required
