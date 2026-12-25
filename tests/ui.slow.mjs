@@ -1333,6 +1333,14 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     assert.equal((await text('#testLedger .hit-now')).trim(), 'pong');
     // Scrolled past its prompt, the prompt stays in view under the run's own path.
     await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 420, deviceScaleFactor: 1, mobile: false });
+    // The call it never made goes to the top of where it left the script, right under the pinned prompt, as the mark does.
+    const gap = () => evaluate("Math.round(document.querySelector('#testLedger [data-place=left]').getBoundingClientRect().top - document.querySelector('#testPin .row').getBoundingClientRect().bottom)");
+    for (const sel of ['.hit[data-u="1"]', '[data-go=left]']) {
+      await evaluate("document.getElementById('testScroll').scrollTop = 0");
+      await press(`#testPaths .lane.on ${sel}`);
+      assert.equal(await text('#testPin .screen'), '> one');
+      assert.ok(Math.abs(await gap() - 8) <= 1, `${sel}: ${await gap()}`);
+    }
     // The wheel scrolls the page wherever the pointer is on a line of the run.
     await evaluate("document.getElementById('testScroll').scrollTop = 0");
     const at = await evaluate("(() => { const r = document.querySelector('#testLedger .k-made .cell').getBoundingClientRect(); return { x: r.left + 40, y: r.top + 5 }; })()");
@@ -1348,6 +1356,8 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     await waitFor(() => has('#rows [data-finding]'), 'the finding on the scenario');
     assert.equal(await evaluate('location.hash'), '#replay');
     assert.equal(await inView('#rows [data-finding]', 'scroller'), true);
+    // It starts at the call, with nothing pinned over the top of it.
+    assert.equal(await evaluate("(() => { const p = document.getElementById('pin'); const row = document.querySelector('#rows [data-finding]').closest('[data-step], .row').getBoundingClientRect().top; const end = p.hidden ? document.getElementById('scroller').getBoundingClientRect().top : p.firstElementChild.getBoundingClientRect().bottom; return row >= end - 1; })()"), true);
     await click('#rows [data-needs]');
     assert.match(await text('#rows .fxspec'), /box ✓ built/);
     await click('#backToTest');

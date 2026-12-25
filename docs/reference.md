@@ -119,7 +119,7 @@ faded, until the test runs again.
 ### On the page
 
 `rehearsal serve x.sim.js` has a **Test** tab with every test: ready to run, not ready and why, or how its last run went. A run is
-drawn as a path, as long as the run was. It stays on the line while it follows the script, and drops to the lane below for calls
+drawn as its trajectory, as long as the run was. It stays on the line while it follows the script, and drops to the lane below for calls
 the script does not have, one dot each. A dashed stretch is a scripted call it skipped, the small arrow is where it left the script,
 and the end is a green tick when it got there or a red cross when it did not. Nothing runs until you press **Run** or **Run all**,
 which says how many agent runs it is about to start. **Stop** ends the machines and drops the runs it cut off. Only the
@@ -133,7 +133,7 @@ judged or not. What you said to fix is kept in the findings file, and `rehearsal
 
 An agent gets the same over `rehearsal mcp`: `rehearsal_test_results` draws every test's run in text, one column for each call, and
 with `scene` every run of one test, what its extra calls were, what the agent said about it and what you judged. `rehearsal test`
-prints the drawing when a run ends. A run that left the script at its fourth extra call, came back and stopped short:
+prints the trajectory when a run ends. A run that left the script at its fourth extra call, came back and stopped short:
 
 ```text
       v

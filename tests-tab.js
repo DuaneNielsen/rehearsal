@@ -39,7 +39,7 @@
     return `Left the script in message ${d.turn}: ${what}`;
   }
 
-  // A run's path: on the line while it follows the script, down in the lane below for calls the script does not have, dashed
+  // A run's trajectory: on the line while it follows the script, down in the lane below for calls the script does not have, dashed
   // where it skipped scripted calls. As long as the run was, so a run with detours is longer than one without.
   function legsOf(track) {
     const legs = [];
@@ -304,8 +304,13 @@
     const room = prompts[at + 1] ? prompts[at + 1].getBoundingClientRect().top - top - row.offsetHeight : 0;
     row.style.transform = room < 0 ? `translateY(${room}px)` : '';
   }
+  // Puts the top of a row right under them, with as much room below the run as that takes.
   function scrollTo(el) {
     const box = $('testScroll');
+    const ledger = $('testLedger');
+    ledger.style.paddingBottom = '';
+    if (el === ledger.lastElementChild) { box.scrollTop = box.scrollHeight; drawPin(); return; }
+    if (el) ledger.style.paddingBottom = `${Math.max(0, box.clientHeight - (ledger.getBoundingClientRect().bottom - el.getBoundingClientRect().top))}px`;
     for (let i = 0; i < 2; i += 1) { // the second time for the prompt that is then pinned over it
       const pin = $('testPin').hidden ? 0 : $('testPin').firstElementChild.offsetHeight;
       box.scrollTop = el ? box.scrollTop + el.getBoundingClientRect().top - box.getBoundingClientRect().top - laneHeight() - pin - 8 : 0;
@@ -320,7 +325,10 @@
     const call = ledger.querySelector(`[data-n="${where}"]`);
     if (!call) return;
     call.classList.add('hit-now');
-    scrollTo(call.closest('.row'));
+    const row = call.closest('.row');
+    // Where it left before a call it never made, that is what happened here: the call is the line after it.
+    const before = row.previousElementSibling;
+    scrollTo(row.matches('.k-never') && before && before.matches('.place') ? before : row);
   }
 
   async function drawFlow(key, id) {
