@@ -444,7 +444,8 @@
     }).join('');
     if (shown.flow) drawLedger(); else $('testLedger').innerHTML = ledger = '';
     // A run being watched keeps to its latest line, unless the reader has scrolled back.
-    if (shown.live) { if (atEnd || drawn !== shown.id) { drawn = shown.id; goTo('end'); } } else if (drawn !== shown.id || want !== null) { drawn = shown.id; goTo(want ?? 'left'); }
+    // A finished run opens at the top, with every run of the test in view. Only a place that was asked for is scrolled to.
+    if (shown.live) { if (atEnd || drawn !== shown.id) { drawn = shown.id; goTo('end'); } } else if (drawn !== shown.id || want !== null) { drawn = shown.id; if (want === null) scrollTo(null); else goTo(want); }
     want = null;
     setLane();
   }
