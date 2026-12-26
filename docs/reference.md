@@ -116,8 +116,8 @@ new machine, deleted afterwards. The first run builds the agent's image, which t
 
 | result | means |
 | --- | --- |
-| `on script` | every scripted call was made, none was refused, the checks hold, and no more extra calls than allowed (3; `--allow-extra N`) |
-| `wandered` | it got there another way: a lookup skipped, a check that failed, a refusal it got past, or more extra calls than allowed |
+| `on script` | it got there. Skipped lookups, extra calls, a refusal it got past and failed `expect` lines are listed, not judged |
+| `wandered` | it got there, but made 8 or more calls in a row that the script does not have (`--allow-extra 7`), or broke an invariant |
 | `diverged` | it did not get there: a checkpoint was never made or was refused, or a message never ran |
 | `error` | the agent could not start or finish, or never got the simulated tools, so the run says nothing about the script |
 
@@ -243,7 +243,7 @@ that differ. It counts them (`Distance`), names the first point where the run le
 output the agent did not get. It does not judge what the agent says.
 
 The first point is the first scripted call the agent missed or had refused. When there is none, it is the first call made somewhere
-else, a check that failed, or the point where the calls the script does not have pass the allowance (3; `--allow-extra N`). A run
+else, a check that failed, or the point where the calls in a row the script does not have pass the allowance (7; `--allow-extra N`). A run
 can stay on the path and still have one.
 
 ### Findings on the review page
