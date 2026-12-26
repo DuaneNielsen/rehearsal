@@ -2,3 +2,6 @@ out/
 *.review.json
 *.findings.json
 *.runs/
+# A saved Claude token or API key lives in ~/.config/rehearsal; never commit one if that is pointed elsewhere.
+claude-subscription-token
+anthropic-api-key

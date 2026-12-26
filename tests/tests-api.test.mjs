@@ -189,7 +189,7 @@ test('with no smolvm the page says why nothing can run', () => live(agent({}), a
   assert.equal((await post('start', { scenes: [(await one(FINISH)).scene] })).status, 409);
 }));
 
-test('the account set on the page: a token stays in memory, a key goes to its owner\'s file, and neither reaches a command line or a reply', () => {
+test('the account set on the page: a token or a key goes to its owner\'s file, and neither reaches a command line or a reply', () => {
   const names = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'];
   const before = names.map((k) => process.env[k]);
   for (const k of names) delete process.env[k];
@@ -213,7 +213,12 @@ test('the account set on the page: a token stays in memory, a key goes to its ow
     // Copied from a terminal, a long token has line breaks in it.
     assert.equal((await post('configure', { kind: 'token', value: ` ${TOKEN.slice(0, 60)}\n${TOKEN.slice(60)}\n` })).status, 200);
     assert.deepEqual(await claude(), { kind: 'token', from: 'page' });
-    assert.equal(existsSync(join(dir, 'config')), false, 'a token is never written down');
+    const tokenFile = join(dir, 'config/claude-subscription-token');
+    assert.equal(statSync(tokenFile).mode & 0o777, 0o600);
+    assert.equal(readFileSync(tokenFile, 'utf8'), `${TOKEN}\n`);
+    // What a restarted server or the command line finds: the saved file, with nothing set in this process.
+    const fresh = spawnSync(process.execPath, ['--input-type=module', '-e', `const { account } = await import(${JSON.stringify(new URL('../key.mjs', import.meta.url).href)}); const a = account(); console.log(a.kind, a.value.length);`], { encoding: 'utf8', env: { ...process.env, REHEARSAL_CONFIG: join(dir, 'config') } });
+    assert.equal(fresh.stdout, `token ${TOKEN.length}\n`, fresh.stderr);
     await go();
     assert.equal(given(), `CLAUDE_CODE_OAUTH_TOKEN ${TOKEN}`);
     // The latest choice counts, over the environment too.
@@ -221,6 +226,7 @@ test('the account set on the page: a token stays in memory, a key goes to its ow
     assert.equal((await post('configure', { kind: 'key', value: KEY })).status, 200);
     assert.deepEqual(await claude(), { kind: 'key', from: 'page' });
     assert.equal(statSync(file).mode & 0o777, 0o600);
+    assert.equal(existsSync(tokenFile), false, 'one account is kept at a time');
     await go();
     assert.equal(given(), `ANTHROPIC_API_KEY ${KEY}`);
     await post('configure', { kind: null });
