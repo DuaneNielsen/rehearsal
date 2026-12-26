@@ -1326,6 +1326,17 @@ test('the Test tab: what can run, a run beside the script at the place it left i
       assert.equal(await evaluate("[...document.querySelectorAll('#testRows .run1, #testAll')].every((b) => b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().right <= document.querySelector('.t-wrap').getBoundingClientRect().right)"), true, `at ${width}`);
     }
     await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 700, deviceScaleFactor: 1, mobile: false });
+    // The header holds no playback setting: how a session is drawn is chosen on the playback bar.
+    assert.equal(await evaluate("document.querySelectorAll('.head select').length + 2 - document.querySelectorAll('#bar #harnessSelect, #bar #modeSelect').length"), 0);
+    // The header wraps before it cuts the sim's name or a tab off the window.
+    const name = await evaluate("document.getElementById('simName').textContent");
+    await evaluate("document.getElementById('simName').textContent = 'A long sim name that says what it covers (DB + MCP + REST API)'");
+    for (const width of [1400, 1015]) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 1, mobile: false });
+      assert.deepEqual(await evaluate("(() => { const n = document.getElementById('simName'); return [n.scrollWidth <= n.clientWidth, [...document.querySelectorAll('.head .tabs .tab')].every((t) => t.getBoundingClientRect().right <= innerWidth)]; })()"), [true, true], `header at ${width}`);
+    }
+    await evaluate(`document.getElementById('simName').textContent = ${JSON.stringify(name)}`);
+    await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 700, deviceScaleFactor: 1, mobile: false });
     // Run all says what it is about to start, and Cancel starts nothing.
     await click('#testAll');
     assert.match(await text('#testNote'), /starts 1 agent run \(1 test, 1 each\)/);

@@ -38,7 +38,7 @@
   h1 { font-size: 15px; font-weight: 600; margin: 0; }
   h2 { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0; }
   /* One line: a long name is cut before anything else gives way. */
-  .head { display: flex; gap: 6px 12px; align-items: center; }
+  .head { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
   .head > * { flex: none; }
   .head h1 { flex: 0 1 auto; min-width: 4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chip { font-family: var(--mono); font-size: 12px; color: var(--accent); border: 1px solid var(--line); border-radius: 3px; padding: 1px 7px; }
@@ -663,8 +663,7 @@
 <div class="wrap">
   <div class="head">
     <a class="brand" href="https://github.com/DuaneNielsen/rehearsal" target="_blank" rel="noopener" title="Rehearsal: scripted simulator for agentic CLI experiences"><svg class="brand-mark" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-7l-4 4v-4H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M9.5 8.5 13 10l-3.5 1.5z" fill="currentColor"/></svg><span><b>rehearsal</b> <small>simulator</small></span></a>
-    <h1 id="simName"></h1>    <select id="harnessSelect" class="chip" aria-label="Target harness"></select>
-    <select id="modeSelect" class="chip" aria-label="Harness mode"></select>
+    <h1 id="simName"></h1>
     <span class="live-pill" id="liveBadge" hidden>live</span>
     <nav class="tabs" aria-label="Views"><a class="tab" id="tabIntent" href="#intent">Intent</a><a class="tab" id="tabDemo" href="#demo">Demo</a><a class="tab on" id="tabReplay" href="#replay">Replay</a><a class="tab" id="tabTest" href="#test" hidden>Test</a><a class="tab" id="tabTools" href="#tools">Tools &amp; skills</a><a class="tab" id="tabApi" href="#api" hidden>API</a><a class="tab" id="tabProtocol" href="#protocol">Protocol</a></nav>
   </div>
@@ -732,6 +731,8 @@
         <button type="button" id="btnRecordMp4" hidden title="Capture this Demo path to a Google Drive-compatible MP4">⏺ Export MP4</button>
         <input type="range" id="slider" min="0" max="1" value="0" aria-label="Step">
         <span id="counter"></span>
+        <select id="harnessSelect" class="chip" aria-label="Target harness"></select>
+        <select id="modeSelect" class="chip" aria-label="Harness mode"></select>
         <button type="button" id="backToTest" class="primary" hidden>← Back to test</button>
         <span id="verdict" class="verdict fail" hidden role="status"></span>
       </div>
