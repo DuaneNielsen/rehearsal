@@ -16,6 +16,12 @@ Work with it through the CLI; nothing needs installing or configuring.
 | check it | `rehearsal check <sim.js>` |
 | open the page | `rehearsal serve <sim.js>` |
 
+**Classify each scene as you write it: positive or negative test.** A positive (happy path) test is the user wanting
+something done and the agent doing it. A negative test proves something that must not happen is refused (no permission, not
+the owner, a taken id). Mark it `scene(title, steps, [], { kind: 'negative' })`: it is a deterministic test, proved by
+`check`, and never given to an agent, which would rightly not try it and so "diverge" with nothing wrong. Never write a
+prompt that pushes an agent to do the wrong thing.
+
 `rehearsal test` runs a real agent in small VMs and spends model usage: run it only when the user asks.
 - To show the owner a place, post a note on their open page: `npx github:DuaneNielsen/rehearsal point "<reference>" "<question>"`.
   Do this with any question about a run or scene. Never open a browser window for them.

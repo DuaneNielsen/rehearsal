@@ -184,6 +184,11 @@ A test that cannot run says why: `needs a spec` when nobody has written what the
 it has no set-up code. `--all` leaves those out. Having set-up code does not prove it sets up the right thing; each run
 records which fixtures it supplied.
 
+A negative test is not for an agent at all. It proves a refusal, and a good agent looks first and does not make the
+doomed call. Give such a scene `{ kind: 'negative' }` (the fourth argument of `scene`): a test that ends there is shown
+as `negative test`, is never run by an agent, and `check`, `spec` and Replay treat it as before. Scenes after it
+keep their own tests, so mark the scene each path ends on.
+
 ### Hooks
 
 When the script has a `SessionStart` or `Stop` hook that tells the agent something, the agent is told it too, through Claude
@@ -291,6 +296,9 @@ from the model, so two scenarios cannot disagree about what the system does. `st
 - **`expect` sees a `meanwhile` reply**: each `w.call` log entry of the `meanwhile` (world) event
   carries the tool's `result`, and the latest world event is `last.world` (the 7th `expect`
   argument), so `last.world.log[0].result` reads the reply without stashing it in state.
+- **`scene(title, steps, children, { kind: 'negative' })`**: a negative test, proved by replay and never given to a real
+  agent. Classify it as you write the scene: if the scripted agent has to do something a sensible one would not (call a
+  tool that is bound to be refused), it is negative. The default is `'positive'`. See [Fixtures](#fixtures).
 - **`scene(title, steps, children, { expectViolation: 'REQ' })`**: commits the red side of an
   invariant. The scene's own steps pass only when the invariant that tests `REQ` goes red in them
   (the check reads "Invariant broken, as expected"); an invariant that holds fails the scene. A

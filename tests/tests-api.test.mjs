@@ -159,6 +159,19 @@ test('a scene with no spec cannot be started', () => live(agent({}), async ({ po
   assert.equal((await post('start', { scenes: [t.scene] })).status, 409);
 }, { needs: '' }));
 
+test('a negative test is listed as one and never given to an agent', () => live(agent({}), async ({ sim, post, test: one, vms }) => {
+  const text = readFileSync(sim, 'utf8');
+  const marked = text.replace(/(hook\.raw === null\),\n\s*\])\),/, "$1, [], { kind: 'negative' }),");
+  assert.notEqual(marked, text, 'mini-mail no longer ends the scene that way');
+  writeFileSync(sim, marked);
+  const t = await one(FINISH);
+  assert.deepEqual([t.state, t.runs], ['negative', []]);
+  const refused = await post('start', { scenes: [t.scene] });
+  assert.equal(refused.status, 409);
+  assert.match(refused.error, /negative/);
+  assert.deepEqual(vms(), []);
+}));
+
 test('Stop ends the machines and keeps nothing of what was cut off', () => live(agent({ [FIRST]: [] }, "{ command: () => ['sleep', '2'] }"), async ({ dir, post, test: one, until, vms }) => {
   const scenes = [(await one(FINISH)).scene, (await one(EXPORT)).scene];
   await post('start', { scenes, runs: 3 });

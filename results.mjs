@@ -110,21 +110,22 @@ export async function resultsText(simPath, loaded, { scene, run, place } = {}) {
     return { ...c, state, missing, runs: state === 'ready' ? currentRuns(kept[c.scene]) : [] };
   });
   const old = (runs) => (runs.some((r) => r.stale) ? ' (the sim has changed since)' : '');
-  const why = (t) => (t.state === 'needs a spec' ? 'nobody has written down what the scene needs' : `no set-up code for ${t.missing.join(', ')}`);
+  const why = (t) => (t.state === 'negative' ? 'a negative test, checked by replay' : t.state === 'needs a spec' ? 'nobody has written down what the scene needs' : `no set-up code for ${t.missing.join(', ')}`);
   if (scene) {
     let asked;
     try { asked = findScene(loaded, scene).pathKey; } catch { throw new Error(`No scene "${scene}". The tests are: ${tests.map((x) => x.title).join('; ')}`); }
     const t = tests.find((x) => x.scene === asked);
     if (!t) throw new Error(`"${scene}" is not a test. A test is a whole path, up to a scene with none after it: ${tests.map((x) => x.title).join('; ')}`);
     if (run) return oneRun(t.scene, kept[t.scene] || [], run, place, readFindings(simPath));
-    if (!t.runs.length) return `${t.scene}\n${t.state === 'ready' ? 'Ready to run, and not run yet.' : `Not ready: ${why(t)}.`}`;
+    if (!t.runs.length) return `${t.scene}\n${t.state === 'ready' ? 'Ready to run, and not run yet.' : t.state === 'negative' ? 'A negative test: checked by replay, never given to an agent.' : `Not ready: ${why(t)}.`}`;
     const findings = readFindings(simPath);
     return [`${t.scene}${old(t.runs)}`, LEGEND, '', ...t.runs.map((r, i) => `${runDetail(r, `Run ${i + 1} of ${t.runs.length}`, findings)}\n`)].join('\n').trimEnd();
   }
   const ran = tests.filter((t) => t.runs.length);
   const ready = tests.filter((t) => !t.runs.length && t.state === 'ready');
-  const not = tests.filter((t) => t.state !== 'ready');
-  const out = [`${tests.length} tests: ${ran.length} with results, ${ready.length} ready to run, ${not.length} not ready.`];
+  const replayed = tests.filter((t) => t.state === 'negative');
+  const not = tests.filter((t) => t.state !== 'ready' && t.state !== 'negative');
+  const out = [`${tests.length} tests: ${ran.length} with results, ${ready.length} ready to run, ${not.length} not ready.${replayed.length ? ` ${replayed.length} negative, checked by replay.` : ''}`];
   if (ran.length) out.push(`${LEGEND} Give scene for every run of one test and what its detours were.`);
   for (const t of ran) {
     const result = worst(t.runs);
@@ -135,5 +136,6 @@ export async function resultsText(simPath, loaded, { scene, run, place } = {}) {
   }
   if (ready.length) out.push('', 'Ready to run:', ...ready.map((t) => `- ${t.title}`));
   if (not.length) out.push('', 'Not ready:', ...not.map((t) => `- ${t.title}: ${why(t)}`));
+  if (replayed.length) out.push('', 'Negative tests, checked by replay:', ...replayed.map((t) => `- ${t.title}`));
   return out.join('\n');
 }

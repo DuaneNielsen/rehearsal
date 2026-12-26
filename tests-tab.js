@@ -3,13 +3,13 @@
   const $ = (id) => document.getElementById(id);
   const replay = window.rehearsalReplay;
   const { esc } = replay;
-  const LABEL = { 'on script': '✓ on script', wandered: '! wandered', diverged: '✕ diverged', error: 'could not run', 'not run': 'ready to run', 'requires fixtures': 'not ready', 'needs a spec': 'not ready' };
-  const CLASS = { 'on script': 'ok', wandered: 'wandered', diverged: 'diverged', error: 'error', 'not run': 'none', 'requires fixtures': 'notready', 'needs a spec': 'notready' };
+  const LABEL = { 'on script': '✓ on script', wandered: '! wandered', diverged: '✕ diverged', error: 'could not run', 'not run': 'ready to run', 'requires fixtures': 'not ready', 'needs a spec': 'not ready', negative: 'negative test' };
+  const CLASS = { 'on script': 'ok', wandered: 'wandered', diverged: 'diverged', error: 'error', 'not run': 'none', 'requires fixtures': 'notready', 'needs a spec': 'notready', negative: 'none' };
   // What the words mean, on hover.
-  const MEANS = { 'on script': 'Every scripted call was made, with at most 3 extra', wandered: 'Every scripted call was made, with more than 3 extra', diverged: 'A scripted call was missed or refused, or a check failed', error: 'The run could not finish, so it says nothing about the script' };
+  const MEANS = { 'on script': 'Every scripted call was made, with at most 3 extra', wandered: 'Every scripted call was made, with more than 3 extra', diverged: 'A scripted call was missed or refused, or a check failed', error: 'The run could not finish, so it says nothing about the script', negative: 'A negative test: the replay checks the refusal, and no agent is asked to try it' };
   const tip = (state) => (MEANS[state] ? ` title="${MEANS[state]}"` : '');
   const ORDER = ['error', 'diverged', 'wandered', 'on script'];
-  const FILTERS = [['all', 'All'], ['results', 'Has results'], ['on script', 'On script'], ['wandered', 'Wandered'], ['diverged', 'Diverged'], ['error', 'Could not run'], ['not run', 'Ready to run'], ['not ready', 'Not ready']];
+  const FILTERS = [['all', 'All'], ['results', 'Has results'], ['on script', 'On script'], ['wandered', 'Wandered'], ['diverged', 'Diverged'], ['error', 'Could not run'], ['not run', 'Ready to run'], ['not ready', 'Not ready'], ['negative', 'Negative tests']];
   let data = null;
   let filter = 'all'; // every test, so one that has not run is never hidden without anyone asking
   let shown = null; // the run on screen, in full
@@ -21,14 +21,14 @@
   let trouble = null; // a request that failed
 
   const canRun = (t) => ['on script', 'wandered', 'diverged', 'error', 'not run'].includes(t.state);
-  const inFilter = (t, f) => (f === 'all' ? true : f === 'results' ? has(t) || Boolean(t.active) : f === 'not ready' ? !canRun(t) : t.state === f);
+  const inFilter = (t, f) => (f === 'all' ? true : f === 'results' ? has(t) || Boolean(t.active) : f === 'not ready' ? !canRun(t) && t.state !== 'negative' : t.state === f);
   const has = (t) => t.runs.length > 0;
   const rank = (r) => [ORDER.indexOf(r.result), -(r.distance ? r.distance.missed : 0), -(r.distance ? r.distance.extra : 0)];
   const worst = (t) => [...t.runs].sort((a, b) => { const [x, y] = [rank(a), rank(b)]; return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; })[0];
   const OLD = 'The sim has changed since this ran';
   const badge = (state, active, old) => (active ? `<span class="t-st running">running, ${active.done} of ${active.of} done</span>` : `<span class="t-st ${CLASS[state]} ${old ? 'old' : ''}"${old ? ` title="${OLD}"` : tip(state)}>${LABEL[state]}</span>`);
   // Why a test cannot run yet, or nothing.
-  const notReady = (t) => (t.state === 'needs a spec' ? 'Nobody has written down what this scene needs' : t.state === 'requires fixtures' ? `No set-up code yet for ${t.missing.join(', ')}` : '');
+  const notReady = (t) => (t.state === 'negative' ? 'A negative test, checked by replay' : t.state === 'needs a spec' ? 'Nobody has written down what this scene needs' : t.state === 'requires fixtures' ? `No set-up code yet for ${t.missing.join(', ')}` : '');
   const about = (r) => [LABEL[r.result], r.model, `${r.started.slice(0, 16).replace('T', ' ')} UTC`, r.costUsd && `$${r.costUsd.toFixed(2)}`, r.distance && `${r.distance.made} of ${r.distance.scripted} on script, ${r.distance.missed} never called, ${r.distance.extra} extra`].filter(Boolean).join(' · ');
 
   function where(run) {
@@ -385,7 +385,7 @@
     if (!pick) $('testNeeds').open = true;
     else if (flat) $('testNeeds').open = false;
     const toRed = Boolean(pick && pick.places && pick.places.length); // the result is then the way to where it left
-    $('testState').innerHTML = t.active || (pick && !toRed) ? badge(pick ? pick.result : t.state, t.active) : '';
+    $('testState').innerHTML = t.active || (pick && !toRed) || t.state === 'negative' ? badge(pick ? pick.result : t.state, t.active) : '';
     $('testRun1').disabled = !canRun(t) || Boolean(t.active) || Boolean(data.problem && !needsClaude());
     $('testRun1').dataset.runTest = t.key;
     $('testToDiv').hidden = !toRed;
