@@ -1407,6 +1407,9 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     }
     writeFileSync(kept, whole);
     await reopen();
+    // A test opens at the top, every run of it in view, even when the place it left the script is further down (#11688).
+    assert.equal(await evaluate("document.getElementById('testScroll').scrollTop"), 0);
+    assert.equal(await evaluate("document.getElementById('testScroll').scrollHeight > document.getElementById('testScroll').clientHeight"), true, 'there is somewhere it could have scrolled to');
     // The call it never made goes to the top of where it left the script, right under the pinned prompt, as the mark does.
     const gap = (sel) => evaluate(`(() => { const el = document.querySelector('${sel}').closest('.row'); return Math.round(el.getBoundingClientRect().top - el.closest('section').querySelector('.msg').getBoundingClientRect().bottom); })()`);
     const stuck = () => evaluate("Math.abs(document.querySelector('#testLedger .msg').getBoundingClientRect().top - document.querySelector('.lane.on').getBoundingClientRect().bottom) <= 1");
