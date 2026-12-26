@@ -1246,11 +1246,11 @@ test('an open page follows its address to another sim, and to a sim changed whil
   const again = async (path) => { await srv.close(); srv = await startServer({ simPath: path, port }); };
   try {
     await send('Page.navigate', { url: `${srv.url}/#replay` });
-    await waitFor(() => evaluate("document.title.startsWith('first') && document.getElementById('tree').textContent.includes('One')"), 'the first sim');
+    await waitFor(() => evaluate("document.title.startsWith('first') && document.getElementById('tree')?.textContent.includes('One')"), 'the first sim');
     await again(sim('first', 'Two'));
-    await waitFor(() => evaluate("document.getElementById('tree').textContent.includes('Two')"), 'the changed sim', 15000);
+    await waitFor(() => evaluate("document.getElementById('tree')?.textContent.includes('Two')"), 'the changed sim', 15000);
     await again(sim('second', 'Three'));
-    await waitFor(() => evaluate("document.title.startsWith('second') && document.getElementById('tree').textContent.includes('Three')"), 'the other sim', 15000);
+    await waitFor(() => evaluate("document.title.startsWith('second') && document.getElementById('tree')?.textContent.includes('Three')"), 'the other sim', 15000);
   } finally { await close(); await srv.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 

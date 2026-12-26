@@ -75,6 +75,7 @@ export const claude = {
 
 // Can this scene be given to an agent? What it needs, which of that has set-up code, and the state that leaves it in.
 export function readiness(loaded, node, settings) {
+  if (node.src.kind === 'negative') return { needs: [], missing: [], state: 'negative' };
   const { specified, list } = loaded.S.needsOf(loaded.def, node);
   const needs = list.map((n) => ({ ...n, built: typeof (settings.fixtures || {})[n.name] === 'function' }));
   const missing = needs.filter((n) => !n.built).map((n) => n.name);
@@ -332,7 +333,9 @@ async function main(argv) {
   const say = json ? () => {} : (text) => console.log(text);
   // --all runs what can run. A scene asked for by name is refused in runTests when it cannot.
   const can = argv.includes('--scene') ? cases : cases.filter((c) => c.state === 'ready');
-  if (can.length < cases.length) say(`${cases.length - can.length} of ${cases.length} tests cannot run yet: they need a spec or require fixtures.`);
+  const replayed = cases.filter((c) => c.state === 'negative').length;
+  if (replayed && !argv.includes('--scene')) say(`${replayed} of ${cases.length} tests are negative tests: check proves them, no agent runs them.`);
+  if (can.length + replayed < cases.length) say(`${cases.length - can.length - replayed} of ${cases.length} tests cannot run yet: they need a spec or require fixtures.`);
   if (!can.length) throw new Error('no test can run yet; without --all, the list says why');
   const done = await runTests(simPath, {
     scenes: can.map((c) => c.scene), model: value('--model'), runs: number('--runs', 1), parallel: number('--parallel', 2),

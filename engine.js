@@ -2507,16 +2507,23 @@
   // to break. The scene's own steps then pass only when that invariant goes red in them.
   // opts.needs: what must be in place around a real agent before it can be given this scene (files, a repository...),
   // { 'short-name': 'what it is, in plain words' }, or 'none'. Children inherit it. The replay does not read it.
+  // opts.kind: 'negative' marks a negative test: something that must not happen is refused (not the owner, a taken id).
+  // The replay proves it; a test ending there is never given to an agent, since a good one would not attempt it.
   const needsShape = (needs, where) => {
     if (needs === undefined || needs === 'none') return needs;
     const ok = needs && typeof needs === 'object' && !Array.isArray(needs) && Object.keys(needs).length && Object.values(needs).every((x) => typeof x === 'string' && x.trim());
     if (!ok) throw new Error(`${where}: needs is { 'short-name': 'what it is' }, or 'none'`);
     return needs;
   };
+  const kindShape = (kind, where) => {
+    if (kind !== 'positive' && kind !== 'negative') throw new Error(`${where}: kind is 'positive' or 'negative'`);
+    return kind;
+  };
   const scene = (title, own, children = [], opts = {}) => ({
     title, steps: own, children,
     ...(opts.expectViolation === undefined ? {} : { expectViolation: [].concat(opts.expectViolation) }),
     ...(opts.needs === undefined ? {} : { needs: needsShape(opts.needs, `scene "${title}"`) }),
+    ...(opts.kind === undefined ? {} : { kind: kindShape(opts.kind, `scene "${title}"`) }),
   });
 
   // act(title, scenes): a heading for a run of root scenes inside a world (a persona, a kind of scenario).
