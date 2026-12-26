@@ -1618,3 +1618,39 @@ test('a test under way says so where its Run button was, and can be watched as i
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a failed check is shown under its call, and the red count on the board leads there', { skip, timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-check-'));
+  const simPath = join(dir, 't.sim.js');
+  writeFileSync(simPath, [
+    'const { start, stop, say, user, call, expect } = AgentSim.steps; const scene = AgentSim.scene;',
+    "AgentSim.define({ name: 't', server: 'x', requirements: { A: 'a' }, worlds: { W: () => ({}) }, tools: { ping: { doc: 'p', implements: ['A'], run: (s, a) => ({ n: a.n || 9 }) } },",
+    "  scenes: { W: [scene('Ready', [start('s'), user('one'), call('ping', { n: 2 }), expect('A', 'the page is short', (_s, last) => last.n < 5), say('hi'), stop()], [], { needs: 'none' })] } });",
+  ].join('\n'), 'utf8');
+  writeFileSync(join(dir, 't.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default { agent: standIn({ one: [['ping', {}]] }) };\n`);
+  mkdirSync(join(dir, 'fake/vms'), { recursive: true });
+  const env = { REHEARSAL_SMOLVM: join(ROOT, 'tests/helpers/fake-smolvm.mjs'), FAKE_SMOLVM_DIR: join(dir, 'fake'), REHEARSAL_CACHE: join(dir, 'cache') };
+  Object.assign(process.env, env);
+  const srv = await startServer({ simPath, port: 0 });
+  const { send, evaluate, errors, close } = await openChrome();
+  const has = (sel) => evaluate(`!!document.querySelector(${JSON.stringify(sel)})`);
+  try {
+    await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 700, deviceScaleFactor: 1, mobile: false });
+    await send('Page.navigate', { url: `${srv.url}/#test` });
+    await waitFor(() => has('#testRows .run1[data-run-test]'), 'the table');
+    await evaluate("document.querySelector('#testRows .run1').click()");
+    await waitFor(() => has('#testRows button[data-checks]'), 'the failed check on the board', 30000);
+    await evaluate("document.querySelector('#testRows button[data-checks]').click()");
+    await waitFor(() => has('#testLedger [data-place=check]'), 'the check in the run');
+    assert.match(await evaluate("document.querySelector('#testLedger [data-place=check]').textContent"), /Check failed.*the page is short.*other arguments/);
+    assert.equal(await evaluate("document.querySelector('#testLedger [data-place=check]').previousElementSibling.textContent.includes('ping')"), true, 'under the call it follows');
+    if (process.env.SHOT) writeFileSync(join(process.env.SHOT, 'check.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
+    await srv.stopTests();
+    await srv.close();
+    for (const k of Object.keys(env)) delete process.env[k];
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

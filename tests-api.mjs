@@ -1,6 +1,6 @@
 // The live page's Test tab: what can run, what the last runs did, and starting and stopping them.
 import { join } from 'node:path';
-import { findScene, flowOf, placesOf, promptCases, readJournal } from './agent.mjs';
+import { findScene, flowOf, placesOf, promptCases, readJournal, scriptOf } from './agent.mjs';
 import { loadSim } from './build.mjs';
 import { checkAccount } from './check.mjs';
 import { account, accountFile, clearAccount, readAccount, setAccount } from './key.mjs';
@@ -32,6 +32,21 @@ function underWay(flow) {
 // Its calls so far, as the drawing takes them.
 const soFar = (flow) => trackOf(flow).filter(([kind]) => kind !== 'left');
 const liveFlow = (simPath, loaded, node, scene, id) => underWay(flowOf(loaded, node, readJournal(join(runsDir(simPath), sceneKey(scene), id, 'journal.jsonl'))));
+
+// Each check a run failed, with the message and the scripted call it follows in the script; with neither when the script has
+// it nowhere (an invariant, or a sim changed since).
+function failedAt(loaded, { scene, report }) {
+  if (!report || report.unplayed) return [];
+  let turns = [];
+  try { turns = scriptOf(loaded, findScene(loaded, scene)).turns; } catch { /* the scene is gone */ }
+  return (report.checks || []).filter((c) => c.status === 'fail').map(({ label }) => {
+    for (const [turn, t] of turns.entries()) {
+      const i = t.items.findIndex((x) => x.kind === 'check' && x.label === label);
+      if (i >= 0) return { label, turn, step: t.items.slice(0, i).findLast((x) => x.kind === 'call')?.at ?? null };
+    }
+    return { label, turn: 0, step: null };
+  });
+}
 
 export function createTests({ simPath, onChange = () => {}, runner = runTests }) {
   const active = new Map(); // scene -> { done, of, live: the runs under way } while it waits or runs
@@ -109,7 +124,7 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
     }
     const hit = Object.values(readRuns(simPath, loaded.sha256, loaded)).flat().find((r) => r.id === id && sceneKey(r.scene) === scene);
     if (!hit) throw refuse(404, 'no such run');
-    return { ...hit, places: placesOf(hit) };
+    return { ...hit, places: placesOf(hit), failed: failedAt(loaded, hit) };
   }
 
   async function start({ scenes, runs = 1, model } = {}) {

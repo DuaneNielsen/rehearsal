@@ -128,7 +128,7 @@
       path = `<div class="${t.stale ? 'old' : ''}">${pathHTML(w, { width: 560, label: counts.map((x) => x[1]).join(', ') })}</div>`;
       parts.push(...counts.map(([kind, text]) => `<span class="k ${kind}">${text}</span>`));
     }
-    if (w.failedChecks && w.failedChecks.length) parts.push(`<span class="k failed" title="${esc(w.failedChecks.join('; '))}">${w.failedChecks.length} check${w.failedChecks.length === 1 ? '' : 's'} failed</span>`);
+    if (w.failedChecks && w.failedChecks.length) parts.push(`<button type="button" class="k failed" data-checks="${t.key}/${w.id}" title="${esc(w.failedChecks.join('; '))}">${w.failedChecks.length} check${w.failedChecks.length === 1 ? '' : 's'} failed</button>`);
     if (t.runs.length > 1) parts.push(`<span class="k">${t.runs.map((r) => `<i class="${CLASS[r.result]}" title="${esc(about(r))}"></i>`).join('')}${t.runs.filter((r) => r.result === 'on script').length} of ${t.runs.length} runs on script</span>`);
     return `${path}<div class="sums">${parts.join('')}</div>`;
   }
@@ -312,10 +312,13 @@
     const line = (cls, label, text) => `<div class="row line ${cls}"><div class="kind">${label}</div><div class="cell">${text}</div></div>`;
     const said = (cls, label, see, text) => line(cls, esc(label), `<button type="button" class="io-line text" data-see="${see}" aria-haspopup="dialog">${esc(text.trim().split('\n')[0].replace(/[*`]/g, ''))}</button>`);
     steps = replay.steps(shown.scene);
+    // A failed check goes under the call it follows; one of no call, under its message. A place already naming it says enough.
+    const failed = shown.places.some((p) => p.cause === 'check') ? [] : shown.failed || [];
+    const checks = (turn, step, other) => failed.filter((c) => c.turn === turn && c.step === step).map((c) => `<div class="row place" data-place="check"><h3>Check failed <span>${esc(c.label)}</span></h3>${other ? '<p>The agent made this call with other arguments than the script does.</p>' : ''}</div>`).join('');
     const html = shown.flow.map((t, i) => {
       const here = shown.places.map((p, k) => ({ p, k })).filter(({ p }) => p.turn === i);
       const places = (list) => list.map(({ p, k }) => placeHTML(p, k)).join('');
-      let out = `<section><div class="row line msg" data-prompt="${i}"><div class="kind">${replay.kind('user')}</div><div class="cell"><button type="button" class="screen" data-see="${i} prompt" aria-haspopup="dialog">&gt; ${esc(t.prompt)}</button></div></div>${places(here.filter(({ p }) => p.u === null))}`;
+      let out = `<section><div class="row line msg" data-prompt="${i}"><div class="kind">${replay.kind('user')}</div><div class="cell"><button type="button" class="screen" data-see="${i} prompt" aria-haspopup="dialog">&gt; ${esc(t.prompt)}</button></div></div>${places(here.filter(({ p }) => p.u === null))}${checks(i, null)}`;
       t.rows.forEach((r, k) => {
         if (r.kind === 'hook') { out += said('k-hook', `${r.event} hook`, `${i} ${k}`, r.text); return; }
         if (r.kind !== 'extra' && !r.script) return; // the other end of a call made in another place, which has its line where the script has it
@@ -331,6 +334,7 @@
         }));
         // It went another way before a call it never made, and after one it did make.
         out += kind === 'never' ? places(placed) + one : one + places(placed);
+        if (r.script) out += checks(i, r.step, r.argsDiffer);
         u += 1;
       });
       const reply = (shown.messages[i] || {}).reply;
@@ -374,6 +378,11 @@
     if (typeof where === 'string' && where.startsWith('spot ')) {
       const el = ledger.querySelector(`[data-copy-place="${where.slice(5) - 1}"]`)?.closest('.place');
       if (el) { el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2000); scrollTo(el); }
+      return;
+    }
+    if (where === 'check') { // with the call it follows in view above it
+      const el = ledger.querySelector('[data-place=check]');
+      if (el) scrollTo(el.previousElementSibling?.matches('.line:not(.msg)') ? el.previousElementSibling : el);
       return;
     }
     if (typeof where === 'string') { scrollTo(where.startsWith('at ') ? ledger.querySelector(`[data-at="${where.slice(3)}"]`) : ledger.querySelector(`[data-place=${where}]`) || [...ledger.querySelectorAll('[data-place]')].at(where === 'stopped' ? -1 : 0)); return; }
@@ -509,6 +518,7 @@
       if (run && run.classList.contains('on')) { goTo(want); want = null; } else location.hash = run ? `#test/${route()[1]}/${run.dataset.pick}` : `#test/${t.dataset.test}`;
       return;
     }
+    if ((x = on('[data-checks]'))) { want = 'check'; location.hash = `#test/${x.dataset.checks}`; return; }
     if ((x = on('[data-pick]'))) { location.hash = `#test/${route()[1]}/${x.dataset.pick}`; return; }
     if ((x = on('[data-judge-run]'))) { replay.chooseVerdict(shown.finding, x.dataset.judgeRun); return; }
     if ((x = on('[data-see]'))) { inspect(x.dataset.see); return; }
