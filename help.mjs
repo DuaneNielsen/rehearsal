@@ -1,7 +1,7 @@
 // What "rehearsal help" prints: the menu, and a page for each command.
 const PAGES = {
   ls: ['Find a sim', 'the sims being served and the ones served before', 'rehearsal ls [folder]', ['With a folder, lists the *.sim.js files in it.']],
-  show: ['Find a sim', 'one scene: script, review and test runs', 'rehearsal show <page link | sim.js> [scene]', ['A page link is the address bar of a served page; quote it.', 'A scene is its key, path, id or title. Without one, lists the scenes.'], ['rehearsal show "http://127.0.0.1:4180/?sim=mail-1a2b3c#test/bbd197051b0b"', 'rehearsal show mail.sim.js "Archive the invoice"']],
+  show: ['Find a sim', 'one scene: script, review and test runs', 'rehearsal show <page link | sim.js> [scene]', ['A page link is the address bar of a served page; quote it.', 'What the copy button on a test run gives (<sim>#test/<key>/<run>, and /<n> for one place it left the script) shows just that.', 'A scene is its key, path, id or title. Without one, lists the scenes.'], ['rehearsal show "http://127.0.0.1:4180/?sim=mail-1a2b3c#test/bbd197051b0b"', 'rehearsal show mail.sim.js "Archive the invoice"']],
   text: ['Find a sim', 'every scenario as a plain transcript, then the check', 'rehearsal text <sim.js>'],
   serve: ['Open the page', 'the live page; Load in its header opens another sim', 'rehearsal serve <sim.js> [--port 4173] [--host 127.0.0.1]', ['The page reloads when the sim file changes.', 'Load is offered to this machine only.']],
   mcp: ['Open the page', 'MCP server for a coding agent, with the page', 'rehearsal mcp <sim.js> [--port n] [--no-ui] [--modern-only] [--http PORT]'],

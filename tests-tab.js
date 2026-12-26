@@ -240,8 +240,27 @@
     const second = d && d.then && d.then.reply;
     const advice = d && (second || d.reply) ? `<div class="advice"><h4>Asked afterwards, the agent says</h4><div class="said">${rich(second || d.reply)}${second && d.reply ? `<div class="first"><b>Before it saw the script:</b> ${rich(d.reply)}</div>` : ''}</div></div>` : `<h4>Asked afterwards</h4><div class="unasked"><span class="none-here">${d && d.error ? `It did not answer: ${esc(d.error)}` : 'This run was never asked why.'}</span>${again()}</div>`;
     const asked = d ? `<details class="asked"><summary>What it was asked</summary><div class="quote">${esc([d.prompt, d.then && d.then.prompt].filter(Boolean).join('\n\n'))}</div></details>` : '';
-    return `<div class="row place" data-place="${p.kind}" data-at="${p.u}"><h3>${{ left: 'Left the script here', wandered: 'Wandered here' }[p.kind] || 'Stopped here'} <span>${esc(p.why)}</span></h3>${p.last ? `<h4>Last call on script</h4><div class="row line k-made last-call"><div class="kind">${KIND.made}</div><div class="cell">${callOf(p.last, { chip: KIND.made, step: stepOf(p.last) })}</div></div>` : '<h4>Last call on script</h4><span class="none-here">No calls yet: this was its first move.</span>'}${replay.outcomeHTML(p)}${lastHere && reply ? `<h4>What it said</h4>${replyHTML(reply, p.turn)}` : ''}${advice}${asked}${f ? `<div class="acts">${replay.verdictHTML(f, (v) => `data-judge-run="${v}"`)}</div>` : ''}</div>`;
+    return `<div class="row place" data-place="${p.kind}" data-at="${p.u}"><h3>${{ left: 'Left the script here', wandered: 'Wandered here' }[p.kind] || 'Stopped here'} <span>${esc(p.why)}</span><button type="button" class="copy" data-copy-place="${i}" title="Copy a reference to this" aria-label="Copy a reference to this">${COPY}</button></h3>${p.last ? `<h4>Last call on script</h4><div class="row line k-made last-call"><div class="kind">${KIND.made}</div><div class="cell">${callOf(p.last, { chip: KIND.made, step: stepOf(p.last) })}</div></div>` : '<h4>Last call on script</h4><span class="none-here">No calls yet: this was its first move.</span>'}${replay.outcomeHTML(p)}${lastHere && reply ? `<h4>What it said</h4>${replyHTML(reply, p.turn)}` : ''}${advice}${asked}${f ? `<div class="acts">${replay.verdictHTML(f, (v) => `data-judge-run="${v}"`)}</div>` : ''}</div>`;
   }
+
+  // What to paste to someone else so they can look this up: the run, or one place in it where it left the script.
+  const COPY = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>';
+  const reference = (place) => {
+    const sim = new URLSearchParams(location.search).get('sim');
+    return `rehearsal show ${sim ? `${sim}` : location.origin + '/'}#test/${route()[1]}/${shown.id}${place ? `/${place}` : ''}`;
+  };
+  async function copy(button, text) {
+    let ok = true;
+    try { await navigator.clipboard.writeText(text); } catch { ok = false; }
+    button.innerHTML = ok ? '✓' : 'not copied';
+    setTimeout(() => { button.innerHTML = COPY; }, 1500);
+  }
+  $('testCopy').innerHTML = COPY;
+  $('testCopy').addEventListener('click', (e) => { if (shown && shown.flow) copy(e.currentTarget, reference()); });
+  $('testLedger').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-copy-place]');
+    if (b) copy(b, reference(Number(b.dataset.copyPlace) + 1));
+  });
 
   // A call of the run as Replay draws one. Asking and flagging go to the script's step: its own, or the one an extra call came by.
   let steps = { at: new Map(), prefix: '' };
@@ -365,6 +384,7 @@
     $('testToDiv').textContent = pick ? LABEL[pick.result] : '';
     $('testToDiv').className = pick ? CLASS[pick.result] : '';
     $('testToScene').hidden = !pick;
+    $('testCopy').hidden = !pick;
     $('testError').hidden = !(pick && pick.error);
     $('testError').textContent = pick && pick.error ? `This run could not finish, so it says nothing about the script. ${pick.error}` : '';
     $('testScroll').hidden = !pick;

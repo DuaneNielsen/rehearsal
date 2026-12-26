@@ -644,7 +644,7 @@
   .flow .reply{flex:1 1 auto;min-width:0;cursor:pointer;max-height:128px;overflow:hidden;font-size:13px;-webkit-mask-image:linear-gradient(#000 96px,transparent 128px);mask-image:linear-gradient(#000 96px,transparent 128px)}.flow .reply:hover,.flow .reply:focus-visible{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}.flow .k-reply>.kind{color:var(--fg);align-self:flex-start}.flow .msg button.screen{display:block;width:100%;text-align:left}
   .hit-now{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
   .flow .place{display:block;border:1px solid var(--bad);border-left-width:4px;background:var(--panel);padding:12px 16px 14px}
-  .place h3{margin:0 0 4px;font-size:14px;color:var(--bad)}.place h3 span{color:var(--muted);font-weight:400;margin-left:6px}
+  .place h3{margin:0 0 4px;font-size:14px;color:var(--bad);display:flex;align-items:center}.place h3 span{color:var(--muted);font-weight:400;margin-left:12px;margin-right:auto}button.copy{display:inline-flex;align-items:center;justify-content:center;min-width:34px;min-height:30px;padding:4px 8px}
   .place h4{margin:12px 0 4px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);display:flex;gap:8px;align-items:center}
   .unasked{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}.unasked button{font-size:12px}
   .place .outcome{margin:12px 0 0}.place .outcome>div{padding:6px 12px 8px}.place .outcome dd{font-size:13.5px;margin-top:2px}
@@ -772,7 +772,7 @@
       <div class="t-wrap"><table class="t-table"><thead><tr><th>Scenario</th><th>Result</th><th>How it went</th><th></th></tr></thead><tbody id="testRows"></tbody></table></div>
     </div>
     <div id="testFlow" hidden>
-      <div class="bar t-one"><button type="button" id="testBack" aria-label="All tests" title="All tests">←</button><h2 id="testTitle" role="button" tabindex="0"></h2><button type="button" id="testToDiv" title="Go to where it left the script"></button><span id="testState"></span><details id="testNeeds"><summary></summary><div class="fxspec"></div></details><button type="button" id="testRun1">Run</button><button type="button" id="testToScene" class="primary">Show in scenario →</button></div>
+      <div class="bar t-one"><button type="button" id="testBack" aria-label="All tests" title="All tests">←</button><h2 id="testTitle" role="button" tabindex="0"></h2><button type="button" id="testCopy" class="copy" title="Copy a reference to this run" aria-label="Copy a reference to this run" hidden></button><button type="button" id="testToDiv" title="Go to where it left the script"></button><span id="testState"></span><details id="testNeeds"><summary></summary><div class="fxspec"></div></details><button type="button" id="testRun1">Run</button><button type="button" id="testToScene" class="primary">Show in scenario →</button></div>
       <div id="testError" class="err-banner" role="alert" hidden></div>
       <div id="testScroll" tabindex="0" aria-label="The runs of this test, and one of them step by step"><div id="testPaths"></div><div class="ledger flow" id="testLedger"></div></div>
     </div>

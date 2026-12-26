@@ -1457,6 +1457,12 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     assert.deepEqual([saved.status, saved.note, saved.stepRef.type], ['needs_change', 'say more', 'tool']);
     await click('#closeResult');
     await waitFor(() => evaluate("!document.getElementById('flagPopover').closest('dialog')"), 'the note box back on the page'); // a dialog says it closed a moment later
+    // Copy, on the run and on the place it left, puts a reference to it on the clipboard.
+    await evaluate('Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t) => { window.__copied = t; } } })');
+    await click('#testCopy');
+    assert.match(await evaluate('window.__copied'), /^rehearsal show \S+#test\/[0-9a-f]{12}\/[\w-]+$/);
+    await click('#testLedger [data-copy-place]');
+    assert.match(await evaluate('window.__copied'), /^rehearsal show \S+#test\/[0-9a-f]{12}\/[\w-]+\/1$/);
     // Nothing on the page scrolls by itself inside the part that scrolls: no box is capped in height there.
     assert.deepEqual(await evaluate("[...document.querySelectorAll('#testScroll *, #scroller *')].filter((e) => /(auto|scroll)/.test(getComputedStyle(e).overflowY) && getComputedStyle(e).maxHeight !== 'none').map((e) => e.className)"), []);
     // The title of the test opens its whole scenario, with the scene it ends on marked.

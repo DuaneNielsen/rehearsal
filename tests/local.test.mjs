@@ -60,6 +60,20 @@ test('a served sim is listed, its link is read by "show", and the page can open 
   }
   assert.match(cli('show', first).stdout, new RegExp(sceneKey(leaf.pathKey)));
 
+  // What the page's copy button gives names one run, or one place in it where it left the script.
+  const key = sceneKey(leaf.pathKey);
+  const record = { id: 'r1', batch: 'b1', scene: leaf.pathKey, started: '2026-01-01T00:00:00Z', ms: 1000, result: 'diverged', messages: [{ reply: 'I did nothing.' }],
+    report: { distance: { scripted: 1, made: 0, missed: 1, extra: 0 }, firstDivergence: { turn: 1, kind: 'missed', title: 'A scripted call was never made', expected: 'Calls x', actual: 'Nothing' } },
+    flow: [{ prompt: 'do it', ran: true, diverged: true, rows: [{ kind: 'missed', script: { tool: 'x', args: {} } }] }] };
+  mkdirSync(join(first.replace(/\.sim\.js$/, '.runs'), key, 'r1'), { recursive: true });
+  writeFileSync(join(first.replace(/\.sim\.js$/, '.runs'), key, 'r1', 'run.json'), JSON.stringify(record));
+  const one = await later('show', `${simId(first)}#test/${key}/r1`);
+  assert.match(one.stdout, /Run r1: diverged/, one.stderr);
+  assert.doesNotMatch(one.stdout, /## As scripted/);
+  const there = await later('show', `${simId(first)}#test/${key}/r1/1`);
+  assert.match(there.stdout, /place 1 of 1, message 1[\s\S]*> do it[\s\S]*Expected: [\s\S]*I did nothing\./, there.stderr);
+  assert.match((await later('show', `${simId(first)}#test/${key}/none`)).stderr, /no run "none"/);
+
   const post = (body, headers = {}) => fetch(`${srv.url}/api/load`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
   const listed = await (await fetch(`${srv.url}/api/files?dir=${encodeURIComponent(home)}`)).json();
   assert.ok(listed.folders.includes('two'));
