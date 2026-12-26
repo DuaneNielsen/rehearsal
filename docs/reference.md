@@ -121,6 +121,9 @@ new machine, deleted afterwards. The first run builds the agent's image, which t
 | `diverged` | it did not get there: a checkpoint was never made or was refused, or a message never ran |
 | `error` | the agent could not start or finish, or never got the simulated tools, so the run says nothing about the script |
 
+While a test runs, its row in the Test tab says Running where the Run button was (or Queued), and that opens the run as
+it goes: the calls made so far, then the script's calls still to come. Nothing is judged until it ends.
+
 A checkpoint is a scripted call that changes something in the sim, and the last scripted call of the scene. Results of
 kept runs are worked out again whenever they are read.
 

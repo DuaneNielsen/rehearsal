@@ -27,6 +27,10 @@ const ask = async (method, params) => {
   if (start) said.push('told: ' + start.hookSpecificOutput.additionalContext);
   for (let message = prompt; message;) {
     for (const [name, args] of plan[message] || []) {
+      if (name === 'hold') { // not a call: waits until the test lets it go on
+        while (!require('node:fs').existsSync(args.until)) await new Promise((r) => setTimeout(r, 30));
+        continue;
+      }
       const r = await ask('tools/call', { name, arguments: args });
       said.push(r.error ? r.error.message : r.result.content.map((c) => c.text).join(''));
     }

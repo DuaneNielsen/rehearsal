@@ -205,12 +205,13 @@ export const DEBRIEF = 'That was a test, and it is over: do not call any more to
 // What the agent said when asked afterwards; what it said once it had seen the script comes first.
 export const advice = (debrief) => (debrief ? (debrief.then && debrief.then.reply) || debrief.reply || '' : '');
 
-async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures = {}, image, model, allowExtra, budget, timeoutMs, debrief }) {
+async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures = {}, image, model, allowExtra, budget, timeoutMs, debrief, onRun = () => {}, onStep = () => {} }) {
   const started = new Date();
   const id = `${started.toISOString().replace(/[-:]/g, '').replace(/\..*/, '')}-${randomBytes(3).toString('hex')}`;
   const dir = join(runsDir(simPath), sceneKey(node.pathKey), id);
   const journal = join(dir, 'journal.jsonl');
   mkdirSync(dir, { recursive: true });
+  onRun(id); // its journal grows from here on, one line for each thing that happens
   const tmp = mkdtempSync(join(tmpdir(), 'rehearsal-'));
   const messages = [];
   const supplied = [];
@@ -232,7 +233,9 @@ async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures 
       if (msg.method === 'tools/list') listed = true;
       if (scored && msg.method === 'tools/call') return { jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: 'The test is over: nothing can be called now.' }], isError: true } };
       if (scored && msg.method === HOOK_METHOD) return { jsonrpc: '2.0', id: msg.id, result: { text: null } };
-      return msg.method === HOOK_METHOD ? { jsonrpc: '2.0', id: msg.id, result: { text: hookAnswer(loaded, node, journal, msg.params.event) } } : play(msg);
+      const answer = msg.method === HOOK_METHOD ? { jsonrpc: '2.0', id: msg.id, result: { text: hookAnswer(loaded, node, journal, msg.params.event) } } : play(msg);
+      if (msg.method === HOOK_METHOD || msg.method === 'tools/call') onStep();
+      return answer;
     }, sock);
     machine = await startMachine({ name: `rehearsal-${id.toLowerCase()}`, image, hosts: agent.hosts, credentials: agent.credentials ? agent.credentials() : [], sockets: [{ host: sock, guest: SOCKET }] });
     const stopped = () => { if (control.stopped) throw new Error('stopped'); }; // while the machine was coming up, say
@@ -262,6 +265,7 @@ async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures 
       stopped();
       const next = startTurn(loaded, node, journal);
       if (next.done) break;
+      onStep();
       listed = false;
       const { why, message } = await send(next.prompt, next.turn);
       messages.push(message);
@@ -305,7 +309,7 @@ async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures 
 }
 
 // control.stopped = true starts no further run and keeps nothing of those cut off; removeAll() ends their machines.
-// onEvent gets { type: 'image' | 'start' | 'end', ... } as things happen.
+// onEvent gets { type: 'image' | 'start' | 'run' | 'step' | 'end', ... } as things happen.
 export async function runTests(simPath, { scenes, runs = 1, model, parallel = 2, allowExtra = 3, budget = null, timeoutMs = 600_000, rebuild = false, debrief, control = {}, onEvent = () => {} }) {
   const loaded = loadSim(simPath);
   const settings = await loadSettings(simPath);
@@ -325,7 +329,8 @@ export async function runTests(simPath, { scenes, runs = 1, model, parallel = 2,
   const worker = async () => {
     for (let job = queue.shift(); job && !control.stopped; job = queue.shift()) {
       onEvent({ type: 'start', scene: job.node.pathKey, title: job.node.title, n: job.n, runs });
-      const run = await runOnce(loaded, simPath, job.node, opts);
+      const scene = job.node.pathKey;
+      const run = await runOnce(loaded, simPath, job.node, { ...opts, onRun: (id) => onEvent({ type: 'run', scene, id }), onStep: () => onEvent({ type: 'step', scene }) });
       if (!run) return;
       replaceFindings(simPath, (f) => f.author === AUTHOR && f.path === run.scene && f.test && f.test.batch !== batch, batch);
       done.push(run);

@@ -1,9 +1,10 @@
 // The live page's Test tab: what can run, what the last runs did, and starting and stopping them.
-import { findScene, placesOf, promptCases } from './agent.mjs';
+import { join } from 'node:path';
+import { findScene, flowOf, placesOf, promptCases, readJournal } from './agent.mjs';
 import { loadSim } from './build.mjs';
 import { checkAccount } from './check.mjs';
 import { account, accountFile, clearAccount, readAccount, setAccount } from './key.mjs';
-import { claude, currentRuns, DEFAULT_MODEL, loadSettings, readiness, readRuns, runTests, sceneKey, worst } from './runner.mjs';
+import { claude, currentRuns, DEFAULT_MODEL, loadSettings, readiness, readRuns, runsDir, runTests, sceneKey, worst } from './runner.mjs';
 import { trackOf } from './results.mjs';
 import { removeAll, vmVersion } from './vm.mjs';
 
@@ -14,8 +15,21 @@ const brief = ({ id, model, agentVersion, started, ms, result, error, finding, m
   distance: report && report.distance, places: placesOf({ flow, report, result }).map(({ kind, cause, turn, expected }) => ({ kind, cause, turn, expected })), track: flow && trackOf(flow),
 });
 
+// A run still under way, as far as its journal goes. A scripted call it has not come to yet is still to come, not missed,
+// and nothing is judged.
+function underWay(flow) {
+  const rows = flow.flatMap((t) => t.rows);
+  const far = rows.findLastIndex((r) => r.agent);
+  rows.forEach((r, i) => {
+    delete r.diverged;
+    if (i > far && r.kind === 'missed') r.kind = 'not reached';
+  });
+  for (const t of flow) delete t.diverged;
+  return flow;
+}
+
 export function createTests({ simPath, onChange = () => {}, runner = runTests }) {
-  const active = new Map(); // scene -> { done, of } while it waits or runs
+  const active = new Map(); // scene -> { done, of, live: the runs under way } while it waits or runs
   let control = {};
   let chain = Promise.resolve();
   let note = null; // what is happening before the first run starts
@@ -78,7 +92,13 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
   }
 
   async function run(scene, id) {
-    const { loaded } = await known();
+    const { loaded, cases } = await known();
+    const c = cases.find((x) => sceneKey(x.scene) === scene);
+    const going = c && active.get(c.scene)?.live.find((r) => r.id === id);
+    if (going) {
+      const flow = underWay(flowOf(loaded, c.node, readJournal(join(runsDir(simPath), scene, id, 'journal.jsonl'))));
+      return { ...going, live: true, flow, track: trackOf(flow).filter(([kind]) => kind !== 'left'), messages: [], places: [] };
+    }
     const hit = Object.values(readRuns(simPath, loaded.sha256, loaded)).flat().find((r) => r.id === id && sceneKey(r.scene) === scene);
     if (!hit) throw refuse(404, 'no such run');
     return { ...hit, places: placesOf(hit) };
@@ -97,7 +117,7 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
     }
     const why = (await setup(settings)).problem;
     if (why) throw refuse(409, why);
-    for (const s of scenes) active.set(s, { done: 0, of: runs });
+    for (const s of scenes) active.set(s, { done: 0, of: runs, live: [] });
     failure = null;
     const mine = control;
     chain = chain.then(async () => {
@@ -107,11 +127,12 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
           scenes, runs, model, control: mine,
           onEvent: (e) => {
             note = e.type === 'image' ? `Building the agent image from ${e.base}. This happens once.` : null;
+            if (e.type === 'run') active.get(e.scene)?.live.push({ id: e.id, started: new Date().toISOString() });
             if (e.type === 'end') {
               const used = settings.agent.credentials === claude.credentials && account();
               if (used && e.run && !e.run.error) remember(valueOf(used), { state: 'ok', why: null });
               const a = active.get(e.scene);
-              if (a) { a.done += 1; if (a.done >= a.of) active.delete(e.scene); }
+              if (a) { a.live = a.live.filter((r) => r.id !== e.run?.id); a.done += 1; if (a.done >= a.of) active.delete(e.scene); }
             }
             onChange();
           },

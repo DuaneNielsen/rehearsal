@@ -1569,3 +1569,45 @@ test('a page built to a file has no Test tab', { skip, timeout: 60000 }, async (
     assert.deepEqual(errors, []);
   } finally { await close(); }
 });
+
+test('a test under way says so where its Run button was, and can be watched as it goes', { skip, timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-live-'));
+  const simPath = join(dir, 't.sim.js');
+  const go = join(dir, 'go');
+  writeFileSync(simPath, [
+    'const { start, stop, say, user, call } = AgentSim.steps; const scene = AgentSim.scene;',
+    "AgentSim.define({ name: 't', server: 'x', requirements: { A: 'a' }, worlds: { W: () => ({}) }, tools: { ping: { doc: 'p', implements: ['A'], run: () => ({ ok: true }) }, pong: { doc: 'p', implements: ['A'], run: () => ({ ok: true }) } },",
+    "  scenes: { W: [scene('Ready', [start('s'), user('one'), call('ping', {}), call('pong', {}), say('hi'), stop()], [], { needs: 'none' })] } });",
+  ].join('\n'), 'utf8');
+  writeFileSync(join(dir, 't.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default { agent: standIn({ one: [['ping', {}], ['hold', { until: ${JSON.stringify(go)} }], ['pong', {}]] }) };\n`);
+  mkdirSync(join(dir, 'fake/vms'), { recursive: true });
+  const env = { REHEARSAL_SMOLVM: join(ROOT, 'tests/helpers/fake-smolvm.mjs'), FAKE_SMOLVM_DIR: join(dir, 'fake'), REHEARSAL_CACHE: join(dir, 'cache') };
+  Object.assign(process.env, env);
+  const srv = await startServer({ simPath, port: 0 });
+  const { send, evaluate, errors, close } = await openChrome();
+  const has = (sel) => evaluate(`!!document.querySelector(${JSON.stringify(sel)})`);
+  try {
+    await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 700, deviceScaleFactor: 1, mobile: false });
+    await send('Page.navigate', { url: `${srv.url}/#test` });
+    await waitFor(() => has('#testRows .run1[data-run-test]'), 'the table');
+    await evaluate("document.querySelector('#testRows .run1').click()");
+    await waitFor(() => has('#testRows [data-watch]'), 'the running marker in place of Run');
+    assert.equal(await has('#testRows [data-run-test]'), false);
+    assert.equal(await evaluate("document.getElementById('testBusy').textContent"), '1 running');
+    assert.equal(await has('#tabTest.busy'), true);
+    await evaluate("document.querySelector('#testRows [data-watch]').click()");
+    const kinds = () => evaluate("[...document.querySelectorAll('#testLedger .row.line:not(.msg) > .kind')].map((k) => k.textContent)");
+    await waitFor(async () => (await kinds()).join() === '✓ on script,… to come', 'the call made so far, and the one still to come');
+    assert.equal(await has('#testLedger .place'), false);
+    writeFileSync(go, '');
+    await waitFor(async () => (await kinds()).filter((k) => k === '✓ on script').length === 2, 'the finished run, without a reload');
+    await waitFor(async () => !(await has('#tabTest.busy')), 'the dot to go');
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
+    await srv.stopTests();
+    await srv.close();
+    for (const k of Object.keys(env)) delete process.env[k];
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

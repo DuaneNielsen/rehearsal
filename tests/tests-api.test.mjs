@@ -57,6 +57,25 @@ async function live(settings, fn, { needs } = {}) {
 }
 const agent = (plan, more = '{}') => `{ agent: standIn(${JSON.stringify(plan)}, ${more}) }`;
 
+test('a run under way can be watched: its calls so far, the rest still to come, nothing judged', () => live(agent({}), async ({ dir, write, get, post, test: one, until, idle }) => {
+  const go = join(dir, 'go');
+  write(agent({ [FIRST]: [['read_notes', { unread_only: true }], ['hold', { until: go }]] }));
+  const { scene, key } = await one(FINISH);
+  await post('start', { scenes: [scene], runs: 1 });
+  const id = await until(async () => (await one(FINISH)).active?.live[0]?.id, 'the run to start');
+  const watched = await until(async () => {
+    const run = await get(`/api/tests/runs/${key}/${id}`);
+    return run.flow?.[0].rows[0].kind === 'made' && run;
+  }, 'its first call');
+  assert.equal(watched.live, true);
+  assert.deepEqual(watched.flow[0].rows.map((r) => [r.kind, Boolean(r.diverged)]), [['made', false], ['not reached', false]]);
+  assert.deepEqual([watched.track, watched.places, watched.result], [[['made', 1], ['not reached', 1]], [], undefined]);
+  writeFileSync(go, '');
+  await idle();
+  const done = await get(`/api/tests/runs/${key}/${id}`);
+  assert.deepEqual([done.live, done.result], [undefined, 'diverged'], 'the same address is the kept run afterwards');
+}));
+
 test('started from the page, a test leaves its runs beside the script, and a finding on the scenario', () => live(agent({ [FIRST]: [['read_notes', { unread_only: true }], ['read_notes', {}]] }), async ({ sim, get, post, test: one, idle }) => {
   const first = await one(FINISH);
   assert.deepEqual([first.state, first.calls, first.runs], ['not run', 2, []]);
@@ -175,7 +194,7 @@ test('a negative test is listed as one and never given to an agent', () => live(
 test('Stop ends the machines and keeps nothing of what was cut off', () => live(agent({ [FIRST]: [] }, "{ command: () => ['sleep', '2'] }"), async ({ dir, post, test: one, until, vms }) => {
   const scenes = [(await one(FINISH)).scene, (await one(EXPORT)).scene];
   await post('start', { scenes, runs: 3 });
-  assert.deepEqual((await one(FINISH)).active, { done: 0, of: 3 });
+  assert.deepEqual((await one(FINISH)).active, { done: 0, of: 3, live: [] });
   assert.equal((await post('start', { scenes: [scenes[0]] })).status, 409, 'it is already running');
   await until(() => vms().some((v) => /^rehearsal-20/.test(v)), 'a machine');
   assert.equal((await post('stop')).status, 200);
