@@ -93,12 +93,42 @@ export async function loadSettings(simPath) {
 
 export const sceneKey = (scene) => createHash('sha256').update(scene).digest('hex').slice(0, 12);
 
-// on script: every scripted call made and none refused. wandered: that, with more extra calls than allowed.
-export function resultOf(report, allowExtra = 3) {
-  const refused = report.turns.some((t) => t.calls.some((c) => (c.scripted || c.scriptedInTurn) && c.error && !c.errorScripted));
+const callKey = (c) => `${c.tool} ${JSON.stringify(c.args || {})}`;
+const known = new Map();
+
+// Which of a scene's scripted calls change something in the sim, found by playing the script and comparing what the sim
+// holds before and after each call. Those are the scene's checkpoints; a call that only looks something up is not one.
+// Gives (call) => true or false. A call the script no longer has goes by its tool; a tool it no longer
+// has is no longer asked for.
+export function changesOf(loaded, node) {
+  const id = `${loaded.sha256} ${node.pathKey}`;
+  if (!known.has(id)) {
+    const at = (n) => JSON.stringify(loaded.S.run(loaded.def, node.id, n).state);
+    const calls = new Map();
+    const tools = new Map();
+    for (const e of loaded.S.run(loaded.def, node.id).events.filter((x) => x.type === 'tool' && !x.actor)) {
+      const changed = at(e.step) !== at(e.step + 1);
+      calls.set(callKey(e), changed || calls.get(callKey(e)) === true);
+      tools.set(e.tool, changed || tools.get(e.tool) === true);
+    }
+    known.set(id, (c) => calls.get(callKey(c)) ?? tools.get(c.tool) ?? false);
+  }
+  return known.get(id);
+}
+
+// diverged: it did not get there. A message never ran, or a checkpoint was never made or was refused: a scripted call
+// that changes something, or the last scripted call. wandered: it got there another way (a lookup skipped, a check that
+// failed, more extra calls than allowed). on script: none of that.
+export function resultOf(report, flow, changes, allowExtra = 3) {
+  const slots = flow.flatMap((t) => t.rows).filter((r) => r.script);
+  const calls = report.turns.flatMap((t) => t.calls);
+  const worked = (tool) => calls.some((c) => c.tool === tool && !c.error);
+  const refused = calls.filter((c) => (c.scripted || c.scriptedInTurn) && c.error && !c.errorScripted);
+  const lost = slots.some((r, i) => ['missed', 'not reached'].includes(r.kind) && (i === slots.length - 1 || changes(r.script)))
+    || refused.some((c) => !worked(c.tool) && (changes(c) || c.tool === slots.at(-1)?.script.tool));
+  if (lost || report.turns.some((t) => !t.ran)) return 'diverged';
   const failed = !report.unplayed && report.checks.some((c) => c.status === 'fail'); // with steps nobody could play, a failed check says nothing
-  if (report.distance.missed || refused || failed || report.turns.some((t) => !t.ran)) return 'diverged';
-  return report.distance.extra > allowExtra ? 'wandered' : 'on script';
+  return report.distance.missed || refused.length || failed || report.distance.extra > allowExtra ? 'wandered' : 'on script';
 }
 const RANK = ['on script', 'wandered', 'diverged', 'error'];
 export const worst = (runs) => runs.reduce((w, r) => (RANK.indexOf(r.result) > RANK.indexOf(w) ? r.result : w), 'on script');
@@ -107,8 +137,17 @@ export const worst = (runs) => runs.reduce((w, r) => (RANK.indexOf(r.result) > R
 // stale, until it runs again: an edit says nothing about whether the test would still pass.
 export const currentRuns = (runs = []) => runs.filter((r) => r.batch === runs.at(-1).batch);
 
-// Every kept run, by scene, oldest first. One made with another version of the sim is marked stale.
-export function readRuns(simPath, sha256) {
+// A kept run judged by today's rule, from what it recorded. One whose scene is gone keeps what it was given.
+function judged(run, loaded) {
+  if (!loaded || !run.flow || !run.report?.turns || run.result === 'error') return run.result;
+  let node;
+  try { node = findScene(loaded, run.scene); } catch { return run.result; }
+  return resultOf(run.report, run.flow, changesOf(loaded, node), run.allowExtra);
+}
+
+// Every kept run, by scene, oldest first. One made with another version of the sim is marked stale. With the sim
+// loaded, each result is worked out again, so a change to the rule shows without running anything.
+export function readRuns(simPath, sha256, loaded) {
   const dir = runsDir(simPath);
   const out = {};
   if (!existsSync(dir)) return out;
@@ -117,7 +156,7 @@ export function readRuns(simPath, sha256) {
       const file = join(dir, scene, id, 'run.json');
       if (!existsSync(file)) continue; // still running, or cut off
       const run = JSON.parse(readFileSync(file, 'utf8'));
-      (out[run.scene] ||= []).push({ ...run, stale: run.sim_sha256 !== sha256 });
+      (out[run.scene] ||= []).push({ ...run, result: judged(run, loaded), stale: run.sim_sha256 !== sha256 });
     }
   }
   // Two starts can share a second, which is all an id tells.
@@ -231,7 +270,7 @@ async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures 
       if (!listed) throw new Error(`message ${next.turn}: the agent never asked for the simulated tools, so it did not have them`);
     }
     scored = score();
-    if (debrief && scored.report && resultOf(scored.report, allowExtra) !== 'on script') {
+    if (debrief && scored.report && resultOf(scored.report, flowOf(loaded, node, scored.entries, { allowExtra }), changesOf(loaded, node), allowExtra) !== 'on script') {
       const { why, message } = await send(DEBRIEF, messages.length + 1).catch((err) => ({ why: String(err.message || err) }));
       account = why ? { error: why } : message; // failing to answer changes nothing about the run
       // Then with the script in front of it: the open question comes first, so the script cannot colour that answer.
@@ -248,11 +287,12 @@ async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures 
   }
   if (control.stopped) { rmSync(dir, { recursive: true, force: true }); return null; } // cut off by hand: says nothing
   const { entries, report } = scored || score(); // not scored yet when an error cut it short
+  const flow = report && flowOf(loaded, node, entries, { allowExtra });
   const run = {
     id, batch, scene: node.pathKey, title: node.title, sim_sha256: loaded.sha256, agent: agent.name || 'agent', agentVersion, model,
     fixtures: supplied, started: started.toISOString(), ms: Date.now() - started, allowExtra,
     // An agent that could not start or finish is not one that left the script.
-    result: error ? 'error' : resultOf(report, allowExtra), ...(error ? { error } : {}), messages, ...(account ? { debrief: account } : {}), ...(report ? { report, flow: flowOf(loaded, node, entries, { allowExtra }) } : {}),
+    result: error ? 'error' : resultOf(report, flow, changesOf(loaded, node), allowExtra), ...(error ? { error } : {}), messages, ...(account ? { debrief: account } : {}), ...(report ? { report, flow } : {}),
   };
   // Where it left the script goes on the review page too, linked to this run.
   if (['diverged', 'wandered'].includes(run.result)) {
@@ -319,7 +359,7 @@ async function main(argv) {
   const settings = await loadSettings(simPath);
   const cases = promptCases(loaded, { scene: value('--scene') }).map((c) => ({ ...c, ...readiness(loaded, findScene(loaded, c.scene), settings) }));
   if (!argv.includes('--scene') && !argv.includes('--all')) {
-    const kept = readRuns(simPath, loaded.sha256);
+    const kept = readRuns(simPath, loaded.sha256, loaded);
     const rows = cases.map((c) => {
       const mine = currentRuns(kept[c.scene]);
       return { scene: c.scene, result: c.state !== 'ready' ? c.state : mine.length ? worst(mine) : 'not run', runs: c.state === 'ready' ? mine.length : 0, stale: c.state === 'ready' && mine.some((r) => r.stale), needs: c.needs };

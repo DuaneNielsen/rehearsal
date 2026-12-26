@@ -116,10 +116,13 @@ new machine, deleted afterwards. The first run builds the agent's image, which t
 
 | result | means |
 | --- | --- |
-| `on script` | every scripted call was made, none was refused, and the checks hold |
-| `wandered` | the same, with more extra calls than allowed (3; `--allow-extra N`) |
-| `diverged` | a scripted call was missed or refused, or a check failed |
+| `on script` | every scripted call was made, none was refused, the checks hold, and no more extra calls than allowed (3; `--allow-extra N`) |
+| `wandered` | it got there another way: a lookup skipped, a check that failed, a refusal it got past, or more extra calls than allowed |
+| `diverged` | it did not get there: a checkpoint was never made or was refused, or a message never ran |
 | `error` | the agent could not start or finish, or never got the simulated tools, so the run says nothing about the script |
+
+A checkpoint is a scripted call that changes something in the sim, and the last scripted call of the scene. Results of
+kept runs are worked out again whenever they are read.
 
 The result of a test is the worst run of its last start; earlier starts are kept but not counted. Runs are kept in `x.runs/` beside the sim: the calls, the replies, the cost and the
 comparison with the script. A result stays when the sim changes, slightly

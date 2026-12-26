@@ -555,7 +555,7 @@ export function placesOf({ flow, report, result }) {
     const at = units.findIndex((x) => x.row.diverged);
     return [place(d.kind === 'extra' ? 'wandered' : 'left', at < 0 ? null : at, at < 0 ? d.turn - 1 : units[at].t, { cause: d.kind, why: d.title, expected: d.expected, actual: d.actual })];
   }
-  return left.map(({ u, n, end }, i) => {
+  const places = left.map(({ u, n, end }, i) => {
     const { t, row } = units[u];
     if (row.kind === 'failed') return place('left', u, t, { cause: 'failed', why: DIVERGED.failed, expected: `Calls ${shown(row.script.tool, row.script.args)}`, actual: `${shown(row.agent.tool, row.agent.args)} was refused: ${clip(String(row.agent.result).split('\n')[0], 300)}` });
     const { rows } = flow[t];
@@ -575,6 +575,8 @@ export function placesOf({ flow, report, result }) {
       actual: did(next ? `went on to ${next.agent.tool} without ${them}.` : rows.some((r) => r.agent) ? `ended its turn without ${them}.` : 'called none of the server\'s tools and ended its turn.'),
     });
   });
+  // A run that got there all the same only wandered at those places.
+  return result === 'wandered' ? places.map((p) => ({ ...p, kind: 'wandered' })) : places;
 }
 
 // What a run that left the script is shown when it is asked why: the script up to the last place it went another way, with

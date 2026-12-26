@@ -221,11 +221,21 @@ test('the worst run is the result of a test', () => {
   assert.equal(worst(runs('on script', 'wandered')), 'wandered');
   assert.equal(worst(runs('diverged', 'on script')), 'diverged');
   const report = (d, more = {}) => ({ distance: { missed: 0, extra: 0, ...d }, turns: [{ ran: true, calls: [] }], checks: [], ...more });
-  assert.equal(resultOf(report({})), 'on script');
-  assert.equal(resultOf(report({ extra: 4 })), 'wandered');
-  assert.equal(resultOf(report({ missed: 1, extra: 9 })), 'diverged');
-  assert.equal(resultOf(report({}, { checks: [{ status: 'fail' }] })), 'diverged');
-  assert.equal(resultOf(report({}, { checks: [{ status: 'fail' }], unplayed: ['load-skill'] })), 'on script');
+  // A scripted slot of the drawing: `look` changes nothing, everything else does.
+  const slot = (tool, kind = 'made') => ({ kind, script: { tool, args: {} } });
+  const judge = (rep, ...slots) => resultOf(rep, [{ rows: slots }], (c) => c.tool !== 'look');
+  const all = [slot('save'), slot('look'), slot('send')];
+  assert.equal(judge(report({}), ...all), 'on script');
+  assert.equal(judge(report({ extra: 4 }), ...all), 'wandered');
+  assert.equal(judge(report({ missed: 1 }), slot('save'), slot('look', 'missed'), slot('send')), 'wandered');
+  assert.equal(judge(report({ missed: 1 }), slot('save', 'missed'), slot('look'), slot('send')), 'diverged');
+  assert.equal(judge(report({ missed: 1 }), slot('save'), slot('look', 'missed')), 'diverged', 'the last call is the goal');
+  assert.equal(judge(report({}, { checks: [{ status: 'fail' }] }), ...all), 'wandered');
+  assert.equal(judge(report({}, { checks: [{ status: 'fail' }], unplayed: ['load-skill'] }), ...all), 'on script');
+  const refused = (...more) => report({}, { turns: [{ ran: true, calls: [{ tool: 'save', scripted: true, error: 'no' }, ...more] }] });
+  assert.equal(judge(refused(), slot('save', 'failed'), slot('send')), 'diverged');
+  assert.equal(judge(refused({ tool: 'save' }), slot('save', 'failed'), slot('send')), 'wandered', 'it got through on a second go');
+  assert.equal(judge(report({}, { turns: [{ ran: false, calls: [] }] }), ...all), 'diverged');
 });
 
 test('the agent hears what the script\'s hooks say, and Stop sends it back to work', () => bench(agent({ 'VIEWER: 1 new, 0 unread, 1 total': scripted }, '{ hooks: true }'), async ({ dir, run }) => {
