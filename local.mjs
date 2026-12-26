@@ -22,6 +22,20 @@ function ls(dir) {
   console.log(known.length ? `\nRecently served:\n${known.map((s) => `  ${s.name}\n    ${s.path}`).join('\n')}` : '\nNo sim has been served yet. "rehearsal ls <folder>" lists the sims in a folder.');
 }
 
+// #test/<key>[/<run>[/<place>]] is a test, one run of it, or one place in that run where it left the script.
+function atHash(hash, scene) {
+  const [, tab, test, run, place] = hash.match(/^#(\w+)(?:\/([0-9a-f]+))?(?:\/([\w-]+))?(?:\/(\d+))?/) || [];
+  return tab === 'test' && test ? { scene: test, run, place: place && Number(place) } : { scene: scene || null };
+}
+
+// What the page's copy button gives: the sim by name, then the place in it.
+function fromRef(ref) {
+  const [id, hash] = ref.split(/(?=#)/);
+  const sim = simById(id);
+  if (!sim) fail(`this machine does not know the sim "${id}"; "rehearsal ls" lists the ones it does`);
+  return { path: sim.path, ...atHash(hash, null) };
+}
+
 // A page link names its sim in ?sim= and its place in ?scene= or #test/<key>. A link without ?sim= asks the server.
 async function fromLink(link) {
   const url = new URL(link);
@@ -31,8 +45,7 @@ async function fromLink(link) {
   }
   const sim = simById(id);
   if (!sim) fail(`this machine does not know the sim "${id}"; "rehearsal ls" lists the ones it does`);
-  const [, tab, test] = url.hash.match(/^#(\w+)(?:\/([0-9a-f]+))?/) || [];
-  return { path: sim.path, scene: (tab === 'test' && test) || url.searchParams.get('scene') || null };
+  return { path: sim.path, ...atHash(url.hash, url.searchParams.get('scene')) };
 }
 
 const STATUS = { approved: 'approved', needs_change: 'needs a change', question: 'has a question', answered: 'question answered' };
@@ -52,7 +65,7 @@ function transcript(S, def, node) {
 
 async function show(target, wanted) {
   if (!target) fail('usage: rehearsal show <page link | sim.js> [scene]');
-  const at = /^https?:\/\//.test(target) ? await fromLink(target) : { path: resolve(target), scene: wanted };
+  const at = /^https?:\/\//.test(target) ? await fromLink(target) : /^[\w.-]+-[0-9a-f]{6}#/.test(target) ? fromRef(target) : { path: resolve(target), scene: wanted };
   if (!existsSync(at.path)) fail(`no such sim: ${at.path}`);
   const loaded = loadSim(at.path);
   const { S, def } = loaded;
@@ -63,6 +76,7 @@ async function show(target, wanted) {
     return;
   }
   const node = nodes.find((n) => [sceneKey(n.pathKey), n.pathKey, n.id, n.title].includes(at.scene)) || fail(`no scene "${at.scene}" in this sim`);
+  if (at.run) { console.log(`\n${await resultsText(at.path, loaded, { scene: node.pathKey, run: at.run, place: at.place })}`); return; }
   console.log(`\nScene ${sceneKey(node.pathKey)}: ${node.pathKey}\n\n## As scripted\n\n${transcript(S, def, node)}`);
   const review = (readReview(at.path).paths || {})[node.pathKey];
   console.log('\n## Review\n');

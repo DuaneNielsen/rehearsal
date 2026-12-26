@@ -84,8 +84,25 @@ function runDetail(run, title, findings) {
   return out.join('\n');
 }
 
+// One run by its id, out of date or not, or one place in it where it left the script (counted from 1).
+function oneRun(title, runs, id, place, findings) {
+  const r = runs.find((x) => x.id === id);
+  if (!r) throw new Error(`no run "${id}" of this test; its runs are: ${runs.map((x) => x.id).join(', ') || 'none'}`);
+  const head = `${title}${r.stale ? ' (the sim has changed since)' : ''}`;
+  if (!place) return [head, LEGEND, '', runDetail(r, `Run ${id}`, findings)].join('\n');
+  const places = placesOf(r);
+  const p = places[place - 1];
+  if (!p) throw new Error(`run ${id} has ${places.length} place${places.length === 1 ? '' : 's'} where it left the script`);
+  const t = r.flow[p.turn];
+  const call = (c) => `${c.tool}(${JSON.stringify(c.args || {})})`;
+  const said = ((r.messages || [])[p.turn] || {}).reply;
+  return [head, `Run ${id}, place ${place} of ${places.length}, message ${p.turn + 1}: ${p.why}`, '', `> ${t.prompt}`,
+    ...t.rows.filter((x) => x.agent).map((x) => `  ${call(x.agent)}`), '', `Expected: ${p.expected}`, `What happened: ${p.actual}`,
+    ...(said ? ['It said:', indent(said.trim())] : [])].join('\n');
+}
+
 // Every test, or with a scene each run of that one. Reads what is kept beside the sim and starts nothing.
-export async function resultsText(simPath, loaded, { scene } = {}) {
+export async function resultsText(simPath, loaded, { scene, run, place } = {}) {
   const settings = await loadSettings(simPath);
   const kept = readRuns(simPath, loaded.sha256);
   const tests = promptCases(loaded).map((c) => {
@@ -99,6 +116,7 @@ export async function resultsText(simPath, loaded, { scene } = {}) {
     try { asked = findScene(loaded, scene).pathKey; } catch { throw new Error(`No scene "${scene}". The tests are: ${tests.map((x) => x.title).join('; ')}`); }
     const t = tests.find((x) => x.scene === asked);
     if (!t) throw new Error(`"${scene}" is not a test. A test is a whole path, up to a scene with none after it: ${tests.map((x) => x.title).join('; ')}`);
+    if (run) return oneRun(t.scene, kept[t.scene] || [], run, place, readFindings(simPath));
     if (!t.runs.length) return `${t.scene}\n${t.state === 'ready' ? 'Ready to run, and not run yet.' : `Not ready: ${why(t)}.`}`;
     const findings = readFindings(simPath);
     return [`${t.scene}${old(t.runs)}`, LEGEND, '', ...t.runs.map((r, i) => `${runDetail(r, `Run ${i + 1} of ${t.runs.length}`, findings)}\n`)].join('\n').trimEnd();
