@@ -74,6 +74,20 @@ test('a served sim is listed, its link is read by "show", and the page can open 
   assert.match(there.stdout, /place 1 of 1, message 1[\s\S]*> do it[\s\S]*Expected: [\s\S]*I did nothing\./, there.stderr);
   assert.match((await later('show', `${simId(first)}#test/${key}/none`)).stderr, /no run "none"/);
 
+  // A note on the open page: posted by reference, refused from elsewhere or for a place that is not there.
+  const posted = await later('point', `${simId(first)}#test/${key}/r1/1`, 'Is the script right here?');
+  assert.match(posted.stdout, /^Posted to /, posted.stderr);
+  assert.match((await later('point', `${simId(first)}#test/${key}/none`, 'x')).stderr, /no run "none"/);
+  const note = (body, headers = {}) => fetch(`${srv.url}/api/point`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  assert.equal((await note({ note: 'x' }, { origin: 'http://elsewhere.example' })).status, 403);
+  assert.equal((await note({ note: ' ' })).status, 400);
+  assert.equal((await note({ note: 'x', scene: '../etc' })).status, 400);
+  const events = (await fetch(`${srv.url}/events`)).body.getReader();
+  let seen = '';
+  while (!seen.includes('event: points')) seen += new TextDecoder().decode((await events.read()).value);
+  while (!seen.includes('Is the script right here?')) seen += new TextDecoder().decode((await events.read()).value);
+  await events.cancel();
+
   const post = (body, headers = {}) => fetch(`${srv.url}/api/load`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
   const listed = await (await fetch(`${srv.url}/api/files?dir=${encodeURIComponent(home)}`)).json();
   assert.ok(listed.folders.includes('two'));

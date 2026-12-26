@@ -537,6 +537,16 @@
   .rail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .rail-head h2 { margin-bottom: 0; }
   #loadSim { font-size: 12px; padding: 3px 9px; }
   #loadBox { width: min(640px, calc(100vw - 32px)); max-height: 82dvh; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--fg); padding: 0 16px 14px; overflow: auto; }
+  /* Sits above the buttons that live in the bottom right corner of Replay. */
+  #bubble { position: fixed; right: 16px; bottom: 72px; z-index: 30; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+  #bubble[hidden], #bubblePanel[hidden] { display: none; }
+  #bubbleBtn { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--accent); color: var(--accent); box-shadow: 0 6px 18px rgb(0 0 0 / .35); }
+  #bubbleCount:empty { display: none; }
+  #bubblePanel { width: min(360px, calc(100vw - 32px)); max-height: 60vh; overflow-y: auto; background: var(--panel); border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 10px 30px rgb(0 0 0 / .45); }
+  .said-note { padding: 10px 12px; border-top: 1px solid var(--line); }
+  .said-note:first-child { border-top: 0; }
+  .said-note p { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .said-note div { display: flex; justify-content: space-between; gap: 8px; }
   #loadBox::backdrop { background: rgba(0, 0, 0, .5); }
   #loadBox header { display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; background: var(--panel); padding: 12px 0 8px; }
   #loadBox h2 { font-size: 17px; margin: 0; }
@@ -652,6 +662,7 @@
   /* What the agent would change is what the owner acts on, so it is the one thing here at reading size. */
   .advice{margin-top:14px;border:1px solid var(--accent);border-left-width:4px;border-radius:6px;background:color-mix(in srgb,var(--accent) 9%,var(--bg));padding:10px 14px}.advice h4{margin:0 0 6px;color:var(--accent)}
   .advice .said{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.55}.advice .first{border-top:1px solid var(--line);margin-top:10px;padding-top:10px;font-size:13.5px}
+  .flow .flash{outline:3px solid var(--accent);outline-offset:-3px}
   .place .asked{margin-top:8px;font-size:12.5px;color:var(--muted)}.place .asked summary{cursor:pointer}.place .asked .quote{margin-top:6px;color:var(--fg)}
   .place .acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:12px;font-size:13px}
   .k-made{--c:var(--good)}.k-never{--c:var(--bad)}.k-extra{--c:var(--hook)}.k-hook,.k-reply{--c:var(--muted)}.flow .row[class*=" k-"]>.kind{color:var(--c)}
@@ -696,6 +707,7 @@
     <div id="fixSays" role="status" hidden></div>
     <div class="acts"><button type="button" id="fixCancel">Cancel</button><button type="submit" class="primary" id="fixSave">Save</button></div>
   </form></dialog>
+  <div id="bubble" hidden><div id="bubblePanel" hidden></div><button type="button" id="bubbleBtn" aria-label="Notes from the agent" title="Notes from the agent" aria-expanded="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><b id="bubbleCount"></b></button></div>
   <dialog id="resultViewer" aria-labelledby="resultTitle"><header><strong id="resultTitle"></strong><span id="resultActs"></span><button id="closeResult" type="button" aria-label="Close viewer" title="Close viewer (Esc)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header><div id="resultNote"></div><pre id="resultBody"></pre></dialog>
   <div class="shell" id="viewReplay">
     <nav class="rail" aria-label="Scenario tree">

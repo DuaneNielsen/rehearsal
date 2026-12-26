@@ -2554,6 +2554,7 @@
     const es = new EventSource('/events');
     es.addEventListener('findings', (ev) => { showFindings(JSON.parse(ev.data)); redraw(); if (window.rehearsalTests) window.rehearsalTests.redraw(); });
     es.addEventListener('tests', () => window.rehearsalTests.load());
+    es.addEventListener('points', (ev) => simLinks.notes(JSON.parse(ev.data)));
     es.addEventListener('reload', (ev) => {
       const payload = JSON.parse(ev.data);
       if (simLinks.moved(payload)) return; // another sim: nothing on the page is about it
@@ -2595,13 +2596,47 @@
       if (!res.ok) { note.textContent = out.error; note.hidden = false; return null; }
       return out.simId;
     }
-    async function arrive() {
-      const want = new URL(location.href).searchParams.get('scene');
-      if (!want) return;
+    async function arrive(want = new URL(location.href).searchParams.get('scene')) {
+      if (!want) return false;
       for (const n of ns) {
-        if (await keyOf(n.pathKey) === want) { select(n.id); return; }
+        if (await keyOf(n.pathKey) === want) { select(n.id); return true; }
       }
+      return false;
     }
+    // The agent's notes. Nothing moves until the owner presses the button.
+    let notes = [];
+    const done = new Set(JSON.parse(localStorage.getItem('rehearsal.notesDone') || '[]'));
+    const open_ = () => notes.filter((n) => !done.has(n.id)).reverse();
+    function drawNotes() {
+      const list = open_();
+      $('bubble').hidden = !list.length;
+      $('bubbleCount').textContent = list.length || '';
+      $('bubblePanel').innerHTML = list.map((n) => `<div class="said-note"><p>${esc(n.note)}</p><div>${n.scene ? `<button type="button" class="primary" data-note-go="${esc(n.id)}">Take me there</button>` : '<span></span>'}<button type="button" data-note-done="${esc(n.id)}">Dismiss</button></div></div>`).join('');
+    }
+    // A run is shown in Test, a scene without one in Replay.
+    async function goThere(n) {
+      if (n.run) {
+        const hash = `#test/${[n.scene, n.run, n.spot].filter(Boolean).join('/')}`;
+        if (location.hash === hash) window.dispatchEvent(new HashChangeEvent('hashchange')); else location.hash = hash;
+        return;
+      }
+      location.hash = '#replay';
+      if (await arrive(n.scene) && n.step) { $('slider').value = n.step; $('slider').dispatchEvent(new Event('input', { bubbles: true })); }
+    }
+    $('bubbleBtn').addEventListener('click', () => {
+      $('bubblePanel').hidden = !$('bubblePanel').hidden;
+      $('bubbleBtn').setAttribute('aria-expanded', String(!$('bubblePanel').hidden));
+    });
+    $('bubblePanel').addEventListener('click', (e) => {
+      const go = e.target.closest('[data-note-go]');
+      const gone = e.target.closest('[data-note-done]');
+      if (go) { $('bubblePanel').hidden = true; goThere(notes.find((n) => n.id === go.dataset.noteGo)); }
+      if (gone) {
+        done.add(gone.dataset.noteDone);
+        localStorage.setItem('rehearsal.notesDone', JSON.stringify([...done].slice(-100)));
+        drawNotes();
+      }
+    });
     async function list(dir) {
       const res = await fetch(`/api/files${dir ? `?dir=${encodeURIComponent(dir)}` : ''}`);
       const out = await res.json();
@@ -2630,6 +2665,7 @@
       if (await open({ id: new URL(location.href).searchParams.get('sim') }, $('linkNote'))) location.reload();
     });
     return {
+      notes(list) { notes = list; drawNotes(); },
       scene(pathKey) {
         if (booted && crypto.subtle) keyOf(pathKey).then((k) => address((q) => q.set('scene', k)));
       },

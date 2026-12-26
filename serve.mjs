@@ -93,6 +93,7 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1', re
   let absSim = resolve(simPath);
   let served = null;
   const clients = new Set();
+  const points = []; // what an agent has asked the owner to look at, newest last; gone when the server stops
 
   const snapshot = () => {
     const review = readReview(absSim);
@@ -169,6 +170,33 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1', re
 
   // The Load dialog: lists folders and opens another sim. Opening one runs its code, so only this machine may,
   // only from the page this server served, and only where the server was started to allow it.
+  // One way: an agent posts a note and a place, and the page offers to go there. It never moves the page itself.
+  const point = (req, res) => {
+    const answer = (status, body) => {
+      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(JSON.stringify(body));
+    };
+    const origin = req.headers.origin;
+    if (!isLoopback(req.socket.remoteAddress) || !localName(req.headers.host)) return answer(403, { error: 'notes can only be posted from this machine' });
+    if (origin && origin !== `http://${req.headers.host}`) return answer(403, { error: `cross-origin request refused (${origin})` });
+    if (req.method !== 'POST') return answer(405, { error: 'post a note' });
+    if (!/^application\/json\b/.test(req.headers['content-type'] || '')) return answer(415, { error: 'content-type must be application/json' });
+    let raw = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk) => { raw += chunk; if (raw.length > 16384) req.destroy(); });
+    req.on('end', () => {
+      try {
+        const { note, scene, run, spot, step } = JSON.parse(raw || '{}');
+        const ok = (v, re) => v === undefined || v === null || re.test(String(v));
+        if (typeof note !== 'string' || !note.trim() || !ok(scene, /^[0-9a-f]{12}$/) || !ok(run, /^[\w-]+$/) || !ok(spot, /^c?\d+$/) || !ok(step, /^\d+$/)) return answer(400, { error: 'a note needs text, and a place that is a scene, run and spot' });
+        points.push({ id: `${Date.now().toString(36)}-${points.length}`, note: note.trim(), scene, run, spot, step });
+        points.splice(0, points.length - 20);
+        broadcast('points', points);
+        answer(200, { pages: clients.size });
+      } catch (err) { answer(400, { error: String(err.message || err) }); }
+    });
+  };
+
   const files = (req, res, at) => {
     const answer = (status, body) => {
       res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
@@ -220,6 +248,7 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1', re
       return;
     }
 
+    if (url.pathname === '/api/point') return void point(req, res);
     if (url.pathname === '/api/files' || url.pathname === '/api/load') return void files(req, res, url);
 
     if (req.method === 'GET' && url.pathname === '/api/sim') {
@@ -448,6 +477,7 @@ export async function startServer({ simPath, port = 4173, host = '127.0.0.1', re
       });
       // A page that comes back may be of the sim this address served before, so say which one it is now.
       res.write(`event: reload\ndata: ${JSON.stringify(snapshot())}\n\n`);
+      if (points.length) res.write(`event: points\ndata: ${JSON.stringify(points)}\n\n`);
       clients.add(res);
       const ping = setInterval(() => {
         try { res.write(': ping\n\n'); } catch { clearInterval(ping); clients.delete(res); }

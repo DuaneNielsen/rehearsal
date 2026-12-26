@@ -24,8 +24,8 @@ function ls(dir) {
 
 // #test/<key>[/<run>[/<place>]] is a test, one run of it, or one place in that run where it left the script.
 function atHash(hash, scene) {
-  const [, tab, test, run, place] = hash.match(/^#(\w+)(?:\/([0-9a-f]+))?(?:\/([\w-]+))?(?:\/(\d+))?/) || [];
-  return tab === 'test' && test ? { scene: test, run, place: place && Number(place) } : { scene: scene || null };
+  const [, tab, test, run, spot] = hash.match(/^#(\w+)(?:\/([0-9a-f]+))?(?:\/([\w-]+))?(?:\/(c?\d+))?/) || [];
+  return tab === 'test' && test ? { scene: test, run, spot, place: /^\d+$/.test(spot) ? Number(spot) : undefined } : { scene: scene || null };
 }
 
 // What the page's copy button gives: the sim by name, then the place in it.
@@ -84,8 +84,25 @@ async function show(target, wanted) {
   if (node.leaf) console.log(`\n## Test runs\n\n${await resultsText(at.path, loaded, { scene: node.pathKey })}`);
 }
 
+// A note on the owner's page, with a button there that goes to the place.
+async function point(target, note) {
+  if (!target || !note) fail('usage: rehearsal point <page link | reference> "<note>" [step]');
+  const at = /^https?:\/\//.test(target) ? await fromLink(target) : /^[\w.-]+-[0-9a-f]{6}#/.test(target) ? fromRef(target) : fail('point needs a page link, or a reference like the copy button gives');
+  const loaded = loadSim(at.path);
+  const nodes = loaded.S.nodes(loaded.def);
+  const node = at.scene && (nodes.find((n) => [sceneKey(n.pathKey), n.pathKey].includes(at.scene)) || fail(`no scene "${at.scene}" in this sim`));
+  if (at.run) await resultsText(at.path, loaded, { scene: node.pathKey, run: at.run, place: at.place }); // refused here if there is no such run or place
+  const server = running().find((s) => s.path === at.path) || fail(`no server is showing ${at.path}; "rehearsal serve" it first`);
+  const step = process.argv[5];
+  const res = await fetch(new URL('/api/point', server.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ note, scene: node ? sceneKey(node.pathKey) : undefined, run: at.run, spot: at.spot, step }) });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) fail(out.error || `the server answered ${res.status}; it may need restarting`);
+  console.log(out.pages ? `Posted to ${server.url}.` : `Posted to ${server.url}; no page is open on it yet.`);
+}
+
 const [command, ...args] = process.argv.slice(2);
 try {
   if (command === 'ls') ls(args[0]);
+  else if (command === 'point') await point(args[0], args[1]);
   else await show(args[0], args.slice(1).join(' ') || null);
 } catch (err) { fail(err.message); }

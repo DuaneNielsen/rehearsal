@@ -87,7 +87,7 @@ if (!cmd || cmd === '-h' || cmd === '--help' || (cmd === 'help' && !rest.length)
   for (const n of listExamples()) console.log(n);
 } else if (cmd === 'init') {
   process.exit(init(rest));
-} else if (cmd === 'ls' || cmd === 'show') {
+} else if (cmd === 'ls' || cmd === 'show' || cmd === 'point') {
   run('local.mjs', [cmd, ...rest]);
 } else if (COMMANDS[cmd]) {
   const [script, flags] = COMMANDS[cmd];
