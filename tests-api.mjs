@@ -62,7 +62,7 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
 
   async function list() {
     const { loaded, settings, cases } = await known();
-    const kept = readRuns(simPath, loaded.sha256);
+    const kept = readRuns(simPath, loaded.sha256, loaded);
     return {
       model: settings.model || DEFAULT_MODEL, ...(await setup(settings)), keyFile: accountFile('key'), tokenFile: accountFile('token'), note, failure,
       tests: cases.map((c) => {
@@ -79,7 +79,7 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
 
   async function run(scene, id) {
     const { loaded } = await known();
-    const hit = Object.values(readRuns(simPath, loaded.sha256)).flat().find((r) => r.id === id && sceneKey(r.scene) === scene);
+    const hit = Object.values(readRuns(simPath, loaded.sha256, loaded)).flat().find((r) => r.id === id && sceneKey(r.scene) === scene);
     if (!hit) throw refuse(404, 'no such run');
     return { ...hit, places: placesOf(hit) };
   }

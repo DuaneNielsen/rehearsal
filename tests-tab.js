@@ -6,7 +6,7 @@
   const LABEL = { 'on script': '✓ on script', wandered: '! wandered', diverged: '✕ diverged', error: 'could not run', 'not run': 'ready to run', 'requires fixtures': 'not ready', 'needs a spec': 'not ready', negative: 'negative test' };
   const CLASS = { 'on script': 'ok', wandered: 'wandered', diverged: 'diverged', error: 'error', 'not run': 'none', 'requires fixtures': 'notready', 'needs a spec': 'notready', negative: 'none' };
   // What the words mean, on hover.
-  const MEANS = { 'on script': 'Every scripted call was made, with at most 3 extra', wandered: 'Every scripted call was made, with more than 3 extra', diverged: 'A scripted call was missed or refused, or a check failed', error: 'The run could not finish, so it says nothing about the script', negative: 'A negative test: the replay checks the refusal, and no agent is asked to try it' };
+  const MEANS = { 'on script': 'Every scripted call was made, the checks hold, at most 3 extra', wandered: 'It got there another way', diverged: 'It did not get there: a call that changes something, or the last one, was never made', error: 'The run could not finish, so it says nothing about the script', negative: 'A negative test: the replay checks the refusal, and no agent is asked to try it' };
   const tip = (state) => (MEANS[state] ? ` title="${MEANS[state]}"` : '');
   const ORDER = ['error', 'diverged', 'wandered', 'on script'];
   const FILTERS = [['all', 'All'], ['results', 'Has results'], ['on script', 'On script'], ['wandered', 'Wandered'], ['diverged', 'Diverged'], ['error', 'Could not run'], ['not run', 'Ready to run'], ['not ready', 'Not ready'], ['negative', 'Negative tests']];

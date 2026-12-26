@@ -104,7 +104,7 @@ function oneRun(title, runs, id, place, findings) {
 // Every test, or with a scene each run of that one. Reads what is kept beside the sim and starts nothing.
 export async function resultsText(simPath, loaded, { scene, run, place } = {}) {
   const settings = await loadSettings(simPath);
-  const kept = readRuns(simPath, loaded.sha256);
+  const kept = readRuns(simPath, loaded.sha256, loaded);
   const tests = promptCases(loaded).map((c) => {
     const { state, missing } = readiness(loaded, findScene(loaded, c.scene), settings);
     return { ...c, state, missing, runs: state === 'ready' ? currentRuns(kept[c.scene]) : [] };
