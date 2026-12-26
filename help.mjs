@@ -20,7 +20,7 @@ const PAGES = {
   turn: ['Test a real agent', 'start the next user turn and print its prompt', 'rehearsal turn <sim.js> --scene S --journal FILE'],
   path: ['Test a real agent', 'did the agent stay on the script; exit 1 if not', 'rehearsal path <sim.js> --scene S --journal FILE [--format json] [--allow-extra N]', ['--findings [--model M] [--author A] [--replies FILE]: put the first divergence on the review page.']],
   examples: ['Start a sim', 'list the bundled examples', 'rehearsal examples'],
-  init: ['Start a sim', 'copy an example to start from', 'rehearsal init <dir> [example]', ['As you write a negative test (the server must refuse), mark the scene { kind: \'negative\' }: replay checks it and no agent runs it.']],
+  init: ['Start a sim', 'copy an example to start from', 'rehearsal init <dir> [example]', ['As you write a negative test (the agent can tell the server will refuse), mark the scene { kind: \'negative\' }: replay checks it and no agent runs it.']],
   help: ['Start a sim', 'this menu, or one command', 'rehearsal help [command]'],
 };
 

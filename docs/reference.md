@@ -298,7 +298,8 @@ from the model, so two scenarios cannot disagree about what the system does. `st
   argument), so `last.world.log[0].result` reads the reply without stashing it in state.
 - **`scene(title, steps, children, { kind: 'negative' })`**: a negative test, proved by replay and never given to a real
   agent. Classify it as you write the scene: if the scripted agent has to do something a sensible one would not (call a
-  tool that is bound to be refused), it is negative. The default is `'positive'`. See [Fixtures](#fixtures).
+  tool it can tell is bound to be refused), it is negative. A refusal it could only learn of by trying stays an agent
+  test. The default is `'positive'`. See [Fixtures](#fixtures).
 - **`scene(title, steps, children, { expectViolation: 'REQ' })`**: commits the red side of an
   invariant. The scene's own steps pass only when the invariant that tests `REQ` goes red in them
   (the check reads "Invariant broken, as expected"); an invariant that holds fails the scene. A

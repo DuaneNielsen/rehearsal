@@ -20,7 +20,8 @@ Work with it through the CLI; nothing needs installing or configuring.
 something done and the agent doing it. A negative test proves something that must not happen is refused (no permission, not
 the owner, a taken id). Mark it `scene(title, steps, [], { kind: 'negative' })`: it is a deterministic test, proved by
 `check`, and never given to an agent, which would rightly not try it and so "diverge" with nothing wrong. Never write a
-prompt that pushes an agent to do the wrong thing.
+prompt that pushes an agent to do the wrong thing. The question is whether the agent could know beforehand: if it can only
+learn of the refusal by making the call, the scene stays positive, since a good agent will make it.
 
 `rehearsal test` runs a real agent in small VMs and spends model usage: run it only when the user asks.
 - To show the owner a place, post a note on their open page: `npx github:DuaneNielsen/rehearsal point "<reference>" "<question>"`.
