@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Runs a real agent through the paths of a sim, each run in a fresh small VM, and keeps what it did.
 //   node runner.mjs <file.sim.js>                                        list the tests and their last results; runs nothing
-//   node runner.mjs <file.sim.js> --scene S | --all [--runs 1] [--model M] [--parallel 2] [--allow-extra 3]
+//   node runner.mjs <file.sim.js> --scene S | --all [--runs 1] [--model M] [--parallel 2] [--allow-extra 7]
 //        [--budget USD] [--timeout MINUTES] [--rebuild-image] [--format json]
 // The sim, and so the script, stays on this side: the agent reaches the simulated tools through a socket. Runs are kept
 // in <name>.runs/ beside the sim. Settings, such as another agent, go in <name>.tests.mjs beside it.
@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createPlayer, findingOf, findScene, flowOf, hookAnswer, HOOKS, pathReport, placesOf, promptCases, readJournal, scriptOf, startTurn, whyText } from './agent.mjs';
+import { createPlayer, findingOf, findScene, ALLOW_EXTRA, flowOf, hookAnswer, HOOKS, pathReport, placesOf, promptCases, readJournal, scriptOf, startTurn, whyText } from './agent.mjs';
 import { loadSim, readReview } from './build.mjs';
 import { addFinding, replaceFindings } from './findings.mjs';
 import { account } from './key.mjs';
@@ -117,9 +117,14 @@ export function changesOf(loaded, node) {
 }
 
 // diverged: it did not get there. A message never ran, or a checkpoint was never made or was refused: a scripted call
-// that changes something, or the last scripted call. wandered: it got there another way (a lookup skipped, a check that
-// failed, more extra calls than allowed). on script: none of that.
-export function resultOf(report, flow, changes, allowExtra = 3) {
+// that changes something, or the last scripted call. wandered: it got there, but made more calls in a row that the script
+// does not have than allowed, or broke an invariant. on script: everything else that got there.
+const longestDetour = (flow) => flow.reduce((most, turn) => {
+  let run = 0;
+  for (const r of turn.rows.filter((x) => x.agent)) { run = r.kind === 'extra' ? run + 1 : 0; most = Math.max(most, run); }
+  return most;
+}, 0);
+export function resultOf(report, flow, changes, allowExtra = ALLOW_EXTRA) {
   const slots = flow.flatMap((t) => t.rows).filter((r) => r.script);
   const calls = report.turns.flatMap((t) => t.calls);
   const worked = (tool) => calls.some((c) => c.tool === tool && !c.error);
@@ -127,8 +132,8 @@ export function resultOf(report, flow, changes, allowExtra = 3) {
   const lost = slots.some((r, i) => ['missed', 'not reached'].includes(r.kind) && (i === slots.length - 1 || changes(r.script)))
     || refused.some((c) => !worked(c.tool) && (changes(c) || c.tool === slots.at(-1)?.script.tool));
   if (lost || report.turns.some((t) => !t.ran)) return 'diverged';
-  const failed = !report.unplayed && report.checks.some((c) => c.status === 'fail'); // with steps nobody could play, a failed check says nothing
-  return report.distance.missed || refused.length || failed || report.distance.extra > allowExtra ? 'wandered' : 'on script';
+  const broke = !report.unplayed && (report.checks || []).some((c) => c.kind === 'invariant' && c.status === 'fail'); // with steps nobody could play, a failed check says nothing
+  return broke || longestDetour(flow) > allowExtra ? 'wandered' : 'on script';
 }
 const RANK = ['on script', 'wandered', 'diverged', 'error'];
 export const worst = (runs) => runs.reduce((w, r) => (RANK.indexOf(r.result) > RANK.indexOf(w) ? r.result : w), 'on script');
@@ -142,7 +147,7 @@ function judged(run, loaded) {
   if (!loaded || !run.flow || !run.report?.turns || run.result === 'error') return run.result;
   let node;
   try { node = findScene(loaded, run.scene); } catch { return run.result; }
-  return resultOf(run.report, run.flow, changesOf(loaded, node), run.allowExtra);
+  return resultOf(run.report, run.flow, changesOf(loaded, node), run.allowInARow);
 }
 
 // Every kept run, by scene, oldest first. One made with another version of the sim is marked stale. With the sim
@@ -294,7 +299,7 @@ async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures 
   const flow = report && flowOf(loaded, node, entries, { allowExtra });
   const run = {
     id, batch, scene: node.pathKey, title: node.title, sim_sha256: loaded.sha256, agent: agent.name || 'agent', agentVersion, model,
-    fixtures: supplied, started: started.toISOString(), ms: Date.now() - started, allowExtra,
+    fixtures: supplied, started: started.toISOString(), ms: Date.now() - started, allowInARow: allowExtra,
     // An agent that could not start or finish is not one that left the script.
     result: error ? 'error' : resultOf(report, flow, changesOf(loaded, node), allowExtra), ...(error ? { error } : {}), messages, ...(account ? { debrief: account } : {}), ...(report ? { report, flow } : {}),
   };
@@ -310,7 +315,7 @@ async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures 
 
 // control.stopped = true starts no further run and keeps nothing of those cut off; removeAll() ends their machines.
 // onEvent gets { type: 'image' | 'start' | 'run' | 'step' | 'end', ... } as things happen.
-export async function runTests(simPath, { scenes, runs = 1, model, parallel = 2, allowExtra = 3, budget = null, timeoutMs = 600_000, rebuild = false, debrief, control = {}, onEvent = () => {} }) {
+export async function runTests(simPath, { scenes, runs = 1, model, parallel = 2, allowExtra = ALLOW_EXTRA, budget = null, timeoutMs = 600_000, rebuild = false, debrief, control = {}, onEvent = () => {} }) {
   const loaded = loadSim(simPath);
   const settings = await loadSettings(simPath);
   const { agent } = settings;
@@ -346,6 +351,7 @@ export function runText(run) {
   const d = run.report && run.report.distance;
   const [p] = placesOf(run);
   return [run.result, d && `${d.made} of ${d.scripted} scripted calls made, ${d.missed} missed, ${d.extra} extra`, secs(run.ms),
+    run.report && !run.report.unplayed && (run.report.checks || []).filter((c) => c.status === 'fail').map((c) => `check failed: ${c.label}`).join('; '),
     run.error ? run.error : p ? `${p.kind === 'wandered' ? 'wandered' : 'left the script'} in message ${p.turn + 1}: ${p.why[0].toLowerCase()}${p.why.slice(1)}` : null].filter(Boolean).join('; ');
 }
 
@@ -384,7 +390,7 @@ async function main(argv) {
   if (!can.length) throw new Error('no test can run yet; without --all, the list says why');
   const done = await runTests(simPath, {
     scenes: can.map((c) => c.scene), model: value('--model'), runs: number('--runs', 1), parallel: number('--parallel', 2),
-    allowExtra: number('--allow-extra', 3, { min: 0 }), budget: number('--budget', null, { min: 0.01, whole: false }),
+    allowExtra: number('--allow-extra', ALLOW_EXTRA, { min: 0 }), budget: number('--budget', null, { min: 0.01, whole: false }),
     timeoutMs: number('--timeout', 10, { min: 0.1, whole: false }) * 60_000, rebuild: argv.includes('--rebuild-image'), ...(argv.includes('--no-debrief') ? { debrief: false } : {}),
     onEvent: (e) => {
       if (e.type === 'image') say(`Building the agent image from ${e.base}. This happens once.`);

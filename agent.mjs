@@ -301,6 +301,10 @@ export const namedCalls = (calls) => {
   return out.length > 12 ? `${text} and ${out.length - 12} more` : text;
 };
 
+// How many calls the script does not have an agent may make in a row. Looking around is not wandering: only one long
+// unbroken detour is, however many short ones there were.
+export const ALLOW_EXTRA = 7;
+
 const DIVERGED = {
   missed: 'A scripted call was never made',
   moved: 'A scripted call was made somewhere else',
@@ -312,7 +316,6 @@ const DIVERGED = {
 // The first point where the run leaves the script, or null: the first scripted call missed or refused. Without one, the first
 // call made elsewhere or the extra calls passing the allowance; a failed check comes before too many extra calls.
 function firstDivergence({ ran, made, elsewhere, failedChecks, allowExtra }) {
-  let extras = 0;
   let mild = null; // it came back to the script from this one
   for (let t = 0; t < ran.length; t++) {
     const { turn } = ran[t];
@@ -338,7 +341,9 @@ function firstDivergence({ ran, made, elsewhere, failedChecks, allowExtra }) {
       }
       const early = gap.find((x) => x.moved && x.moved.turn !== t);
       if (early) mild ||= say('moved', here, `Calls ${early.call.tool} in message ${early.moved.turn + 1}`, `Called it already in message ${t + 1}: ${shown(early.call.tool, early.call.args)}`);
-      extras += gap.filter((x) => !x.moved).length;
+      let detour = 0;
+      let extras = 0; // the longest stretch of them in this gap
+      for (const x of gap) { detour = x.moved ? 0 : detour + 1; extras = Math.max(extras, detour); }
       if (extras > allowExtra) mild ||= say('extra', here, scripted[i] ? `Calls ${shown(scripted[i].tool, scripted[i].args)}` : 'Makes no more calls in this message', `${did}. That is ${extras} calls the script does not have (${allowExtra} allowed).`);
       if (m && m.error && !m.scripted.error) return say('failed', m.scripted, `Calls ${shown(m.scripted.tool, m.scripted.args)}`, `${shown(m.call.tool, m.call.args)} was refused: ${clip(m.error.split('\n')[0], 300)}`);
       done = i;
@@ -381,7 +386,7 @@ function answersAlike(loaded, node, script, entries) {
 // script has it fail, and every check on the way holds. A call made in another message or order is reported, and so
 // are calls the script does not have; neither takes the agent off the path.
 // results adds to each call what the sim answered and the scripted step it stands for.
-export function pathReport(loaded, node, script, entries, { allowExtra = 3, results = false } = {}) {
+export function pathReport(loaded, node, script, entries, { allowExtra = ALLOW_EXTRA, results = false } = {}) {
   const { S, def } = loaded;
   const { steps, marks, ran, notReached, elsewhere } = replaySteps(loaded, node, script, entries, { checks: true, alike: answersAlike(loaded, node, script, entries) });
   const run = S.run(def, node.id, 0, steps);
@@ -391,7 +396,7 @@ export function pathReport(loaded, node, script, entries, { allowExtra = 3, resu
     const c = run.checks.find((x) => x.step === i && x.label === m.check.label);
     return { req: m.check.req, label: m.check.label, status: c && c.pass ? 'pass' : 'fail' };
   });
-  const broken = run.checks.filter((c) => c.kind === 'invariant' && !c.pass).map((c) => ({ req: c.req, label: c.label, status: 'fail' }));
+  const broken = run.checks.filter((c) => c.kind === 'invariant' && !c.pass).map((c) => ({ req: c.req, label: c.label, status: 'fail', kind: 'invariant' }));
   const made = marks.map((m, i) => ({ ...m, i })).filter((m) => m.call).map((m) => ({ ...m, error: errorAt(m.i) }));
   const turns = script.turns.map((turn, t) => {
     const mine = made.filter((m) => m.turn === t);
@@ -466,7 +471,7 @@ const answerText = (events) => {
 
 // The run beside the script, message by message, for the test page. Rows are in the order things happened; a scripted
 // call nobody made sits where the script has it. at: the row (or the message) where the run first left the script.
-export function flowOf(loaded, node, entries, { allowExtra = 3 } = {}) {
+export function flowOf(loaded, node, entries, { allowExtra = ALLOW_EXTRA } = {}) {
   const script = scriptOf(loaded, node);
   const r = pathReport(loaded, node, script, entries, { allowExtra, results: true });
   const events = loaded.S.run(loaded.def, node.id).events;
@@ -500,8 +505,9 @@ export function flowOf(loaded, node, entries, { allowExtra = 3 } = {}) {
         upTo(i);
         rows.push({ kind: c.error && !c.errorScripted ? 'failed' : 'made', step: c.step, script: said(scripted[i]), agent, ...(c.argsDiffer ? { argsDiffer: c.argsDiffer } : {}) });
         next = i + 1;
+        extras = 0;
       } else {
-        if (!c.scriptedInTurn) extras += 1;
+        extras = c.scriptedInTurn ? 0 : extras + 1;
         const here = d && d.kind === 'extra' && !c.scriptedInTurn && extras === allowExtra + 1;
         rows.push({ kind: c.scriptedInTurn ? 'moved' : 'extra', agent, ...(here ? { diverged: true } : {}) });
       }
@@ -695,7 +701,7 @@ function main(argv) {
   if (argv.includes('--turn')) console.log(JSON.stringify(startTurn(loaded, node, journal)));
   else if (argv.includes('--path')) {
     const entries = readJournal(journal);
-    const allowExtra = Number(value('--allow-extra') ?? 3);
+    const allowExtra = Number(value('--allow-extra') ?? ALLOW_EXTRA);
     if (!Number.isInteger(allowExtra) || allowExtra < 0) throw new Error('--allow-extra takes a whole number');
     const r = pathReport(loaded, node, scriptOf(loaded, node), entries, { allowExtra });
     let note = '';

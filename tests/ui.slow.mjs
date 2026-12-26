@@ -1595,6 +1595,10 @@ test('a test under way says so where its Run button was, and can be watched as i
     assert.equal(await has('#testRows [data-run-test]'), false);
     assert.equal(await evaluate("document.getElementById('testBusy').textContent"), '1 running');
     assert.equal(await has('#tabTest.busy'), true);
+    await waitFor(() => has('#testRows .path .now'), 'the path being written');
+    assert.equal(await has('#testRows .path .goal'), false, 'no tick or cross before it ends');
+    await waitFor(() => has('#testRows .path path.made'), 'the line to grow with the first call');
+    if (process.env.SHOT) writeFileSync(join(process.env.SHOT, 'live-table.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
     await evaluate("document.querySelector('#testRows [data-watch]').click()");
     const kinds = () => evaluate("[...document.querySelectorAll('#testLedger .row.line:not(.msg) > .kind')].map((k) => k.textContent)");
     await waitFor(async () => (await kinds()).join() === '✓ on script,… to come', 'the call made so far, and the one still to come');

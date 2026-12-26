@@ -70,10 +70,10 @@ test('a missed call is diverged, and too many extra ones is wandered', () => ben
   const missed = await run(['--scene', FINISH, '--runs', '1']);
   assert.equal(missed.code, 1);
   assert.match(missed.out, /diverged; 1 of 2 scripted calls made, 1 missed, 0 extra; .*left the script in message 1/);
-  const extra = [...Array(4).fill(['read_notes', {}]), ...scripted];
+  const extra = [...Array(8).fill(['read_notes', {}]), ...scripted];
   writeFileSync(join(dir, 'mini-mail.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default ${agent({ [FIRST]: extra })};\n`);
-  assert.match((await run(['--scene', FINISH, '--runs', '1'])).out, /wandered; 2 of 2 scripted calls made, 0 missed, 4 extra/);
-  assert.match((await run(['--scene', FINISH, '--runs', '1', '--allow-extra', '4'])).out, /on script; 2 of 2/);
+  assert.match((await run(['--scene', FINISH, '--runs', '1'])).out, /wandered; 2 of 2 scripted calls made, 0 missed, 8 extra/);
+  assert.match((await run(['--scene', FINISH, '--runs', '1', '--allow-extra', '8'])).out, /on script; 2 of 2/);
   assert.match((await run([])).out, /^on script +.*Read note.*\(1 run\)$/m, 'only the last start counts');
 }));
 
@@ -226,15 +226,20 @@ test('the worst run is the result of a test', () => {
   const judge = (rep, ...slots) => resultOf(rep, [{ rows: slots }], (c) => c.tool !== 'look');
   const all = [slot('save'), slot('look'), slot('send')];
   assert.equal(judge(report({}), ...all), 'on script');
-  assert.equal(judge(report({ extra: 4 }), ...all), 'wandered');
-  assert.equal(judge(report({ missed: 1 }), slot('save'), slot('look', 'missed'), slot('send')), 'wandered');
+  const off = (n) => Array(n).fill({ kind: 'extra', agent: {} });
+  const back = { ...slot('look'), agent: {} };
+  assert.equal(judge(report({ extra: 7 }), ...off(7), ...all), 'on script');
+  assert.equal(judge(report({ extra: 8 }), ...off(8), ...all), 'wandered');
+  assert.equal(judge(report({ extra: 10 }), ...off(5), back, ...off(5), ...all), 'on script', 'two short detours are not wandering');
+  assert.equal(judge(report({ missed: 1 }), slot('save'), slot('look', 'missed'), slot('send')), 'on script', 'a skipped lookup is listed, not judged');
   assert.equal(judge(report({ missed: 1 }), slot('save', 'missed'), slot('look'), slot('send')), 'diverged');
   assert.equal(judge(report({ missed: 1 }), slot('save'), slot('look', 'missed')), 'diverged', 'the last call is the goal');
-  assert.equal(judge(report({}, { checks: [{ status: 'fail' }] }), ...all), 'wandered');
-  assert.equal(judge(report({}, { checks: [{ status: 'fail' }], unplayed: ['load-skill'] }), ...all), 'on script');
+  assert.equal(judge(report({}, { checks: [{ status: 'fail' }] }), ...all), 'on script');
+  assert.equal(judge(report({}, { checks: [{ status: 'fail', kind: 'invariant' }] }), ...all), 'wandered');
+  assert.equal(judge(report({}, { checks: [{ status: 'fail', kind: 'invariant' }], unplayed: ['load-skill'] }), ...all), 'on script');
   const refused = (...more) => report({}, { turns: [{ ran: true, calls: [{ tool: 'save', scripted: true, error: 'no' }, ...more] }] });
   assert.equal(judge(refused(), slot('save', 'failed'), slot('send')), 'diverged');
-  assert.equal(judge(refused({ tool: 'save' }), slot('save', 'failed'), slot('send')), 'wandered', 'it got through on a second go');
+  assert.equal(judge(refused({ tool: 'save' }), slot('save', 'failed'), slot('send')), 'on script', 'it got through on a second go');
   assert.equal(judge(report({}, { turns: [{ ran: false, calls: [] }] }), ...all), 'diverged');
 });
 

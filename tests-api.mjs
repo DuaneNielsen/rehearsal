@@ -13,6 +13,7 @@ const brief = ({ id, model, agentVersion, started, ms, result, error, finding, m
   id, model, agentVersion, started, ms, result, error, finding,
   costUsd: [...messages, debrief || {}, (debrief && debrief.then) || {}].reduce((n, m) => n + (m.costUsd || 0), 0),
   distance: report && report.distance, places: placesOf({ flow, report, result }).map(({ kind, cause, turn, expected }) => ({ kind, cause, turn, expected })), track: flow && trackOf(flow),
+  failedChecks: report && !report.unplayed ? (report.checks || []).filter((c) => c.status === 'fail').map((c) => c.label) : [],
 });
 
 // A run still under way, as far as its journal goes. A scripted call it has not come to yet is still to come, not missed,
@@ -27,6 +28,10 @@ function underWay(flow) {
   for (const t of flow) delete t.diverged;
   return flow;
 }
+
+// Its calls so far, as the drawing takes them.
+const soFar = (flow) => trackOf(flow).filter(([kind]) => kind !== 'left');
+const liveFlow = (simPath, loaded, node, scene, id) => underWay(flowOf(loaded, node, readJournal(join(runsDir(simPath), sceneKey(scene), id, 'journal.jsonl'))));
 
 export function createTests({ simPath, onChange = () => {}, runner = runTests }) {
   const active = new Map(); // scene -> { done, of, live: the runs under way } while it waits or runs
@@ -85,7 +90,10 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
           key: sceneKey(c.scene), scene: c.scene, title: c.title, group: c.node.act || c.node.world,
           calls: c.turns.reduce((n, t) => n + t.calls.length, 0), needs: c.needs, missing: c.missing,
           state: c.state !== 'ready' ? c.state : runs.length ? worst(runs) : 'not run',
-          stale: runs.some((r) => r.stale), runs: runs.map(brief), active: active.get(c.scene) || null,
+          stale: runs.some((r) => r.stale), runs: runs.map(brief),
+          active: active.has(c.scene) ? { ...active.get(c.scene), live: active.get(c.scene).live.map((r) => {
+            try { return { ...r, track: soFar(liveFlow(simPath, loaded, c.node, c.scene, r.id)) }; } catch { return r; } // no journal yet
+          }) } : null,
         };
       }),
     };
@@ -96,8 +104,8 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
     const c = cases.find((x) => sceneKey(x.scene) === scene);
     const going = c && active.get(c.scene)?.live.find((r) => r.id === id);
     if (going) {
-      const flow = underWay(flowOf(loaded, c.node, readJournal(join(runsDir(simPath), scene, id, 'journal.jsonl'))));
-      return { ...going, live: true, flow, track: trackOf(flow).filter(([kind]) => kind !== 'left'), messages: [], places: [] };
+      const flow = liveFlow(simPath, loaded, c.node, c.scene, id);
+      return { ...going, live: true, flow, track: soFar(flow), messages: [], places: [] };
     }
     const hit = Object.values(readRuns(simPath, loaded.sha256, loaded)).flat().find((r) => r.id === id && sceneKey(r.scene) === scene);
     if (!hit) throw refuse(404, 'no such run');

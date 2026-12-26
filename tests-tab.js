@@ -6,7 +6,7 @@
   const LABEL = { 'on script': '✓ on script', wandered: '! wandered', diverged: '✕ diverged', error: 'could not run', 'not run': 'ready to run', 'requires fixtures': 'not ready', 'needs a spec': 'not ready', negative: 'negative test' };
   const CLASS = { 'on script': 'ok', wandered: 'wandered', diverged: 'diverged', error: 'error', 'not run': 'none', 'requires fixtures': 'notready', 'needs a spec': 'notready', negative: 'none' };
   // What the words mean, on hover.
-  const MEANS = { 'on script': 'Every scripted call was made, the checks hold, at most 3 extra', wandered: 'It got there another way', diverged: 'It did not get there: a call that changes something, or the last one, was never made', error: 'The run could not finish, so it says nothing about the script', negative: 'A negative test: the replay checks the refusal, and no agent is asked to try it' };
+  const MEANS = { 'on script': 'It got there, with no long detour', wandered: 'It got there, after a long run of calls the script does not have', diverged: 'It did not get there: a call that changes something, or the last one, was never made', error: 'The run could not finish, so it says nothing about the script', negative: 'A negative test: the replay checks the refusal, and no agent is asked to try it' };
   const tip = (state) => (MEANS[state] ? ` title="${MEANS[state]}"` : '');
   const ORDER = ['error', 'diverged', 'wandered', 'on script'];
   const FILTERS = [['all', 'All'], ['results', 'Has results'], ['on script', 'On script'], ['wandered', 'Wandered'], ['diverged', 'Diverged'], ['error', 'Could not run'], ['not run', 'Ready to run'], ['not ready', 'Not ready'], ['negative', 'Negative tests']];
@@ -68,6 +68,7 @@
   const lengthOf = (track) => legsOf(track).reduce((sum, l) => sum + spanOf(l), 0);
   function pathHTML(run, { width, length = lengthOf(run.track), label, names }) {
     const legs = legsOf(run.live ? run.track.filter(([kind]) => kind !== 'not reached') : run.track); // what has happened so far
+    if (run.live) legs.forEach((l, i) => { if (i > legs.findLastIndex((x) => x.on)) l.back = false; }); // it has not come back yet
     const r1 = (x) => Math.round(x * 10) / 10;
     const unit = Math.min(28, (width - 32) / Math.max(1, length)); // one call
     const [top, low] = [14, 32];
@@ -84,7 +85,7 @@
     for (const [i, l] of legs.entries()) {
       if (!l.on || !(i && legs[i - 1].on)) part += 1;
       const end = x + unit * spanOf(l);
-      if (l.left && run.result !== 'on script') out += `<path class="mark" data-go="at ${l.u}" d="M${r1(x + (l.skip ? unit / 2 : 0))} ${top - 5}l-4 -7h8z"><title>${l.extra ? 'More calls than the script needs' : 'Left the script here'}</title></path>`;
+      if (l.left && !run.live && run.result !== 'on script') out += `<path class="mark" data-go="at ${l.u}" d="M${r1(x + (l.skip ? unit / 2 : 0))} ${top - 5}l-4 -7h8z"><title>${l.extra ? 'More calls than the script needs' : 'Left the script here'}</title></path>`;
       if (l.on) {
         out += line(l.on, x, end);
         let [a, b] = [i, i];
@@ -94,7 +95,7 @@
       } else if (l.extra) {
         const c = Math.min(6, (end - x) / 3);
         out += `<g class="quest"><path d="M${r1(x)} ${top}C${r1(x + c)} ${top} ${r1(x)} ${low} ${r1(x + c)} ${low}H${r1(end - c)}${l.back ? `C${r1(end)} ${low} ${r1(end - c)} ${top} ${r1(end)} ${top}` : ''}"/>${dots(l.extra, x + unit * (l.back ? 1 : 0.7), low)}<text x="${r1((x + end) / 2)}" y="${low + 13}">${l.extra}</text></g>`;
-        if (!l.back) out += gone(end - 2, low);
+        if (!l.back && !run.live) out += gone(end - 2, low);
         hit(x, end, l.u, `${l.extra} extra call${l.extra === 1 ? '' : 's'}${said(l.u, l.extra)}`);
       } else {
         if (!l.back && !(i && legs[i - 1].extra)) out += gone(x, top);
@@ -104,12 +105,16 @@
       x = end;
     }
     const there = !legs.length || legs.at(-1).back;
-    out += run.live ? `<circle class="now" cx="${r1(x + 6)}" cy="${top}" r="4"><title>Running now</title></circle>` : `<circle data-go="${there ? 'end' : 'stopped'}" class="goal ${there ? 'on' : 'off'}" cx="${r1(x + 9)}" cy="${top}" r="6.5"><title>${there ? 'Got to the end' : 'Never got to the end'}</title></circle><path class="tick" d="M${there ? `${r1(x + 6)} ${top}l2.2 2.4 3.8 -4.8` : `${r1(x + 6.4)} ${top - 2.6}l5.2 5.2m0-5.2l-5.2 5.2`}"/>`;
+    out += run.live ? `<circle class="now" cx="${r1(x + 6)}" cy="${legs.at(-1)?.extra ? low : top}" r="4"><title>Running now</title></circle>` : `<circle data-go="${there ? 'end' : 'stopped'}" class="goal ${there ? 'on' : 'off'}" cx="${r1(x + 9)}" cy="${top}" r="6.5"><title>${there ? 'Got to the end' : 'Never got to the end'}</title></circle><path class="tick" d="M${there ? `${r1(x + 6)} ${top}l2.2 2.4 3.8 -4.8` : `${r1(x + 6.4)} ${top - 2.6}l5.2 5.2m0-5.2l-5.2 5.2`}"/>`;
     return `<svg class="path" viewBox="0 0 ${width} ${legs.some((l) => l.extra) ? low + 16 : legs.some((l) => l.skip) ? top + 20 : top + 10}" style="max-width:${width}px" role="img" aria-label="${esc(label)}"><circle class="from" cx="8" cy="${top}" r="3.5"/>${out}${hits}</svg>`;
   }
 
   // How a run went: its path, where it left the script, and what it adds up to.
   function went(t) {
+    if (t.active) { // the run being written, not the last one's: how it ended is not known until it does
+      const live = t.active.live.find((r) => r.track);
+      return live ? pathHTML({ ...live, live: true }, { width: 560, label: 'running' }) : '';
+    }
     if (!has(t)) return notReady(t) ? `<span class="sub">${esc(notReady(t))}</span>` : '';
     const w = worst(t);
     const parts = [];
@@ -123,6 +128,7 @@
       path = `<div class="${t.stale ? 'old' : ''}">${pathHTML(w, { width: 560, label: counts.map((x) => x[1]).join(', ') })}</div>`;
       parts.push(...counts.map(([kind, text]) => `<span class="k ${kind}">${text}</span>`));
     }
+    if (w.failedChecks && w.failedChecks.length) parts.push(`<span class="k failed" title="${esc(w.failedChecks.join('; '))}">${w.failedChecks.length} check${w.failedChecks.length === 1 ? '' : 's'} failed</span>`);
     if (t.runs.length > 1) parts.push(`<span class="k">${t.runs.map((r) => `<i class="${CLASS[r.result]}" title="${esc(about(r))}"></i>`).join('')}${t.runs.filter((r) => r.result === 'on script').length} of ${t.runs.length} runs on script</span>`);
     return `${path}<div class="sums">${parts.join('')}</div>`;
   }

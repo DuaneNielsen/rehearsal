@@ -150,16 +150,16 @@ test('an agent reads the results over MCP: every test, then the runs of one', ()
   assert.ok(no.content[0].text.includes(FINISH), 'the refusal names the tests');
 }));
 
-test('one extra call too many is marked where it happened', () => live(agent({ [FIRST]: [['read_notes', { unread_only: true }], ...Array(5).fill(['read_notes', {}]), ['send_note', { to: 'OPS', text: 'ok' }]] }), async ({ get, post, test: one, idle }) => {
+test('one extra call too many is marked where it happened', () => live(agent({ [FIRST]: [['read_notes', { unread_only: true }], ...Array(9).fill(['read_notes', {}]), ['send_note', { to: 'OPS', text: 'ok' }]] }), async ({ get, post, test: one, idle }) => {
   await post('start', { scenes: [(await one(FINISH)).scene], runs: 1 });
   await idle();
   const t = await one(FINISH);
   assert.equal(t.state, 'wandered');
   const { flow } = await get(`/api/tests/runs/${t.key}/${t.runs[0].id}`);
-  assert.deepEqual(flow[0].rows.map((r) => r.kind), ['made', ...Array(5).fill('extra'), 'made']);
-  assert.deepEqual(flow[0].rows.map((r, i) => (r.diverged ? i : -1)).filter((i) => i >= 0), [4], 'the fourth extra call');
+  assert.deepEqual(flow[0].rows.map((r) => r.kind), ['made', ...Array(9).fill('extra'), 'made']);
+  assert.deepEqual(flow[0].rows.map((r, i) => (r.diverged ? i : -1)).filter((i) => i >= 0), [8], 'the eighth extra call');
   assert.deepEqual(flow[0].rows.at(-1).argsDiffer, ['text']);
-  assert.deepEqual(t.runs[0].track, [['made', 1], ['extra', 3], ['left', 1], ['extra', 2], ['made', 1]]);
+  assert.deepEqual(t.runs[0].track, [['made', 1], ['extra', 7], ['left', 1], ['extra', 2], ['made', 1]]);
 }));
 
 test('what is not ready cannot be started, and building its fixture is seen without a restart', () => live(agent({}), async ({ write, post, test: one }) => {

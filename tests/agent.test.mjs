@@ -164,8 +164,9 @@ test('the first divergence is found on the scene and step that own it', () => wi
   // The same work in another order inside one message.
   eq(where([['step', 'plan'], ['look', 'save']]), { onPath: true, kind: 'moved', turn: 1, scene: parent, on: 'plan' });
   // On the path, but only after far more calls than the script needs.
-  eq(where([['plan', 'step'], ['other', 'look', 'look', 'other', 'other', 'save']]), { onPath: true, kind: 'extra', turn: 2, scene: child, on: 'save' });
-  eq(where([['plan', 'step'], ['other', 'look', 'look', 'other', 'other', 'save']], { allowExtra: 4 }), { onPath: true });
+  eq(where([['plan', 'step'], ['other', 'look', 'look', 'other', 'other', 'save']], { allowExtra: 2 }), { onPath: true, kind: 'extra', turn: 2, scene: child, on: 'save' });
+  eq(where([['plan', 'step'], ['other', 'look', 'look', 'other', 'other', 'save']]), { onPath: true }); // three in a row is not wandering
+  eq(where([['plan', 'step'], ['other', 'look', 'look', 'other', 'other', 'save']], { allowExtra: 3 }), { onPath: true }); // four extra in all, but only three in a row
   // Extra calls that lead back to the script are not where it left, when it misses a call later on.
   eq(where([['plan', 'other', 'other', 'other', 'other', 'step'], ['look']]), { onPath: false, kind: 'missed', turn: 2, scene: child, on: 'save' });
   // Every skip is a place of its own, one for each message, and the drawing marks both.

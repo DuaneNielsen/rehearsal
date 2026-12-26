@@ -23,6 +23,8 @@ the owner, a taken id). Mark it `scene(title, steps, [], { kind: 'negative' })`:
 prompt that pushes an agent to do the wrong thing. The question is whether the agent could know beforehand: if it can only
 learn of the refusal by making the call, the scene stays positive, since a good agent will make it.
 
+**Fix `diverged`; `wandered` is information.** Never change a scenario, tool or prompt just to make a run stop wandering.
+
 `rehearsal test` runs a real agent in small VMs and spends model usage: run it only when the user asks.
 - To show the owner a place, post a note on their open page: `npx github:DuaneNielsen/rehearsal point "<reference>" "<question>"`.
   Do this with any question about a run or scene. Never open a browser window for them.
