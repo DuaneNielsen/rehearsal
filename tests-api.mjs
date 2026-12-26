@@ -2,7 +2,7 @@
 import { findScene, placesOf, promptCases } from './agent.mjs';
 import { loadSim } from './build.mjs';
 import { checkAccount } from './check.mjs';
-import { account, clearAccount, keyFile, readAccount, setAccount } from './key.mjs';
+import { account, accountFile, clearAccount, readAccount, setAccount } from './key.mjs';
 import { claude, currentRuns, DEFAULT_MODEL, loadSettings, readiness, readRuns, runTests, sceneKey, worst } from './runner.mjs';
 import { trackOf } from './results.mjs';
 import { removeAll, vmVersion } from './vm.mjs';
@@ -64,7 +64,7 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
     const { loaded, settings, cases } = await known();
     const kept = readRuns(simPath, loaded.sha256);
     return {
-      model: settings.model || DEFAULT_MODEL, ...(await setup(settings)), keyFile: keyFile(), note, failure,
+      model: settings.model || DEFAULT_MODEL, ...(await setup(settings)), keyFile: accountFile('key'), tokenFile: accountFile('token'), note, failure,
       tests: cases.map((c) => {
         const runs = c.state === 'ready' ? currentRuns(kept[c.scene]) : [];
         return {

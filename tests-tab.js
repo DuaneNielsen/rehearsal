@@ -164,6 +164,7 @@
     if (name) $('claudeNow').textContent += ` ${checkText(c)}`;
     $('claudeOut').hidden = !name || c.from === 'environment';
     $('claudeKeyFile').textContent = data.keyFile;
+    $('claudeTokenFile').textContent = data.tokenFile;
   }
   const claudeKind = () => document.querySelector('[name=claudeKind]:checked').value;
   function drawKind() {

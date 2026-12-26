@@ -99,9 +99,10 @@ new machine, deleted afterwards. The first run builds the agent's image, which t
 `~/.cache/rehearsal` (`--rebuild-image` to refresh it).
 
 - The agent is Claude Code (`claude -p`) with `claude-sonnet-5`; `--model M` changes the model.
-- Press **Configure Claude** on the Test tab and choose your Claude subscription or an API key. The subscription's token, from
-  `claude setup-token`, is kept in memory until the server stops; an API key is kept in
-  `~/.config/rehearsal/anthropic-api-key`, readable only by you. **Sign out** forgets either.
+- Press **Configure Claude** on the Test tab and choose your Claude subscription or an API key. What you save is kept in
+  `~/.config/rehearsal`, readable only by you: the subscription's token, from `claude setup-token`, in
+  `claude-subscription-token`, or an API key in `anthropic-api-key`. The page, the command line and a restarted server
+  all find it. **Sign out** deletes it; if a token or key may have leaked, revoke it where you got it.
   The account is checked when you save it, when you press **Test connection**, and every 30 minutes while the page is open and
   visible. For a subscription a check is one very short message to Haiku, sent by the `claude` on this machine; for an API
   key it is free. From a terminal, set

@@ -695,7 +695,7 @@
     <ol id="claudeToken">
       <li>Open a terminal and run this:<div class="cmd"><code>claude setup-token</code><button type="button" id="claudeCopy">Copy</button></div></li>
       <li>Sign in in the browser window it opens, and approve.</li>
-      <li><label>Copy the token it prints and paste it here:<input type="password" id="claudeTokenText" autocomplete="off" spellcheck="false" placeholder="sk-ant-oat..."></label><span class="sub">Saving sends one very short message to check it works. Kept in memory only: you paste it again after this server restarts.</span></li>
+      <li><label>Copy the token it prints and paste it here:<input type="password" id="claudeTokenText" autocomplete="off" spellcheck="false" placeholder="sk-ant-oat..."></label><span class="sub">Saving sends one very short message to check it works. Kept in <code id="claudeTokenFile"></code>, readable only by you.</span></li>
     </ol>
     <div id="claudeKey" hidden><label>Paste your Anthropic API key:<input type="password" id="claudeKeyText" autocomplete="off" spellcheck="false" placeholder="sk-ant-api..."></label><span class="sub">Kept in <code id="claudeKeyFile"></code>, readable only by you.</span></div>
     <div id="claudeError" role="alert" hidden></div>
