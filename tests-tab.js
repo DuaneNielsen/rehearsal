@@ -26,7 +26,7 @@
   const rank = (r) => [ORDER.indexOf(r.result), -(r.distance ? r.distance.missed : 0), -(r.distance ? r.distance.extra : 0)];
   const worst = (t) => [...t.runs].sort((a, b) => { const [x, y] = [rank(a), rank(b)]; return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; })[0];
   const OLD = 'The sim has changed since this ran';
-  const badge = (state, active, old) => (active ? `<span class="t-st running">running, ${active.done} of ${active.of} done</span>` : `<span class="t-st ${CLASS[state]} ${old ? 'old' : ''}"${old ? ` title="${OLD}"` : tip(state)}>${LABEL[state]}</span>`);
+  const badge = (state, active, old) => (active ? `<span class="t-st running">${active.live.length ? 'running' : 'queued'}${active.of > 1 ? `, ${active.done} of ${active.of} done` : ''}</span>` : `<span class="t-st ${CLASS[state]} ${old ? 'old' : ''}"${old ? ` title="${OLD}"` : tip(state)}>${LABEL[state]}</span>`);
   // Why a test cannot run yet, or nothing.
   const notReady = (t) => (t.state === 'negative' ? 'A negative test, checked by replay' : t.state === 'needs a spec' ? 'Nobody has written down what this scene needs' : t.state === 'requires fixtures' ? `No set-up code yet for ${t.missing.join(', ')}` : '');
   const about = (r) => [LABEL[r.result], r.model, `${r.started.slice(0, 16).replace('T', ' ')} UTC`, r.costUsd && `$${r.costUsd.toFixed(2)}`, r.distance && `${r.distance.made} of ${r.distance.scripted} on script, ${r.distance.missed} never called, ${r.distance.extra} extra`].filter(Boolean).join(' · ');
@@ -67,7 +67,7 @@
   const spanOf = (l) => (l.on ? 1 : l.extra ? l.extra + (l.back ? 1 : 0) : l.skip);
   const lengthOf = (track) => legsOf(track).reduce((sum, l) => sum + spanOf(l), 0);
   function pathHTML(run, { width, length = lengthOf(run.track), label, names }) {
-    const legs = legsOf(run.track);
+    const legs = legsOf(run.live ? run.track.filter(([kind]) => kind !== 'not reached') : run.track); // what has happened so far
     const r1 = (x) => Math.round(x * 10) / 10;
     const unit = Math.min(28, (width - 32) / Math.max(1, length)); // one call
     const [top, low] = [14, 32];
@@ -104,7 +104,7 @@
       x = end;
     }
     const there = !legs.length || legs.at(-1).back;
-    out += `<circle data-go="${there ? 'end' : 'stopped'}" class="goal ${there ? 'on' : 'off'}" cx="${r1(x + 9)}" cy="${top}" r="6.5"><title>${there ? 'Got to the end' : 'Never got to the end'}</title></circle><path class="tick" d="M${there ? `${r1(x + 6)} ${top}l2.2 2.4 3.8 -4.8` : `${r1(x + 6.4)} ${top - 2.6}l5.2 5.2m0-5.2l-5.2 5.2`}"/>`;
+    out += run.live ? `<circle class="now" cx="${r1(x + 6)}" cy="${top}" r="4"><title>Running now</title></circle>` : `<circle data-go="${there ? 'end' : 'stopped'}" class="goal ${there ? 'on' : 'off'}" cx="${r1(x + 9)}" cy="${top}" r="6.5"><title>${there ? 'Got to the end' : 'Never got to the end'}</title></circle><path class="tick" d="M${there ? `${r1(x + 6)} ${top}l2.2 2.4 3.8 -4.8` : `${r1(x + 6.4)} ${top - 2.6}l5.2 5.2m0-5.2l-5.2 5.2`}"/>`;
     return `<svg class="path" viewBox="0 0 ${width} ${legs.some((l) => l.extra) ? low + 16 : legs.some((l) => l.skip) ? top + 20 : top + 10}" style="max-width:${width}px" role="img" aria-label="${esc(label)}"><circle class="from" cx="8" cy="${top}" r="3.5"/>${out}${hits}</svg>`;
   }
 
@@ -127,6 +127,12 @@
     return `${path}<div class="sums">${parts.join('')}</div>`;
   }
 
+  // Where the Run button was, while the test runs or waits its turn. A running one opens to be watched.
+  const going = (t) => t.active?.live[0];
+  const marker = (t) => (going(t)
+    ? `<button type="button" class="run1 going" data-watch="${t.key}/${going(t).id}" title="Watch this run"><i></i>Running</button>`
+    : '<span class="run1 queued" title="Waiting for a machine">Queued</span>');
+
   function drawTable() {
     const count = (f) => data.tests.filter((t) => inFilter(t, f)).length;
     $('testTally').innerHTML = FILTERS.filter(([k]) => k === 'all' || k === filter || count(k)).map(([k, label]) => `<button type="button" data-filter="${k}"${tip(k)} class="${filter === k ? 'on' : ''}">${label} <b>${count(k)}</b></button>`).join('');
@@ -135,7 +141,7 @@
       const head = t.group === group ? '' : `<tr class="grp"><td colspan="4">${esc(t.group)}</td></tr>`;
       group = t.group;
       const why = t.active ? 'Already running' : notReady(t) || (!needsClaude() && data.problem) || '';
-      return `${head}<tr class="test has" data-test="${t.key}"><td><button type="button" class="name">${esc(t.title)}</button></td><td>${badge(t.state, t.active, t.stale)}</td><td class="went">${went(t)}</td><td><button type="button" class="run1" data-run-test="${t.key}" ${why ? `disabled title="${esc(why)}"` : ''}>Run</button></td></tr>`;
+      return `${head}<tr class="test has" data-test="${t.key}"><td><button type="button" class="name">${esc(t.title)}</button></td><td>${badge(t.state, t.active, t.stale)}</td><td class="went">${went(t)}</td><td>${t.active ? marker(t) : `<button type="button" class="run1" data-run-test="${t.key}" ${why ? `disabled title="${esc(why)}"` : ''}>Run</button>`}</td></tr>`;
     }).join('') || '<tr><td colspan="4" class="sub">No tests here yet.</td></tr>';
     drawBar();
   }
@@ -206,6 +212,10 @@
     if (!$('testModel').value && document.activeElement !== $('testModel')) $('testModel').value = data.model;
     $('testAll').disabled = !ready.length || Boolean(data.problem && !needsClaude());
     $('testStop').hidden = !busy;
+    const under = data.tests.reduce((n, t) => n + (t.active?.live.length || 0), 0);
+    const waiting = data.tests.filter((t) => t.active && !t.active.live.length).length;
+    $('testBusy').hidden = !busy;
+    $('testBusy').textContent = [under && `${under} running`, waiting && `${waiting} queued`].filter(Boolean).join(', ') || 'starting…';
     const runs = Number($('testRuns').value);
     const note = trouble ? esc(trouble)
       : asked ? `<span>This starts ${ready.length * runs} agent run${ready.length * runs === 1 ? '' : 's'} (${ready.length} test${ready.length === 1 ? '' : 's'}, ${runs} each) with ${esc($('testModel').value)}, on your account. A run that leaves the script is then asked what got in its way, which is two more messages.</span><button type="button" class="primary" id="testAllYes">Start them</button><button type="button" id="testAllNo">Cancel</button>`
@@ -217,7 +227,7 @@
   // Agents write light markdown; bold and code are all that is drawn.
   const rich = (s) => esc(String(s).trim()).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`\n]+)`/g, '<code>$1</code>');
   // A call is one of three things, all drawn alike. Refused, or made in another place, is a note on a call the script has.
-  const KIND = { made: '✓ on script', extra: '+ extra', never: '✕ never called' };
+  const KIND = { made: '✓ on script', extra: '+ extra', never: '✕ never called', pending: '… to come' };
   const kindOf = (r) => (r.kind === 'extra' ? 'extra' : r.kind === 'missed' || r.kind === 'not reached' ? 'never' : 'made');
 
   // Only a new run can be asked: the machine this one ran on is gone.
@@ -304,7 +314,7 @@
         if (r.kind === 'hook') { out += said('k-hook', `${r.event} hook`, `${i} ${k}`, r.text); return; }
         if (r.kind !== 'extra' && !r.script) return; // the other end of a call made in another place, which has its line where the script has it
         const placed = here.filter(({ p }) => p.u === u);
-        const kind = kindOf(r);
+        const kind = shown.live && r.kind === 'not reached' ? 'pending' : kindOf(r);
         const c = r.agent || r.script;
         const notes = [r.kind === 'failed' && 'refused', r.kind === 'moved' && 'in another place', r.argsDiffer && `other ${r.argsDiffer.join(', ')}`].filter(Boolean).join(', ');
         const same = (x) => x.script && steps.at.has(x.step) && steps.at.get(x.step).tool === x.script.tool; // not when the sim has changed since
@@ -374,7 +384,9 @@
   async function drawFlow(key, id) {
     const t = data.tests.find((x) => x.key === key);
     if (!t) { location.hash = '#test'; return; }
-    const pick = t.runs.find((r) => r.id === id) || (has(t) ? worst(t) : null);
+    // One under way is watched: the one asked for, or with none asked for the first.
+    const live = t.active?.live.find((r) => r.id === id) || (!id && going(t)) || null;
+    const pick = live || t.runs.find((r) => r.id === id) || (has(t) ? worst(t) : null);
     $('testTitle').textContent = t.title;
     $('testTitle').title = 'Show the scenario';
     $('testNeeds').hidden = t.state !== 'needs a spec' && !t.needs.length;
@@ -385,14 +397,14 @@
     if (!pick) $('testNeeds').open = true;
     else if (flat) $('testNeeds').open = false;
     const toRed = Boolean(pick && pick.places && pick.places.length); // the result is then the way to where it left
-    $('testState').innerHTML = t.active || (pick && !toRed) || t.state === 'negative' ? badge(pick ? pick.result : t.state, t.active) : '';
+    $('testState').innerHTML = t.active || (pick && !toRed) || t.state === 'negative' ? badge(pick && !live ? pick.result : t.state, t.active) : '';
     $('testRun1').disabled = !canRun(t) || Boolean(t.active) || Boolean(data.problem && !needsClaude());
     $('testRun1').dataset.runTest = t.key;
     $('testToDiv').hidden = !toRed;
     $('testToDiv').textContent = pick ? LABEL[pick.result] : '';
     $('testToDiv').className = pick ? CLASS[pick.result] : '';
     $('testToScene').hidden = false;
-    $('testCopy').hidden = !pick;
+    $('testCopy').hidden = !pick || Boolean(live);
     $('testError').hidden = !(pick && pick.error);
     $('testError').textContent = pick && pick.error ? `This run could not finish, so it says nothing about the script. ${pick.error}` : '';
     $('testScroll').hidden = false;
@@ -404,7 +416,10 @@
       $('testLedger').innerHTML = ledger = prompts.map((p) => `<section><div class="row line msg"><div class="kind">${replay.kind('user')}</div><div class="cell"><div class="screen">&gt; ${esc(p)}</div></div></div></section>`).join('');
       return;
     }
-    if (!shown || shown.id !== pick.id) {
+    // A run under way, or one that was when last drawn, is read again every time.
+    const box = $('testScroll');
+    const atEnd = shown?.live && shown.id === pick.id && box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    if (!shown || shown.id !== pick.id || shown.live) {
       const res = await fetch(`/api/tests/runs/${t.key}/${pick.id}`);
       const full = await res.json();
       if (route()[1] !== key) return; // moved on while it loaded
@@ -412,11 +427,18 @@
       shown = full;
     }
     // Every run of the test, one under the other and to one scale.
-    const length = Math.max(1, ...t.runs.filter((r) => r.track).map((r) => lengthOf(r.track)));
+    const lanes = [...t.runs, ...(t.active?.live || []).map((r) => (r.id === shown.id && shown.live ? shown : { ...r, live: true }))];
+    const length = Math.max(1, ...lanes.filter((r) => r.track).map((r) => lengthOf(r.track)));
     const names = shown.flow && shown.flow.flatMap((x) => x.rows).filter((r) => r.kind === 'extra' || r.script).map((r) => (r.agent || r.script).tool);
-    $('testPaths').innerHTML = t.runs.map((r, i) => `<div class="lane ${r === pick ? 'on' : ''}" data-pick="${r.id}"><button type="button" title="${esc(about(r))}">Run ${i + 1}</button>${r.track ? pathHTML(r, { width: 1000, length, label: about(r), ...(r === pick ? { names } : {}) }) : `<span class="sub">${LABEL[r.result]}</span>`}</div>`).join('');
+    $('testPaths').innerHTML = lanes.map((r, i) => {
+      const on = r.id === pick.id;
+      const says = r.live ? 'Running now' : about(r);
+      const path = r.track?.length ? pathHTML(r, { width: 1000, length, label: says, ...(on ? { names } : {}) }) : `<span class="sub">${r.live ? 'Waiting for its first call…' : LABEL[r.result]}</span>`;
+      return `<div class="lane ${on ? 'on' : ''}" data-pick="${r.id}"><button type="button" title="${esc(says)}">${r.live ? '<i class="pulse"></i>Running' : `Run ${i + 1}`}</button>${path}</div>`;
+    }).join('');
     if (shown.flow) drawLedger(); else $('testLedger').innerHTML = ledger = '';
-    if (drawn !== shown.id || want !== null) { drawn = shown.id; goTo(want ?? 'left'); }
+    // A run being watched keeps to its latest line, unless the reader has scrolled back.
+    if (shown.live) { if (atEnd || drawn !== shown.id) { drawn = shown.id; goTo('end'); } } else if (drawn !== shown.id || want !== null) { drawn = shown.id; goTo(want ?? 'left'); }
     want = null;
     setLane();
   }
@@ -425,6 +447,7 @@
   function draw() {
     const [view, key, id] = route();
     if (data) drawClaude();
+    if (data) $('tabTest').classList.toggle('busy', data.tests.some((t) => t.active));
     if (view !== 'test' || !data) return;
     $('testTable').hidden = Boolean(key);
     $('testFlow').hidden = !key;
@@ -458,6 +481,7 @@
     const on = (sel) => e.target.closest(sel);
     let x;
     if ((x = on('[data-filter]'))) { filter = x.dataset.filter; drawTable(); return; }
+    if ((x = on('[data-watch]'))) { location.hash = `#test/${x.dataset.watch}`; return; }
     if ((x = on('[data-run-test]'))) { if (needsClaude()) openClaude(); else if (!x.disabled) start([data.tests.find((t) => t.key === x.dataset.runTest)]); return; }
     if (on('#testAll')) { if (needsClaude()) { openClaude(); return; } asked = true; drawBar(); return; }
     if (on('#testAllYes')) { start(data.tests.filter((t) => canRun(t) && !t.active)); return; }

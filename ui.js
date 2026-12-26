@@ -2398,7 +2398,7 @@
     }
     $('tabProtocol').className = protocol ? 'tab on' : 'tab';
     $('tabTest').hidden = !isLive;
-    $('tabTest').className = test ? 'tab on' : 'tab';
+    $('tabTest').classList.toggle('on', Boolean(test));
     $('viewTest').hidden = !test;
     $('viewIntent').hidden = !intent;
     $('viewTools').hidden = !tools;
