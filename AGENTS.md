@@ -17,3 +17,5 @@ Work with it through the CLI; nothing needs installing or configuring.
 | open the page | `rehearsal serve <sim.js>` |
 
 `rehearsal test` runs a real agent in small VMs and spends model usage: run it only when the user asks.
+- To show the owner a place, post a note on their open page: `npx github:DuaneNielsen/rehearsal point "<reference>" "<question>"`.
+  Do this with any question about a run or scene. Never open a browser window for them.

@@ -1,6 +1,7 @@
 // What "rehearsal help" prints: the menu, and a page for each command.
 const PAGES = {
   ls: ['Find a sim', 'the sims being served and the ones served before', 'rehearsal ls [folder]', ['With a folder, lists the *.sim.js files in it.']],
+  point: ['Find a sim', "a note on the owner's open page, with a button to the place", 'rehearsal point <page link | reference> "<note>" [step]', ['The way to show the owner what you mean: they press it when they want to, and no window is opened.', 'A reference is <sim>#test/<key>[/<run>[/<place>|/c<call>]]; a link with ?scene= goes to a replay scene, at [step] if given.'], ['rehearsal point "mail-1a2b3c#test/bbd197051b0b" "Is the script right here?"']],
   show: ['Find a sim', 'one scene: script, review and test runs', 'rehearsal show <page link | sim.js> [scene]', ['A page link is the address bar of a served page; quote it.', 'What the copy button on a test run gives (<sim>#test/<key>/<run>, and /<n> for one place it left the script) shows just that.', 'A scene is its key, path, id or title. Without one, lists the scenes.'], ['rehearsal show "http://127.0.0.1:4180/?sim=mail-1a2b3c#test/bbd197051b0b"', 'rehearsal show mail.sim.js "Archive the invoice"']],
   text: ['Find a sim', 'every scenario as a plain transcript, then the check', 'rehearsal text <sim.js>'],
   serve: ['Open the page', 'the live page; Load in its header opens another sim', 'rehearsal serve <sim.js> [--port 4173] [--host 127.0.0.1]', ['The page reloads when the sim file changes.', 'Load is offered to this machine only.']],

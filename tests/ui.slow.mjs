@@ -1347,6 +1347,8 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     await waitFor(() => evaluate("document.getElementById('testNeeds').textContent.includes('Its lid')"), 'the fixture spec');
     assert.match(await text('#testNeeds'), /box ✓ built.*lid to build/);
     assert.equal(await evaluate("document.getElementById('testRun1').disabled"), true);
+    // Never run, the page still shows what would be asked and the way to the scene.
+    assert.equal(await evaluate("!document.getElementById('testToScene').hidden && document.querySelectorAll('#testLedger .msg .screen').length > 0"), true);
     await click('#testBack');
     await waitFor(() => evaluate("!document.getElementById('testTable').hidden"), 'the table again');
     await evaluate("document.getElementById('testRuns').value = '1'");
@@ -1474,6 +1476,20 @@ test('the Test tab: what can run, a run beside the script at the place it left i
     assert.match(await evaluate('window.__copied'), /^rehearsal show \S+#test\/[0-9a-f]{12}\/[\w-]+$/);
     await click('#testLedger [data-copy-place]');
     assert.match(await evaluate('window.__copied'), /^rehearsal show \S+#test\/[0-9a-f]{12}\/[\w-]+\/1$/);
+    // A note posted by an agent waits in the bubble; its button goes to the place, and Dismiss removes it.
+    const [, scene, run] = (await evaluate('window.__copied')).match(/#test\/([0-9a-f]+)\/([\w-]+)/);
+    const posted = await fetch(`${srv.url}/api/point`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ note: 'Look <here>', scene, run, spot: '1' }) });
+    assert.equal(posted.status, 200);
+    await waitFor(() => evaluate("!document.getElementById('bubble').hidden"), 'the bubble');
+    await evaluate("location.hash = '#test'");
+    await click('#bubbleBtn');
+    assert.equal(await evaluate("document.querySelector('.said-note p').textContent"), 'Look <here>');
+    await click('[data-note-go]');
+    await waitFor(() => has('#testLedger .place.flash'), 'the place it points at');
+    assert.equal(await evaluate('location.hash'), `#test/${scene}/${run}/1`);
+    await click('#bubbleBtn');
+    await click('[data-note-done]');
+    assert.equal(await evaluate("document.getElementById('bubble').hidden"), true);
     // Nothing on the page scrolls by itself inside the part that scrolls: no box is capped in height there.
     assert.deepEqual(await evaluate("[...document.querySelectorAll('#testScroll *, #scroller *')].filter((e) => /(auto|scroll)/.test(getComputedStyle(e).overflowY) && getComputedStyle(e).maxHeight !== 'none').map((e) => e.className)"), []);
     // The title of the test opens its whole scenario, with the scene it ends on marked.

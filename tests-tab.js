@@ -14,7 +14,9 @@
   let filter = 'all'; // every test, so one that has not run is never hidden without anyone asking
   let shown = null; // the run on screen, in full
   let drawn = ''; // which run the ledger holds, so a refresh does not scroll it
-  let want = null; // where on the run to go once it is drawn: a call by its number, or 'left' or 'stopped'
+  // #test/<key>/<run>/<spot>: a place it left the script (2), or a call by its number (c12).
+  const spot = () => { const s = location.hash.split('/')[3]; return !s ? null : s.startsWith('c') ? Number(s.slice(1)) - 1 : `spot ${s}`; };
+  let want = spot(); // where on the run to go once it is drawn: a call by its number, or 'left' or 'stopped'
   let asked = false; // Run all was pressed once: say what it starts
   let trouble = null; // a request that failed
 
@@ -352,6 +354,11 @@
     const ledger = $('testLedger');
     for (const b of ledger.querySelectorAll('.hit-now')) b.classList.remove('hit-now');
     if (where === 'end') { scrollTo(null); $('testScroll').scrollTop = $('testScroll').scrollHeight; return; }
+    if (typeof where === 'string' && where.startsWith('spot ')) {
+      const el = ledger.querySelector(`[data-copy-place="${where.slice(5) - 1}"]`)?.closest('.place');
+      if (el) { el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2000); scrollTo(el); }
+      return;
+    }
     if (typeof where === 'string') { scrollTo(where.startsWith('at ') ? ledger.querySelector(`[data-at="${where.slice(3)}"]`) : ledger.querySelector(`[data-place=${where}]`) || [...ledger.querySelectorAll('[data-place]')].at(where === 'stopped' ? -1 : 0)); return; }
     const call = ledger.querySelector(`[data-n="${where}"]`);
     if (!call) return;
@@ -383,12 +390,19 @@
     $('testToDiv').hidden = !toRed;
     $('testToDiv').textContent = pick ? LABEL[pick.result] : '';
     $('testToDiv').className = pick ? CLASS[pick.result] : '';
-    $('testToScene').hidden = !pick;
+    $('testToScene').hidden = false;
     $('testCopy').hidden = !pick;
     $('testError').hidden = !(pick && pick.error);
     $('testError').textContent = pick && pick.error ? `This run could not finish, so it says nothing about the script. ${pick.error}` : '';
-    $('testScroll').hidden = !pick;
-    if (!pick) { shown = null; drawn = ''; $('testLedger').innerHTML = ledger = ''; return; }
+    $('testScroll').hidden = false;
+    if (!pick) { // never run: what it would be asked
+      shown = null;
+      drawn = '';
+      $('testPaths').innerHTML = '';
+      const prompts = replay.scenario(t.scene)?.scenes.flatMap((c) => c.prompts) || [];
+      $('testLedger').innerHTML = ledger = prompts.map((p) => `<section><div class="row line msg"><div class="kind">${replay.kind('user')}</div><div class="cell"><div class="screen">&gt; ${esc(p)}</div></div></div></section>`).join('');
+      return;
+    }
     if (!shown || shown.id !== pick.id) {
       const res = await fetch(`/api/tests/runs/${t.key}/${pick.id}`);
       const full = await res.json();
@@ -451,7 +465,11 @@
     if (on('#testBack')) { location.hash = '#test'; return; }
     if (on('#testTitle')) { showScenario(); return; }
     if (on('#testToDiv')) { goTo('left'); return; }
-    if (on('#testToScene')) { if (shown) replay.show(shown.scene, shown.finding, `${route()[1]}/${shown.id}`); return; }
+    if (on('#testToScene')) {
+      const t = data.tests.find((x) => x.key === route()[1]);
+      if (shown) replay.show(shown.scene, shown.finding, `${route()[1]}/${shown.id}`); else if (t) replay.show(t.scene, null, t.key);
+      return;
+    }
     if ((x = on('.path [data-u], .path [data-go]'))) {
       want = x.dataset.go || Number(x.dataset.u);
       const run = on('[data-pick]');
@@ -488,7 +506,7 @@
     configure({ kind, value: $(kind === 'token' ? 'claudeTokenText' : 'claudeKeyText').value });
   });
   $('testRuns').addEventListener('change', () => { if (data) drawBar(); });
-  window.addEventListener('hashchange', draw);
+  window.addEventListener('hashchange', () => { want = spot() ?? want; draw(); });
   window.rehearsalTests = { load, redraw: () => { if (shown && drawn) draw(); }, needsOf: (scene) => { const t = data && data.tests.find((x) => x.scene === scene); return t && t.needs.length ? t.needs : null; } };
   load().then(beat);
 })();
