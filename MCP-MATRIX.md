@@ -34,8 +34,8 @@ What `projects/rehearsal` supports today against MCP spec revision **2026-07-28*
 - **Harness** — the engine's support entry for the row's `MCP_FEATURES` key, as five letters for
   `claude-code` / `codex` / `gemini-cli` / `antigravity` / `copilot`: `y` yes, `p` partial, `n`
   no, `u` unknown. A row split into parts gives each part (e.g. `form` / `url`). Conditions
-  (interactive mode only, a minimum version, a surface, an opt-in) are in the row notes. `gemini-cli` entries are all sourced to vendor docs read 2026-11-27 or an
-  explicit `u` (the vendor page is silent). `codex` entries were rechecked on 2026-12-26 against OpenAI's docs, changelog and source (tag rust-v0.180.0); those read from source say so in their note. `claude-code` entries were rechecked on 2026-12-26. An entry with no source is unverified elsewhere; most `u` values are "the vendor docs do not mention it".
+  (interactive mode only, a minimum version, a surface, an opt-in) are in the row notes. `gemini-cli` entries were rechecked on 2026-12-26 against Google's docs and code (tag v0.74.1); those read from
+  source say so in their note, and `u` there means no statement or implementation was found. `codex` entries were rechecked on 2026-12-26 against OpenAI's docs, changelog and source (tag rust-v0.180.0); those read from source say so in their note. `claude-code` entries were rechecked on 2026-12-26. An entry with no source is unverified elsewhere; most `u` values are "the vendor docs do not mention it".
 - **Status** — `supported`: the engine models it and `mcp.mjs` conforms where it applies;
   `partial`: one of them covers some of it; `missing`: neither does; `n-a`: does not apply.
 
@@ -43,23 +43,23 @@ What `projects/rehearsal` supports today against MCP spec revision **2026-07-28*
 
 | # | Standard | Spec status | Methods / notifications | Engine | mcp.mjs | Harness (cc/cx/gm/ag/cp) | Status | Gap |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Stateless core, `server/discover`, per-request `_meta` | core | `server/discover`; `_meta` `io.modelcontextprotocol/*`; `resultType` | `def.mcp`, `connect()`: discover, `-32022` retry, dual-era fallback | dual-era discover + `_meta`; `initialize` fallback | `CORE` p/p/u/u/u | supported | client era unsourced except cc |
+| 1 | Stateless core, `server/discover`, per-request `_meta` | core | `server/discover`; `_meta` `io.modelcontextprotocol/*`; `resultType` | `def.mcp`, `connect()`: discover, `-32022` retry, dual-era fallback | dual-era discover + `_meta`; `initialize` fallback | `CORE` p/p/n/u/u | supported | client era unsourced except cc |
 | 2 | Transports: stdio, Streamable HTTP | core (HTTP+SSE deprecated) | NDJSON stdio; HTTP POST + `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, `Mcp-Param-*` | `transport()`: stdio, HTTP headers + validation, SSE 405 | stdio; opt-in `--http` POST `/mcp`: headers + Origin validated, JSON replies, GET/DELETE 405 | stdio y/y/y/y/y; http y/y/y/y/y; sse y/u/y/n/p | supported | `mcp.mjs` replies JSON only (no SSE stream); engine lacks `Mcp-Name` on `resources/read` |
 | 3 | Authorization | core, optional, HTTP only; DCR deprecated; 2 auth extensions | OAuth 2.1, RFC 9728 PRM, RFC 8707, RFC 9207 `iss`, CIMD | `authorize()`: 401, PRM, consent, scopes, step-up; opt-in `extension` (client-credentials, enterprise-managed); `expired` + `refreshToken` refresh | n-a (stdio; loopback HTTP, no auth) | `AUTH` y/y/y/y/y | supported | no vendor documents the extensions (client matrix empty); DCR only a flag |
 | 4 | Tools | core | `tools/list`, `tools/call`, `notifications/tools/list_changed` | `call`, `listTools`: content types, `outputSchema`, annotations | list + call, `isError`, `-32602` | `TOOLS` y/y/y/y/y | supported | no `inputSchema` arg validation |
 | 5 | Resources | core | `resources/list`, `resources/read`, `resources/templates/list`, `notifications/resources/{list_changed,updated}` | `listResources`, `readResource`, templates, `watchResources` | list + read of one URI, empty templates | `RESOURCES` y/y/y/u/p | supported | no `icons`/`size`, no `https://` |
 | 6 | Prompts | core | `prompts/list`, `prompts/get`, `notifications/prompts/list_changed` | `prompts`, `prompt` (+ `input_required` on `mrtrLoop`), `listPrompts` (paged) | n-a (no prompts) | `PROMPTS` y/u/y/u/p | supported | list change has no agent effect (row 10) |
 | 7 | Argument completion | core | `completion/complete` | `complete()`, `def.completions`, 100 cap | n-a (nothing to complete) | `COMPLETION` u/u/u/u/u | supported | no harness documents it |
-| 8 | Pagination and list caching | core | `cursor`/`nextCursor`; `ttlMs`, `cacheScope` | `*Config` paging on tools/prompts/resources/skills | one page, `ttlMs` + `cacheScope` | `PAGINATION` y/y/u/u/u | supported | no per-authorization lists; cc and cx sourced |
-| 9 | Progress and cancellation | core | `notifications/progress`, `notifications/cancelled` | `progressCall()`: progress, interrupt, rate limit, overlap, cancel race | n-a (no long calls) | progress y/u/u/u/u; cancel p/y/u/u/u | supported | server-sent `notifications/cancelled` ending a listen; cx progress (logged only) not modelled |
-| 10 | `subscriptions/listen` and list-changed | core | `subscriptions/listen`, `notifications/subscriptions/acknowledged` | `listen`, `listChanged` (opt-in `refetch`), `resourceUpdated`, `endListen` | none (static lists) | list_changed y/p/u/u/u; listen u/u/u/u/u | partial | `mcp.mjs` opens no stream; harness `listen` support unknown |
-| 11 | Multi round-trip requests | core | `InputRequiredResult`, `inputRequests`, `inputResponses`, `requestState` | `mrtr`, `readResource`, `prompt` + `ctx.inputRequired` on `mrtrLoop` | n-a | `MRTR` u/y/u/u/u | supported | only cx, read from source |
-| 12 | Elicitation (form, URL) | core client feature | `elicitation/create` inside `inputRequests` | `elicit` (form, URL), multi-round via `mrtr` | n-a | form y/y/u/u/y; url y/y/u/u/y | supported | gm/ag undocumented; cx interactive only, read from source |
+| 8 | Pagination and list caching | core | `cursor`/`nextCursor`; `ttlMs`, `cacheScope` | `*Config` paging on tools/prompts/resources/skills | one page, `ttlMs` + `cacheScope` | `PAGINATION` y/y/p/u/u | supported | no per-authorization lists; cc and cx sourced |
+| 9 | Progress and cancellation | core | `notifications/progress`, `notifications/cancelled` | `progressCall()`: progress, interrupt, rate limit, overlap, cancel race | n-a (no long calls) | progress y/u/y/u/u; cancel p/y/u/u/u | supported | server-sent `notifications/cancelled` ending a listen; cx progress (logged only) not modelled |
+| 10 | `subscriptions/listen` and list-changed | core | `subscriptions/listen`, `notifications/subscriptions/acknowledged` | `listen`, `listChanged` (opt-in `refetch`), `resourceUpdated`, `endListen` | none (static lists) | list_changed y/p/y/u/u; listen u/u/u/u/u | partial | `mcp.mjs` opens no stream; harness `listen` support unknown |
+| 11 | Multi round-trip requests | core | `InputRequiredResult`, `inputRequests`, `inputResponses`, `requestState` | `mrtr`, `readResource`, `prompt` + `ctx.inputRequired` on `mrtrLoop` | n-a | `MRTR` u/y/n/u/u | supported | only cx, read from source |
+| 12 | Elicitation (form, URL) | core client feature | `elicitation/create` inside `inputRequests` | `elicit` (form, URL), multi-round via `mrtr` | n-a | form y/y/n/u/y; url y/y/n/u/y | supported | ag undocumented; gm does not declare it, read from source; cx interactive only, read from source |
 | 13 | Error codes | core | `-32020`, `-32021`, `-32022`, `-32602`, `-32601`, `isError` | `MCP_ERRORS`, `rpcFail`, `apiSpec().errors` | `-32601`/`-32602`/`-32022`/`-32700` | `ERRORS` p/u/u/u/u | supported | only cc documents `isError` results |
-| 14 | Deprecated: roots, sampling, logging | deprecated (+ removed methods) | `roots/list`, `sampling/createMessage`, `notifications/message` | `mrtr`, `logCall`, `removed`; `analyze().deprecations` | removed `ping` refused on modern | roots y/n/u/u/y; sampling u/n/u/u/y; logging u/u/u/u/u | partial | none known in the sim; roots/sampling/logging harness support mostly unknown |
-| 15 | Tasks extension | extension `io.modelcontextprotocol/tasks` | `tasks/get`, `tasks/update`, `tasks/cancel`, `notifications/tasks` | `async` tool + `task*` steps: poll, input, fail, cancel | n-a (no long tools) | `TASKS` y/y/u/u/u | supported | no `notifications/tasks`; cx in-turn polling not modelled |
+| 14 | Deprecated: roots, sampling, logging | deprecated (+ removed methods) | `roots/list`, `sampling/createMessage`, `notifications/message` | `mrtr`, `logCall`, `removed`; `analyze().deprecations` | removed `ping` refused on modern | roots y/n/y/u/y; sampling u/n/n/u/y; logging u/u/u/u/u | partial | none known in the sim; roots/sampling/logging harness support mostly unknown |
+| 15 | Tasks extension | extension `io.modelcontextprotocol/tasks` | `tasks/get`, `tasks/update`, `tasks/cancel`, `notifications/tasks` | `async` tool + `task*` steps: poll, input, fail, cancel | n-a (no long tools) | `TASKS` y/y/n/u/u | supported | no `notifications/tasks`; cx in-turn polling not modelled |
 | 16 | Skills over MCP | extension `io.modelcontextprotocol/skills` | `skills/list`, `skills/get`, `resources/read`, `resources/directory/read` | `skills*` steps: manifest, digest, approval | n-a (serves no skills) | `SKILLS` p/u/u/u/u | supported | no host prompting-mode model |
-| 17 | MCP Apps | extension `io.modelcontextprotocol/ui` | `_meta.ui.resourceUri` → `ui://`; `ui/*` over postMessage | `app()`, `tool.ui`, `uiResources`, `ui/*` bridge | n-a (no `ui://`) | `APPS` n/u/u/y/p | partial | `size-changed`; HTML not run |
+| 17 | MCP Apps | extension `io.modelcontextprotocol/ui` | `_meta.ui.resourceUri` → `ui://`; `ui/*` over postMessage | `app()`, `tool.ui`, `uiResources`, `ui/*` bridge | n-a (no `ui://`) | `APPS` n/u/n/y/p | partial | `size-changed`; HTML not run |
 | 18 | Events (extra row) | extension `io.modelcontextprotocol/events` (Beta) | `events/list`, `events/poll`, `events/stream`, `events/subscribe` | `events` + `subscribe` + `push` + `eventsList` + `eventsPoll` + `eventsStream` | none | channels p/u/u/u/u | partial | cc MCP events (beta) not modelled; no `events/error`, `terminated`, `truncated`; no webhook (server-to-server, out of scope) |
 
 **Supported (14):** 1 Stateless core, 2 Transports, 3 Authorization, 4 Tools, 5 Resources, 6 Prompts,
@@ -194,12 +194,12 @@ At the first audit (`c7e6c6487`) it was missing 11, partial 7, supported 0.
   `endListen()` model the stream, the acknowledgement, the subscription id and the re-list on
   change; `def.mcp.subscriptions` declares what the server offers. Harness flags: the
   `list_changed` part is Claude Code `yes` (interactive); the `listen_rpc` part that gates these
-  steps is declared by no adapter, so it is unknown everywhere (the table's `listen` value). `listChanged(what, { refetch: true })` also shows the agent's side: the client re-lists
+  steps is declared only by Gemini CLI (`no`: its pinned SDK stops at 2025-11-25), so it is unknown elsewhere (the table's `listen` value is the event-push part). `listChanged(what, { refetch: true })` also shows the agent's side: the client re-lists
   (`tools/list`, `prompts/list` or `resources/list` on the wire in `ev.refetch`), `ev.agentTools` is the
   tool set the agent holds afterwards (tools with `enabled(state)` come and go), and `refetch.stale`
   is true where the harness does not refresh that list (`list_changed` `no`, or `partial` for prompts and
   resources, e.g. `claude -p` refreshes only tools); an unknown harness shows the refetch with a caveat.
-  Gap: `mcp.mjs` opens no stream; harness `listen_rpc` support is unknown everywhere.
+  Gap: `mcp.mjs` opens no stream; harness `listen_rpc` support is unknown except Gemini CLI (`no`).
 - **11 MRTR** — Only `tools/call`, `resources/read`, `prompts/get` may return `input_required`.
   `inputRequests` values are limited to `elicitation/create`, `sampling/createMessage`,
   `roots/list`, and only for capabilities the client declared. The retry carries `inputResponses`,
@@ -208,16 +208,16 @@ At the first audit (`c7e6c6487`) it was missing 11, partial 7, supported 0.
   `prompt` step (`prompts/get`, a prompt whose `get()` returns `ctx.inputRequired`, many rounds)
   and the single-round `elicit` step run on it, with the capability and three-method rules, a
   re-ask on missing answers and a client that stops. Tasks' `taskInput` answers through
-  `tasks/update` instead. Every harness is `unknown` (Claude Code documents `input_required` only
-  inside tasks). Gap: none in the engine for the three methods; no harness documents it.
+  `tasks/update` instead. Codex is `yes` and Gemini CLI `no` (both read from source); the others are `unknown` (Claude Code
+  documents `input_required` only inside tasks). Gap: none in the engine for the three methods; no other harness documents it.
 - **12 Elicitation** — Client declares `elicitation` with `form` and/or `url` (empty object = form
   only). Form: flat `requestedSchema` (string, number/integer, boolean, enum, multi-select enum;
   formats `email`, `uri`, `date`, `date-time`), never for secrets. URL: `url` + `message`, for
   sensitive or third-party flows. Actions `accept` / `decline` / `cancel`. **Now:** the `elicit`
   step shows the form or link to the user (not the agent) with schema and secret checks, and the
   `mrtr` step carries elicitation across several rounds. Claude Code is `yes` for both modes in
-  interactive mode; copilot `yes` in the IDE; codex is `yes` for both in interactive mode (read from source); gemini-cli and
-  antigravity are undocumented.
+  interactive mode; copilot `yes` in the IDE; codex is `yes` for both in interactive mode (read from source); gemini-cli is `no` for both (read
+  from source: it declares only the roots capability); antigravity is undocumented.
 - **13 Error codes** — `-32000..-32019` legacy (do not use), `-32020..-32099` MCP-reserved:
   `-32020` HeaderMismatch, `-32021` MissingRequiredClientCapability (`data.requiredCapabilities`),
   `-32022` UnsupportedProtocolVersion (`data.supported`, `data.requested`). Must not emit `-32002`
@@ -286,7 +286,7 @@ At the first audit (`c7e6c6487`) it was missing 11, partial 7, supported 0.
   opt-in with `--channels`, claude.ai or console auth, not on 2026-07-28 connections; also under
   `claude -p`). Claude Code also documents MCP events (public beta, v2.1.345+, opt-in by environment
   variable, 2026-07-28), which the engine does not model; core
-  `subscriptions/listen` uses `listen_rpc`, which no adapter declares. The old `supportsEvents: true`
+  `subscriptions/listen` uses `listen_rpc`, which only Gemini CLI declares (`no`). The old `supportsEvents: true`
   claim for Claude Code that disagreed with the client matrix is gone: the channels entry is now
   sourced and `partial`. Webhook delivery (`events/subscribe`) has the server POST to a client-supplied
   URL, a server-to-server path with no agent session in it, so it stays out of scope. `eventsStream(event, opts)` models `events/stream` (SEP-3415 push): the request,

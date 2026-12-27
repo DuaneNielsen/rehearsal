@@ -506,10 +506,10 @@ test('copilot: a pushed MCP event is not known to wake the agent and warns', () 
 });
 
 // ---- gemini-cli adapter (REHEARSAL-T-HARNESS-GEMINI) -----------------------------------------
-const GEMINI_UNKNOWN = ['CORE', 'ELICITATION.form', 'ELICITATION.url', 'MRTR', 'SUBSCRIPTIONS.list_changed', 'SUBSCRIPTIONS.listen', 'TASKS', 'SKILLS', 'APPS',
-  'PROGRESS.progress', 'PROGRESS.cancellation', 'PAGINATION', 'COMPLETION', 'ERRORS', 'DEPRECATED.roots', 'DEPRECATED.sampling', 'DEPRECATED.logging', 'hooks.async'];
+const GEMINI_UNKNOWN = ['SKILLS', 'PROGRESS.cancellation', 'COMPLETION', 'ERRORS', 'DEPRECATED.logging', 'SUBSCRIPTIONS.listen'];
+const GEMINI_NO = ['CORE', 'ELICITATION.form', 'ELICITATION.url', 'MRTR', 'SUBSCRIPTIONS.listen_rpc', 'TASKS', 'APPS', 'DEPRECATED.sampling', 'hooks.http', 'hooks.async'];
 
-test('gemini-cli: conforms to the contract; undocumented features are unknown with a warning, never yes', () => {
+test('gemini-cli: conforms to the contract; no implementation found stays unknown, and no is sourced', () => {
   const S = loadEngine();
   const h = S.harnesses['gemini-cli'];
   assert.equal(JSON.stringify(S.validateAdapter('gemini-cli', h)), '[]');
@@ -519,12 +519,14 @@ test('gemini-cli: conforms to the contract; undocumented features are unknown wi
     assert.equal(r.status, 'unknown', key);
     assert.ok(r.caveats.some((c) => /support is unknown/.test(c)), key);
   }
-  for (const key of ['TRANSPORT.stdio', 'TRANSPORT.http', 'TRANSPORT.sse', 'TOOLS', 'RESOURCES', 'PROMPTS']) {
-    const r = S.resolveSupport('gemini-cli', key, sel);
-    assert.equal(r.status, 'yes', key);
-    assert.match(r.source, /^https:\/\/geminicli\.com\/docs\//, key);
+  const vendor = /^https:\/\/(geminicli\.com\/docs\/|github\.com\/google-gemini\/gemini-cli\/blob\/v0\.74\.1\/)/;
+  for (const [status, keys] of [['no', GEMINI_NO], ['partial', ['PAGINATION']], ['yes', ['TRANSPORT.stdio', 'TRANSPORT.http', 'TRANSPORT.sse', 'TOOLS', 'RESOURCES', 'PROMPTS', 'SUBSCRIPTIONS.list_changed', 'PROGRESS.progress', 'DEPRECATED.roots']]]) {
+    for (const key of keys) {
+      const r = S.resolveSupport('gemini-cli', key, sel);
+      assert.equal(r.status, status, key);
+      assert.match(r.source, vendor, key);
+    }
   }
-  assert.equal(S.resolveSupport('gemini-cli', 'hooks.http', sel).status, 'no');
 });
 
 test('gemini-cli: MCP auth is yes interactive and partial headless (OAuth needs a browser)', () => {
@@ -535,11 +537,13 @@ test('gemini-cli: MCP auth is yes interactive and partial headless (OAuth needs 
   assert.match(at('headless').caveats[0], /local browser/);
 });
 
-test('gemini-cli: tool names are mcp_{server}_{tool}, cut at 63 characters', () => {
+test('gemini-cli: tool names are mcp_{server}_{tool}, the middle replaced past 63 characters', () => {
   const S = loadEngine();
   const h = S.harnesses['gemini-cli'];
   assert.equal(h.toolName('mail', 'send'), 'mcp_mail_send');
-  assert.equal(h.toolName('m', 'x'.repeat(100)).length, 63);
+  assert.equal(h.toolName('a b', 'ns:send.now'), 'mcp_a_b_ns:send.now');
+  assert.equal(h.toolName('m', 'x'.repeat(57)), `mcp_m_${'x'.repeat(57)}`);
+  assert.equal(h.toolName('m', `${'x'.repeat(70)}_end`), `mcp_m_${'x'.repeat(24)}...${'x'.repeat(26)}_end`);
 });
 
 test('gemini-cli: hook delivery per event and mode', () => {
@@ -558,7 +562,7 @@ test('gemini-cli: hook delivery per event and mode', () => {
   const stopCtx = h.hook('Stop', { context: 'C' });
   assert.equal(stopCtx.agent, null);
   assert.match(stopCtx.warn, /no additionalContext for AfterAgent/);
-  assert.match(h.hook('PostToolUse', { context: 'x' }, { async: true }).warn, /does not document an async hook setting/);
+  assert.match(h.hook('PostToolUse', { context: 'x' }, { async: true }).warn, /runs command hooks synchronously/);
 });
 
 for (const [name, file] of [['mail', 'examples/mail/mail.sim.js'], ['mini-mail', 'examples/mini-mail/mini-mail.sim.js']]) {

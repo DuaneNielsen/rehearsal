@@ -161,13 +161,13 @@ test('Events (subscribe, push) stay a separate mechanism: no subscriptionId, no 
   assert.ok(!JSON.stringify(r.events.filter((e) => e.type === 'push' || e.type === 'event-sub')).includes(SUB));
 });
 
-test('harness support: delivery follows SUBSCRIPTIONS.list_changed, the stream is unknown for every adapter', () => {
+test('harness support: delivery follows SUBSCRIPTIONS.list_changed, the stream is no for gemini-cli and unknown elsewhere', () => {
   const steps = "listen({ toolsListChanged: true }), listChanged('tools')";
   const cc = sim(steps);
   assert.ok(cc.listens[0].caveats.some((c) => /SUBSCRIPTIONS|subscriptions\/listen/i.test(c) && /unknown|undocumented|not documented/i.test(c)), `${cc.listens[0].caveats}`);
   for (const h of Object.keys(cc.S.harnesses)) {
     const sel = cc.S.selectionOf(cc.def, { harness: h });
-    assert.equal(cc.S.resolveSupport(h, 'SUBSCRIPTIONS.listen_rpc', sel).status, 'unknown', h);
+    assert.equal(cc.S.resolveSupport(h, 'SUBSCRIPTIONS.listen_rpc', sel).status, h === 'gemini-cli' ? 'no' : 'unknown', h);
   }
   // claude -p only refreshes the tool list: list_changed is partial there, so the event carries a caveat.
   const headless = sim(steps, { opts: { harness: 'claude-code', mode: 'headless' } });

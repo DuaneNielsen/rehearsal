@@ -555,31 +555,44 @@
       },
     },
     'gemini-cli': (() => {
-      // Facts come from Google's Gemini CLI docs (geminicli.com/docs, read 2026-11-27). The docs
-      // name no Gemini CLI version for any feature, so nothing here carries a minVersion. Where the
-      // docs are silent the entry is 'unknown', never 'yes'.
+      // Rechecked 2026-12-26 against Google's Gemini CLI docs (geminicli.com/docs) and code at tag v0.74.1. 'read from
+      // source' means that code, not the docs, and not a run. Neither names a version for any feature, so nothing
+      // here carries a minVersion. A status is 'yes' or 'no' only where a doc or the code says so; 'no
+      // implementation found' stays 'unknown'.
       const MCP = 'https://geminicli.com/docs/tools/mcp-server/';
-      const HOOKS = 'https://geminicli.com/docs/hooks/reference/';
+      const HOOKS = 'https://geminicli.com/docs/hooks/';
+      const HOOKS_REF = 'https://geminicli.com/docs/hooks/reference/';
       const SKILLS = 'https://geminicli.com/docs/cli/skills/';
-      const silent = (note) => ({ status: 'unknown', source: MCP, note: note || 'the MCP docs do not mention it' });
+      const SRC = 'https://github.com/google-gemini/gemini-cli/blob/v0.74.1/packages/core/';
+      const CLIENT = 'src/tools/mcp-client.ts';
+      const unfound = (note, source = MCP) => ({ status: 'unknown', source, note });
+      const fromSource = (status, file, note) => ({ status, source: SRC + file, note: `read from source: ${note}` });
+      const oldProtocol = () => fromSource('no', 'package.json', 'the pinned MCP SDK (1.32.2) supports protocol versions up to 2025-11-25, and this is a 2026-07-28 feature');
+      const undeclared = (what) => fromSource('no', CLIENT, `the client declares only the roots capability, so not ${what}`);
       const mcp = {
-        CORE: { status: 'unknown', source: MCP, note: 'the docs cite MCP spec 2025-06-18 and do not mention the stateless core or server/discover' },
+        CORE: oldProtocol(),
         TRANSPORT: {
           parts: {
             stdio: { status: 'yes', source: MCP, note: 'command' },
-            http: { status: 'yes', source: MCP, note: 'httpUrl' },
-            sse: { status: 'yes', source: MCP, note: 'url' },
+            http: fromSource('yes', CLIENT, 'url with type "http" (a url with no type tries HTTP first); httpUrl is deprecated, though the MCP docs still use it'),
+            sse: fromSource('yes', CLIENT, 'url with type "sse", or the fallback when a url with no type fails over HTTP; the MCP docs still call url the SSE endpoint'),
           },
         },
-        TOOLS: { status: 'yes', source: MCP, note: 'results reach the model as llmContent and the user as returnDisplay; tools run behind a confirmation prompt unless the server is trusted' },
+        TOOLS: { status: 'yes', source: MCP, note: 'results reach the model as llmContent and the user as returnDisplay; tools run behind a confirmation prompt unless the server is trusted (the code also requires a trusted folder)' },
         RESOURCES: { status: 'yes', source: MCP, note: 'listed in /mcp, referenced as @server://..., read with resources/read' },
         PROMPTS: { status: 'yes', source: MCP, note: 'exposed as slash commands, run with prompts/get' },
-        ELICITATION: { parts: { form: silent(), url: silent() } },
-        MRTR: silent(),
-        SUBSCRIPTIONS: { parts: { list_changed: silent(), listen: silent('the docs describe no server-initiated notifications or event push') } },
-        TASKS: silent(),
-        SKILLS: { status: 'unknown', source: SKILLS, note: 'Agent Skills are local SKILL.md folders activated by the activate_skill tool; the docs do not say whether skills can arrive over MCP' },
-        APPS: silent(),
+        ELICITATION: { parts: { form: undeclared('elicitation'), url: undeclared('elicitation') } },
+        MRTR: oldProtocol(),
+        SUBSCRIPTIONS: {
+          parts: {
+            list_changed: fromSource('yes', CLIENT, 'tool, resource and prompt list_changed notifications each refresh that list'),
+            listen: unfound('no implementation found for inbound event push; the MCP docs describe none'),
+            listen_rpc: oldProtocol(),
+          },
+        },
+        TASKS: undeclared('the tasks extension'),
+        SKILLS: unfound('Agent Skills are local SKILL.md folders activated by the activate_skill tool; the docs do not say whether skills can arrive over MCP, and no implementation was found in the MCP client', SKILLS),
+        APPS: undeclared('the MCP Apps extension'),
         AUTH: {
           status: 'yes',
           conditions: { modes: ['interactive'] },
@@ -587,14 +600,25 @@
           source: MCP,
           note: 'OAuth 2.0 with discovery and dynamic client registration for SSE and HTTP servers, plus custom headers and Google credential providers',
         },
-        PROGRESS: { parts: { progress: silent(), cancellation: silent() } },
-        PAGINATION: silent(),
-        COMPLETION: silent(),
-        ERRORS: silent(),
-        DEPRECATED: { parts: { roots: silent(), sampling: silent(), logging: silent() } },
+        PROGRESS: {
+          parts: {
+            progress: fromSource('yes', CLIENT, 'tool calls carry a progressToken and notifications/progress are shown for the running call'),
+            cancellation: unfound('no implementation found: the tool call passes a timeout and no abort signal to the SDK', SRC + CLIENT),
+          },
+        },
+        PAGINATION: fromSource('partial', CLIENT, 'resources/list follows nextCursor; tools/list and prompts/list are requested once, so only their first page is seen (the engine cannot model that and replays every page)'),
+        COMPLETION: unfound('no implementation found in the MCP client; the MCP docs do not mention it'),
+        ERRORS: unfound('the MCP docs do not mention it'),
+        DEPRECATED: {
+          parts: {
+            roots: fromSource('yes', CLIENT, 'declares roots with listChanged, answers roots/list with the workspace folders and sends notifications/roots/list_changed'),
+            sampling: undeclared('sampling'),
+            logging: unfound('no implementation found: no handler for notifications/message; the MCP docs do not mention it', SRC + CLIENT),
+          },
+        },
       };
-      const noHttp = { status: 'no', source: HOOKS, note: 'only "command" hooks are documented' };
-      const asyncHooks = { status: 'unknown', source: HOOKS, note: 'the hooks reference gives no sync/async setting for command hooks; only PreCompress is documented as asynchronous' };
+      const noHttp = { status: 'no', source: HOOKS_REF, note: 'only "command" hooks are documented' };
+      const asyncHooks = { status: 'no', source: HOOKS, note: 'hooks run synchronously: the CLI waits for all matching hooks before continuing (PreCompress alone is fired asynchronously)' };
       return {
         label: 'Gemini CLI',
         launch: { interactive: 'gemini', headless: 'gemini -p' },
@@ -603,15 +627,19 @@
         surfaces: ['cli', 'ide'],
         defaults: { mode: 'interactive', surface: 'cli', version: null, protocol: null, optIns: [] },
         support: { mcp, hooks: { http: noHttp, async: asyncHooks } },
-        // Fully qualified name mcp_{server}_{tool}, sanitized and cut to 63 characters.
-        toolName: (server, tool) => `mcp_${server}_${tool}`.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 63),
+        // Fully qualified name mcp_{server}_{tool}; past 63 characters the middle is replaced (generateValidName in
+        // src/tools/mcp-tool.ts).
+        toolName: (server, tool) => {
+          const name = `mcp_${server}_${tool}`.replace(/[^A-Za-z0-9_.:-]/g, '_');
+          return name.length > 63 ? `${name.slice(0, 30)}...${name.slice(-30)}` : name;
+        },
         // Sim hook events map onto Gemini's: SessionStart, Stop (AfterAgent), PreToolUse (BeforeTool),
         // PostToolUse (AfterTool), UserPromptSubmit (BeforeAgent). Output: `show` is systemMessage,
         // `context` is hookSpecificOutput.additionalContext, `block` is decision "deny" with a reason.
         hook(event, out, opts = {}) {
           const r = { agent: null, user: out.show || null, warn: null, continues: false, async: false };
           const warn = (w) => { r.warn = [r.warn, w].filter(Boolean).join(' '); };
-          if (opts.async) warn('Gemini CLI documents command hooks that run inline; it does not document an async hook setting, so async delivery needs an external Trigger.');
+          if (opts.async) warn('Gemini CLI runs command hooks synchronously and waits for them, so async delivery needs an external Trigger.');
           if (event === 'Stop') {
             if (out.block) {
               r.agent = `AfterAgent hook feedback:\n${out.block}`;

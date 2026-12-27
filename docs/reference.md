@@ -456,8 +456,15 @@ modelled: Codex keeps a tool call open while it polls an MCP task, and it asks f
 The tool list is refreshed on `list_changed` only with `--enable mcp_tool_list_changed`, so the subscriptions
 example breaks its refresh requirement under `codex` without that opt-in.
 
-Every `gemini-cli` entry is either sourced to the vendor's own docs (read
-2026-11-27) or an explicit `unknown` that cites the page it read. The `examples/` sims pin the Claude Code channel selection in
+The Gemini CLI adapter was checked on 2026-12-26 against the [MCP](https://geminicli.com/docs/tools/mcp-server/) and
+[hooks](https://geminicli.com/docs/hooks/) pages and Google's [source](https://github.com/google-gemini/gemini-cli/tree/v0.74.1/packages/core)
+at 0.74.1. An entry read from the source says `read from source` in its note; none of it was tested against a running
+Gemini CLI. An `unknown` means no statement or implementation was found. Not modelled: Gemini CLI reads only the first
+page of `tools/list` and `prompts/list`, and the engine replays every page. Google's
+[README](https://github.com/google-gemini/gemini-cli/blob/v0.74.1/README.md) limits the CLI to Gemini Code Assist
+Standard or Enterprise, Code Assist for GitHub and paid API or Vertex keys since 2026-06-18.
+
+The `examples/` sims pin the Claude Code channel selection in
 `harnessOptions` (`--channels`, protocol 2025-11-25): Claude Code's v2 runtime does not register a
 channel server that negotiates 2026-07-28, and MCP Tasks need 2026-07-28, so a sim cannot have both.
 
