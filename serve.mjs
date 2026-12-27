@@ -543,6 +543,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   const srv = await startServer({ ...opts, record: true, loadable: true });
   // Do not leave machines behind.
-  for (const s of ['SIGINT', 'SIGTERM']) process.on(s, async () => { await srv.stopTests(); retract(); process.exit(0); });
+  for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, async () => { await srv.stopTests(); retract(); process.exit(0); });
   console.log(`Rehearsal live server: ${srv.url} (watching ${srv.simPath})`);
 }

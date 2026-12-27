@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Plays smolvm with folders and local processes, so the runner is tested where no VM can start. It takes only the
 // commands the runner uses and refuses the rest. tests/vm.slow.mjs runs the same things on the real one.
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -28,6 +28,12 @@ if (verb === '--version') console.log('smolvm 0.0.0-fake');
 else if (verb === 'machine run') create(flag('--name'), {});
 else if (verb === 'machine create') {
   if (!existsSync(flag('--from'))) die('Error: no such image');
+  // FAKE_SMOLVM_HANG: a helper of its own holds the output open and never finishes, as behind a wrapper script.
+  if (process.env.FAKE_SMOLVM_HANG) {
+    const helper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });
+    writeFileSync(join(root, 'helper.pid'), String(helper.pid));
+    await new Promise(() => setInterval(() => {}, 1000));
+  }
   // FAKE_SMOLVM_QUEUE_MS: there is no room for this long, and it says so while it waits.
   const wait = Number(process.env.FAKE_SMOLVM_QUEUE_MS || 0);
   if (wait) { console.error('smolvm: queued, waiting for room'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait); }

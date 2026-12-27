@@ -405,6 +405,6 @@ async function main(argv) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  for (const s of ['SIGINT', 'SIGTERM']) process.on(s, async () => { await removeAll(); process.exit(130); });
+  for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, async () => { await removeAll(); process.exit(130); });
   main(process.argv.slice(2)).catch((err) => { console.error(`rehearsal: ${err.message}`); process.exit(2); });
 }
