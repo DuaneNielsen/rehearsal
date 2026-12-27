@@ -55,11 +55,19 @@ test('examples/tasks replays on claude-code: every scene passes, no gaps; check 
 
 test('examples/tasks under a harness that does not document tasks: the client declares nothing and the handle requirement breaks', () => {
   const { S, def } = loadSim(TASKS_SIM);
-  for (const harness of ['codex', 'gemini-cli', 'antigravity', 'copilot']) {
+  for (const harness of ['gemini-cli', 'antigravity', 'copilot']) {
     const a = S.analyze(def, { harness });
     const row = a.rows.find((r) => r.id === 'TASK-HANDLE');
     assert.equal(row.state, 'broken', harness);
   }
+});
+
+test('examples/tasks under codex: the handle holds on 2026-07-28; polling inside the turn is not modelled', () => {
+  const { S, def } = loadSim(TASKS_SIM);
+  const state = (o, id) => S.analyze(def, { harness: 'codex', ...o }).rows.find((r) => r.id === id).state;
+  assert.equal(state({}, 'TASK-HANDLE'), 'holds');
+  assert.equal(state({}, 'TASK-POLL'), 'broken');
+  assert.equal(state({ protocol: '2025-11-25' }, 'TASK-HANDLE'), 'broken');
 });
 
 test('a client offering tasks declares the extension, and tools/call answers with a CreateTaskResult', () => {
@@ -94,10 +102,9 @@ test('a harness whose tasks support is no or unknown does not declare the extens
   const headless = sim({ opts: { ...CC, mode: 'headless' } });
   assert.deepEqual(plain(msgs(headless.connect)[0].params._meta[CAPS]), {});
   assert.equal(headless.tool.rpcError.code, -32021);
-  // Codex documents nothing about tasks: unknown, a caveat, and no declaration.
-  const codex = sim({ opts: { harness: 'codex' } });
+  // Codex before 0.180.0 has no tasks: no declaration.
+  const codex = sim({ opts: { harness: 'codex', version: '0.179.0' } });
   assert.equal(codex.tool.rpcError.code, -32021);
-  assert.ok(codex.tool.caveats.some((c) => /Tasks extension.*support is unknown/.test(c)));
 });
 
 test('completion is learned by polling: one tasks/get, one transcript line, the result to the agent, an idle agent wakes', () => {
@@ -215,8 +222,8 @@ test('without a protocol layer the same steps replay with no wire; undocumented 
   assert.equal(cc.parts.length, 1);
   const codex = sim({ noMcp: true, opts: { harness: 'codex' }, steps: "taskComplete('j1', 1)," }).task;
   assert.equal(codex.user, 'Background task j1 finished');
-  assert.equal(codex.warn, null, 'unknown support is a caveat, not a warning');
-  assert.ok(codex.caveats.some((c) => /support is unknown/.test(c)));
+  assert.equal(codex.warn, null, 'an open condition is a caveat, not a warning');
+  assert.ok(codex.caveats.some((c) => /needs version 0\.180\.0/.test(c)));
 });
 
 test('an async tool over a legacy initialize connection warns that no task can be returned', () => {

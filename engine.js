@@ -6,7 +6,7 @@
 //   tools         { name: { implements: [ID], doc, example, async?, task?, run(state, args, ctx) } }
 //                 async: true serves the tool as an MCP task (see the Tasks extension section)
 //   hooks         { SessionStart: { implements: [ID], async?, run(state, ctx) } }   returns { context, show, block }
-//                 (Stop also takes additionalContext: claude-code only, undocumented, delivered with a caveat)
+//                 (Stop also takes additionalContext: claude-code only, where it continues the turn)
 //   skills        { name: { implements: [ID], summary, body, delivery? } }  Skills over MCP (progressive load);
 //                 delivery: 'plugin' marks a skill the harness loads from plugin files by its description:
 //                 same load step, and the catalog and load print /<name> (no server prefix), but no MCP Skills support row, extension or wire
@@ -136,8 +136,9 @@
     return { mcp, hooks: { http: legacy(flags.httpHooks), async: legacy(flags.asyncHooks) } };
   }
 
-  // Claude Code's support table. Every fact is read from the vendor docs on 2026-11-27:
+  // Claude Code's support table. Every fact is read from the vendor docs, rechecked on 2026-12-26 (v2.1.358):
   //   MCP       https://code.claude.com/docs/en/mcp
+  //   changelog https://code.claude.com/docs/en/changelog
   //   channels  https://code.claude.com/docs/en/channels  and  .../channels-reference
   //   hooks     https://code.claude.com/docs/en/hooks
   // A feature the docs do not mention is 'unknown', never 'yes' and never 'no'.
@@ -145,13 +146,15 @@
   const CC_CHANNELS = 'https://code.claude.com/docs/en/channels';
   const CC_HOOKS = 'https://code.claude.com/docs/en/hooks';
   const CC_TOOLS = 'https://code.claude.com/docs/en/tools-reference';
+  const CC_HEADLESS = 'https://code.claude.com/docs/en/headless';
+  const CC_CHANGELOG = 'https://code.claude.com/docs/en/changelog';
   const ccUnknown = (note) => ({ status: 'unknown', source: null, note });
   const CC_ELICIT_HEADLESS = { status: 'partial', note: 'In claude -p and Agent SDK sessions there is no dialog: an Elicitation hook (or onElicitation callback) can answer, otherwise Claude Code asks the server to cancel the task.', source: CC_MCP };
   const CLAUDE_CODE_SUPPORT = {
     mcp: {
       CORE: {
         status: 'partial', source: CC_MCP,
-        note: 'The v2 client runtime (TypeScript SDK 2.0) negotiates 2026-07-28 with servers that support it and connects to every other server as v1 does; which runtime a session gets depends on version and feature-flag fetching. Select a protocol to see per-feature effects.',
+        note: 'On v2.1.323+ Claude Code connects only through the v2 client runtime (TypeScript SDK 2.x): it negotiates 2026-07-28 with servers that support it and uses the earlier handshake with the others. MCP_SDK_GENERATION=v1 is a compatibility mode that always uses the earlier handshake. Select a protocol to see per-feature effects.',
       },
       TRANSPORT: {
         source: CC_MCP,
@@ -204,10 +207,10 @@
             // The engine's push() models Claude Code channels (notifications/claude/channel), a Claude Code
             // extension that is not the MCP subscriptions/listen call.
             status: 'partial',
-            conditions: { optIn: '--channels', excludeProtocols: ['2026-07-28'], auth: ['claude.ai', 'console'], modes: ['interactive'] },
-            otherwise: { status: 'no', note: 'Channels are research preview and opt-in per session with --channels (the flag is not in --help); they need claude.ai or Console API-key auth, are unavailable on Bedrock, Google Cloud and Foundry, are ignored with claude -p, and a server that negotiates 2026-07-28 is not registered as a channel on the v2 runtime.', source: CC_CHANNELS },
+            conditions: { optIn: '--channels', excludeProtocols: ['2026-07-28'], auth: ['claude.ai', 'console'] },
+            otherwise: { status: 'no', note: 'Channels are research preview and opt-in per session with --channels (the flag is not in --help); they need claude.ai or Console API-key auth, are unavailable on Bedrock, Google Cloud and Foundry, and a server that negotiates 2026-07-28 is not registered as a channel on the v2 runtime.', source: CC_CHANNELS },
             source: CC_CHANNELS,
-            note: 'Research preview; the flag syntax and protocol contract may change. Team and Enterprise need the channelsEnabled managed setting, and the server must be on an approved allowlist (or use --dangerously-load-development-channels). This is notifications/claude/channel, a Claude Code extension, not MCP subscriptions/listen; Claude Code documents no support for subscriptions/listen itself.',
+            note: 'Research preview; the flag syntax and protocol contract may change. Team and Enterprise need the channelsEnabled managed setting, and the server must be on an approved allowlist (or use --dangerously-load-development-channels, which claude -p ignores). Channels also run with claude -p, where tools that need terminal input are disabled. This is notifications/claude/channel, a Claude Code extension, not MCP subscriptions/listen. Not modelled: MCP events (public beta, v2.1.345+, CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1, claude.ai Pro/Max/Ultra, interactive terminal with Code Mode off, HTTP or stdio on 2026-07-28, ' + CC_MCP + '), which can wake Claude from a remote HTTP server.',
           },
         },
       },
@@ -221,7 +224,7 @@
         status: 'partial', conditions: { minVersion: '2.1.331', modes: ['interactive'] },
         otherwise: { status: 'no', note: 'MCP skills need v2.1.331+ and are not supported in claude -p, cloud sessions, GitHub Actions, remote-control server mode or the Agent SDK.', source: CC_MCP },
         source: CC_MCP,
-        note: 'Public beta. Skills are named server:skill and run as /server:skill; the user types the command or Claude loads the skill (auto mode: a classifier decides without reading it; manual and acceptEdits modes prompt). Needs a recent model, a direct Anthropic connection with flag fetching on, and is off by default for Team/Enterprise /login and for API-key and Console logins (rolling out). Up to 100 skills per server.',
+        note: 'Public beta. Skills are named server:skill and run as /server:skill; the user types the command or Claude loads the skill (auto mode: a classifier decides without reading it; manual and acceptEdits modes prompt). Needs a recent model and, outside cloud providers, a direct Anthropic connection with flag fetching on. On for Pro, Max, Ultra, API-key and Console logins; off for Team/Enterprise /login until the organization turns it on (on by default from 2027-01-21) and on cloud providers until an administrator does. Up to 100 skills per server.',
       },
       APPS: { status: 'no', source: 'https://modelcontextprotocol.io/extensions/client-matrix.md', note: 'The MCP extension client matrix lists Claude Code as not supporting MCP Apps (Claude web and Desktop do); the Claude Code docs only say ui:// resources are excluded from @ suggestions and the resource list.' },
       AUTH: {
@@ -231,13 +234,26 @@
       PROGRESS: {
         source: CC_MCP,
         parts: {
-          progress: { status: 'partial', source: CC_MCP, note: 'Documented only as keeping a call alive: the per-call idle timeout (5 minutes for HTTP/SSE/WebSocket/connectors, 30 for stdio) counts progress notifications. Whether the user sees progress is not documented.' },
+          progress: {
+            status: 'yes', conditions: { modes: ['interactive'] },
+            otherwise: { status: 'partial', note: 'With claude -p progress is documented only as keeping a call alive.', source: CC_MCP },
+            source: CC_CHANGELOG,
+            note: 'The user sees progress: the changelog fixes its rendering in the collapsed tool view and, from 2.1.283, shows the latest progress of a backgrounded call. The per-call idle timeout (5 minutes for HTTP/SSE/WebSocket/connectors, 30 for stdio) also counts it.',
+          },
           cancellation: { status: 'partial', source: CC_MCP, note: 'Documented only for tasks: tasks/cancel is sent when Claude or the person stops a task while the server is connected, not on exit, and the server may still finish it. MCP-level request cancellation is not documented.' },
         },
       },
-      PAGINATION: ccUnknown('Not mentioned in the MCP docs page.'),
+      PAGINATION: {
+        status: 'yes', conditions: { minVersion: '2.1.147' },
+        otherwise: { status: 'partial', note: 'Before v2.1.147 some lists stop at the first page.', source: CC_CHANGELOG },
+        source: CC_CHANGELOG,
+        note: 'tools/list (2.1.144), resources, templates and prompts (2.1.147) are followed past the first page. skills/list paging is not mentioned.',
+      },
       COMPLETION: ccUnknown('Not mentioned in the MCP docs page.'),
-      ERRORS: ccUnknown('Not mentioned in the MCP docs page.'),
+      ERRORS: {
+        status: 'partial', source: CC_MCP,
+        note: 'Documented for tool results: with isError: true Claude receives the text as the tool\'s error message (long text is cut in the middle). Handling of JSON-RPC protocol errors in general is not documented.',
+      },
       DEPRECATED: {
         source: CC_MCP,
         parts: {
@@ -262,15 +278,19 @@
   };
   const CODEX_MCP = 'https://developers.openai.com/codex/mcp';
   const CODEX_HOOKS = 'https://developers.openai.com/codex/hooks';
+  const CODEX_CHANGELOG = 'https://learn.chatgpt.com/docs/changelog';
+  const CODEX_SRC = 'https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/';
   function codexSupport() {
-    const silent = (note) => ({ status: 'unknown', source: null, note: note || 'not documented on the Codex MCP page' });
+    // Rechecked 2026-12-26. 'read from source' means OpenAI's code at tag rust-v0.180.0, not its docs, and not a run.
+    const unfound = (note) => ({ status: 'unknown', source: null, note });
+    const fromSource = (status, file, note, extra) => ({ status, ...(extra || {}), source: CODEX_SRC + file, note: `read from source: ${note}` });
     const mcp = {};
-    for (const key of Object.keys(MCP_FEATURES)) mcp[key] = silent();
+    mcp.CORE = fromSource('partial', 'codex-mcp/src/server.rs', 'the default handshake is 2025-06-18; an eligible local stdio server is offered 2026-07-28 first (mcp_connection_sharing, on by default); HTTP needs --enable mcp_2026_07_28 (under development)');
     mcp.TRANSPORT = {
       parts: {
         stdio: { status: 'yes', source: CODEX_MCP, note: 'command, args, env, env_vars, cwd; lazy startup on first tool call by default' },
         http: { status: 'yes', source: CODEX_MCP, note: 'url; bearer token, headers helper, OAuth' },
-        sse: silent('the MCP page does not mention SSE'),
+        sse: unfound('no implementation found: the MCP page does not mention SSE and the transport config has only stdio and streamable HTTP'),
       },
     };
     mcp.TOOLS = {
@@ -281,16 +301,44 @@
       status: 'yes', source: CODEX_MCP,
       note: 'OAuth with CIMD and DCR for Streamable HTTP, bearer tokens, ChatGPT session auth for trusted first-party servers; `codex mcp login <server> [--no-browser]`',
     };
-    mcp.ELICITATION = { parts: { form: silent('OpenAI documents no elicitation; third-party trackers claim form mode only'), url: silent() } };
-    mcp.RESOURCES = silent('OpenAI documents no resources; third-party sources claim reads only');
-    mcp.SKILLS = silent('the page says plugins can contain skills, which is not Skills over MCP');
-    mcp.PROGRESS = { parts: { progress: silent(), cancellation: silent() } };
-    mcp.SUBSCRIPTIONS = { parts: { list_changed: silent(), listen: silent('no inbound events or wake-up documented') } };
-    mcp.DEPRECATED = { parts: { roots: silent(), sampling: silent(), logging: silent() } };
+    const elicit = () => fromSource('yes', 'core/src/config/mod.rs', 'the client declares form and URL elicitation (auth_elicitation, on by default); codex exec cancels every request, and approval policy never rejects them. The IDE extension was not checked', { conditions: { modes: ['interactive'] } });
+    mcp.ELICITATION = { parts: { form: elicit(), url: elicit() } };
+    mcp.MRTR = fromSource('yes', 'rmcp-client/src/rmcp_client.rs', 'input requests are answered on a 2026-07-28 session', { conditions: { minProtocol: '2026-07-28' } });
+    mcp.RESOURCES = fromSource('yes', 'core/src/tools/handlers/mcp_resource_spec.rs', 'the model gets list_mcp_resources, list_mcp_resource_templates and read_mcp_resource');
+    mcp.PROMPTS = unfound('no implementation found: no prompts/list or prompts/get call in the source');
+    mcp.COMPLETION = unfound('no implementation found: no completion/complete call in the source');
+    mcp.SKILLS = unfound('no implementation found for a user server: the docs say plugins can contain skills, which is not Skills over MCP');
+    mcp.APPS = unfound('not settled: the source passes on the UI extension an app-server client declares; which Codex clients declare it was not checked');
+    mcp.ERRORS = unfound('not checked: the source was not traced for every error code and isError');
+    mcp.TASKS = {
+      status: 'yes', conditions: { minVersion: '0.180.0', minProtocol: '2026-07-28' }, source: CODEX_CHANGELOG,
+      note: '0.180.0: follows long-running MCP tasks to completion with live progress. Read from source: tools/call stays open while Codex polls tasks/get, so the model gets the result in the same turn. The engine does not model that: it replays a task as running in the background',
+    };
+    mcp.PAGINATION = fromSource('yes', 'codex-mcp/src/rmcp_client.rs', 'follows nextCursor on tools/list');
+    mcp.PROGRESS = {
+      parts: {
+        progress: unfound('read from source (rmcp-client/src/logging_client_handler.rs): notifications/progress is only written to the log, so no display of it was found (the live progress of an MCP task is separate). The engine has no state for a client that asks for progress and does not show it'),
+        cancellation: fromSource('yes', 'rmcp-client/src/request_cancellation.rs', 'a dropped request sends notifications/cancelled'),
+      },
+    };
+    mcp.SUBSCRIPTIONS = {
+      parts: {
+        list_changed: fromSource('partial', 'features/src/lib.rs', 'by default the notification is only logged; with mcp_tool_list_changed (under development) a tool list change is honored within a turn', { conditions: { optIn: '--enable mcp_tool_list_changed' } }),
+        listen: unfound('no implementation found for a user server: events/stream is set up only for the built-in codex_apps server'),
+      },
+    };
+    const undeclared = () => fromSource('no', 'codex-mcp/src/rmcp_client.rs', 'initialize declares elicitation, experimental and extensions capabilities, not this one');
+    mcp.DEPRECATED = {
+      parts: {
+        roots: undeclared(),
+        sampling: undeclared(),
+        logging: unfound('read from source (rmcp-client/src/logging_client_handler.rs): notifications/message is only written to the Codex log; no display of it was found'),
+      },
+    };
     return {
       mcp,
       hooks: {
-        http: { status: 'unknown', source: null, note: 'the hooks page lists command and mcp_tool handlers (prompt and agent are parsed but skipped); http is not mentioned' },
+        http: unfound('no implementation found: the handler types are command and mcp_tool (prompt and agent are parsed but skipped)'),
         async: { status: 'yes', source: CODEX_HOOKS, note: 'command hooks only (async: true); output lands at the next safe point; cannot block; up to 8 at once per session' },
       },
     };
@@ -300,11 +348,16 @@
   const AGY_HOOKS = 'https://antigravity.google/docs/hooks/';
   const AGY_CHANGELOG = 'https://antigravity.google/docs/changelog/';
   const AGY_SCHEDULE = 'https://antigravity.google/docs/commands/schedule/';
+  const AGY_BUILD = 'https://antigravity.google/docs/build-mcp-servers/';
+  const AGY_PLUGINS = 'https://antigravity.google/docs/build-plugins/';
+  const AGY_SLASH = 'https://antigravity.google/docs/slash-commands/';
+  const AGY_CLI_LOG = 'https://raw.githubusercontent.com/google-antigravity/antigravity-cli/main/CHANGELOG.md';
 
   const COPILOT_VSCODE_MCP = 'https://code.visualstudio.com/api/extension-guides/ai/mcp';
   const COPILOT_CLI_MCP = 'https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers';
   const COPILOT_SDK_MCP = 'https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/mcp';
   const COPILOT_HOOKS_REF = 'https://docs.github.com/en/copilot/reference/hooks-configuration';
+  const COPILOT_CHANGELOG = 'https://github.com/github/copilot-cli/blob/main/changelog.md';
 
   const harnesses = {
     'claude-code': {
@@ -326,6 +379,8 @@
       // shows the latest progress; stopping sends tasks/cancel and tells Claude no result is coming,
       // and a stopped task is never followed again. The docs quote only the "completed." line; the
       // same form is assumed for the other terminal statuses.
+      // Unconfirmed on 2026-12-26: for a local session the page now says "Ask Claude for the result"; only cloud
+      // sessions are said to pick it up unprompted. wakesIdle stays until a live test settles it.
       tasks: {
         delivery: 'poll',
         wakesIdle: true,
@@ -334,14 +389,14 @@
         stopped: (id) => `MCP task ${id} was stopped; no result is coming.`,
         source: CC_MCP,
       },
-      // Checked against https://code.claude.com/docs/en/hooks on 2026-11-27:
+      // Checked against https://code.claude.com/docs/en/hooks on 2026-12-26:
       //  - SessionStart, UserPromptSubmit: plain stdout and hookSpecificOutput.additionalContext reach the
       //    agent as a system reminder that starts with the hook's name; `show` (systemMessage) is a
       //    warning shown to the user.
       //  - Stop: decision "block" + reason (or exit 2) stops Claude from stopping, and the reason is
       //    the agent's feedback, labelled "Stop hook feedback" in the transcript. Plain stdout on Stop is
-      //    not documented as reaching anybody. `additionalContext` on Stop is NOT in the docs: the engine
-      //    delivers it as a system reminder, no continuation, with a caveat (partial, never yes).
+      //    not documented as reaching anybody. hookSpecificOutput.additionalContext on Stop is non-error
+      //    feedback that continues the conversation; the user sees "Stop hook says: ...".
       //    stop_hook_active and an 8-continuation cap guard loops
       //    (CLAUDE_CODE_STOP_HOOK_BLOCK_CAP); the engine does not model the cap.
       //  - async ("async": true, command hooks only): cannot block; additionalContext and systemMessage
@@ -373,12 +428,12 @@
             r.continues = true;
           }
           if (out.additionalContext) {
-            // Not confirmed by the hooks docs (hookSpecificOutput.additionalContext on Stop): modelled as
-            // a system reminder that does not force a continuation, and always carried with a caveat.
             const reminder = `<system-reminder>\nStop hook additional context: ${out.additionalContext}\n</system-reminder>`;
             r.agent = r.agent ? `${r.agent}\n${reminder}` : reminder;
             if (!out.block) r.role = 'system';
-            r.caveat = 'Claude Code: Stop-hook additionalContext is undocumented. The hooks docs do not confirm it for Stop (one 2.1.322 trace showed the text reach the model once); treat delivery as unverified.';
+            r.continues = true;
+            r.routed = true;
+            r.user = [r.user, `Stop hook says: ${out.additionalContext}`].filter(Boolean).join('\n');
           }
           if (out.context) {
             r.warn = 'Claude Code documents no route for plain Stop-hook output to the agent. Return `block` (decision "block" with a reason) to reach the agent or `show` to reach the user.';
@@ -392,18 +447,24 @@
       // a push() for a server that offers no stdio transport, and says so for one that offers both.
       channels: 'stdio',
       // Wake paths that reach an idle session from a remote HTTP server's outside event stream (backgroundWatch).
-      // Documented: the Monitor tool runs a background command whose output lines reach the agent, and a command
-      // hook with asyncRewake runs in the background and wakes the agent when it finishes. NOT documented, so
-      // unverified: whether a Monitor line wakes an IDLE session (the docs describe delivery, not waking).
+      // Monitor: each output line reaches Claude (tools-reference), and a claude -p run that is only waiting on
+      // the watch "keeps responding to what the watch reports" (headless). For an idle interactive session no doc
+      // sentence says so; a line, and the expiry notice, were observed waking one on 2026-12-26.
+      // asyncRewake: wakes Claude only when the command exits with code 2, showing it stderr, or stdout (hooks).
+      // Not modelled: the Monitor deadline (5 min default, 30 max, 10 with -p), its expiry notice, a watch
+      // staying armed after a line, and the command's output as the agent's message.
       watcher: {
         via: ['monitor', 'hook'],
-        wakesIdle: { monitor: false, hook: true },
-        unverifiedWake: { monitor: 'the docs describe a Monitor line reaching the agent but do not say whether it wakes an idle session' },
-        sources: [CC_TOOLS, CC_HOOKS],
+        wakesIdle: { monitor: true, hook: true },
+        sources: [CC_TOOLS, CC_HEADLESS, CC_HOOKS],
+        notes: (via, id, event) => (via === 'hook'
+          ? [`Watcher ${id} is finished; start another backgroundWatch to hear the next ${event}.`,
+            'Claude Code wakes only if the hook command exits with code 2, which this replay assumes. It shows Claude the hook\'s stderr, or stdout if stderr is empty; the replay does not add the event, since it cannot know what the command prints.']
+          : [`The replay ends watcher ${id} here; a real Monitor watch stays armed until its command exits or its deadline passes (5 minutes by default), so start another backgroundWatch to model the next ${event}.`,
+            'Each output line reaches Claude; the replay does not add the event, since it cannot know what the command prints.']),
         monitor: (command, opts = {}) => ({ tool: 'Monitor', args: { command, description: opts.description || 'watch the server event feed' } }),
         hook: (command, opts = {}) => ({ hooks: { [opts.hookEvent || 'SessionStart']: [{ hooks: [{ type: 'command', command, async: true, asyncRewake: true }] }] } }),
         done: (id, via) => (via === 'hook' ? `Async hook ${id} finished` : `Monitor ${id}: new output`),
-        unknown: 'the notice wording and whether it carries the event payload',
       },
       push(server, event, text) {
         return {
@@ -424,12 +485,12 @@
       surfaces: ['cli', 'ide'],
       defaults: { mode: 'interactive', surface: 'cli', version: null, protocol: null, optIns: [] },
       // Sourced from OpenAI's own pages (developers.openai.com/codex/mcp and /codex/hooks, which
-      // redirect to learn.chatgpt.com/docs/extend/mcp and /docs/hooks), read 2026-11-27. Where those
-      // pages are silent the row is 'unknown', never 'yes'. Third parties claim form elicitation
-      // (canimcp.dev) and resource reads (a 2026-04 blog); OpenAI does not, so they stay unknown.
+      // redirect to learn.chatgpt.com/docs/extend/mcp and /docs/hooks), its changelog and its source at
+      // rust-v0.180.0, checked 2026-12-26. Where none of them says, the row is 'unknown'.
       support: codexSupport(),
-      // Unverified: the MCP page says nothing about how Codex names MCP tools to the model.
-      toolName: (server, tool) => `${server}.${tool}`,
+      // Read from source (codex-mcp/src/tools.rs, rust-v0.180.0): the namespace is mcp__<server> and hooks
+      // see mcp__<server>__<tool>. Sanitizing and hashing of long or clashing names is not modelled.
+      toolName: (server, tool) => `mcp__${server}__${tool}`,
       // Codex hooks (hooks page). Command hooks get JSON on stdin; what they print is delivered as:
       //   additionalContext (and plain stdout on SessionStart/UserPromptSubmit/SubagentStart) -> developer
       //   context for the model; systemMessage -> a warning shown to the user; decision "block" + reason
@@ -439,11 +500,11 @@
       hook(event, out, opts = {}) {
         const r = { agent: null, user: out.show || null, warn: null, continues: false, async: !!opts.async, role: null };
         const sel = opts.selection || {};
-        // Non-managed hooks only run once reviewed with /hooks. The page documents that review and the
-        // --dangerously-bypass-hook-trust flag for automation but not how `codex exec` treats hooks.
+        // Non-managed hooks only run once reviewed with /hooks. Read from source (hooks/src/engine/discovery.rs):
+        // that holds under `codex exec` too, unless --dangerously-bypass-hook-trust is given.
         const bypass = (sel.optIns || []).includes('--dangerously-bypass-hook-trust');
         if (sel.mode === 'headless' && !bypass) {
-          r.warn = 'Unverified: Codex runs non-managed hooks only after review in /hooks, and its docs do not describe `codex exec` hook behaviour. Pin --dangerously-bypass-hook-trust or trust the hooks first.';
+          r.warn = 'Codex runs a non-managed hook only once it is trusted (/hooks): codex exec skips an untrusted one. Pin --dangerously-bypass-hook-trust or trust the hooks first.';
         }
         const add = (w) => { r.warn = [r.warn, w].filter(Boolean).join(' '); };
         if (opts.async) {
@@ -465,7 +526,7 @@
             break;
           case 'PreToolUse':
             if (out.block) { r.agent = `PreToolUse hook denied the tool call: ${out.block}`; r.role = 'tool · hook denial'; }
-            if (out.context) add('Plain output from a PreToolUse hook is ignored by Codex.');
+            if (out.context) { r.agent = (r.agent ? `${r.agent}\n` : '') + `[${event} hook]\n${out.context}`; r.role = r.role || 'developer · hook additionalContext'; }
             break;
           case 'PostToolUse':
             if (out.block) { r.agent = out.block; r.role = 'tool · hook feedback (replaces the tool result)'; }
@@ -477,6 +538,10 @@
               add('A UserPromptSubmit block stops the prompt: the agent never sees it.');
             }
             if (out.context) { r.agent = `[${event} hook]\n${out.context}`; r.role = 'developer · hook additionalContext'; }
+            break;
+          case 'PermissionRequest':
+            if (out.block) { r.agent = `PermissionRequest hook denied the approval: ${out.block}`; r.role = 'tool · hook denial'; }
+            if (out.context) { r.agent = (r.agent ? `${r.agent}\n` : '') + `[${event} hook]\n${out.context}`; r.role = r.role || 'developer · hook additionalContext'; }
             break;
           default:
             if (out.context) { r.agent = `[${event} hook]\n${out.context}`; r.role = 'developer · hook additionalContext'; }
@@ -495,31 +560,44 @@
       },
     },
     'gemini-cli': (() => {
-      // Facts come from Google's Gemini CLI docs (geminicli.com/docs, read 2026-11-27). The docs
-      // name no Gemini CLI version for any feature, so nothing here carries a minVersion. Where the
-      // docs are silent the entry is 'unknown', never 'yes'.
+      // Rechecked 2026-12-26 against Google's Gemini CLI docs (geminicli.com/docs) and code at tag v0.74.1. 'read from
+      // source' means that code, not the docs, and not a run. Neither names a version for any feature, so nothing
+      // here carries a minVersion. A status is 'yes' or 'no' only where a doc or the code says so; 'no
+      // implementation found' stays 'unknown'.
       const MCP = 'https://geminicli.com/docs/tools/mcp-server/';
-      const HOOKS = 'https://geminicli.com/docs/hooks/reference/';
+      const HOOKS = 'https://geminicli.com/docs/hooks/';
+      const HOOKS_REF = 'https://geminicli.com/docs/hooks/reference/';
       const SKILLS = 'https://geminicli.com/docs/cli/skills/';
-      const silent = (note) => ({ status: 'unknown', source: MCP, note: note || 'the MCP docs do not mention it' });
+      const SRC = 'https://github.com/google-gemini/gemini-cli/blob/v0.74.1/packages/core/';
+      const CLIENT = 'src/tools/mcp-client.ts';
+      const unfound = (note, source = MCP) => ({ status: 'unknown', source, note });
+      const fromSource = (status, file, note) => ({ status, source: SRC + file, note: `read from source: ${note}` });
+      const oldProtocol = () => fromSource('no', 'package.json', 'the pinned MCP SDK (1.32.2) supports protocol versions up to 2025-11-25, and this is a 2026-07-28 feature');
+      const undeclared = (what) => fromSource('no', CLIENT, `the client declares only the roots capability, so not ${what}`);
       const mcp = {
-        CORE: { status: 'unknown', source: MCP, note: 'the docs cite MCP spec 2025-06-18 and do not mention the stateless core or server/discover' },
+        CORE: oldProtocol(),
         TRANSPORT: {
           parts: {
             stdio: { status: 'yes', source: MCP, note: 'command' },
-            http: { status: 'yes', source: MCP, note: 'httpUrl' },
-            sse: { status: 'yes', source: MCP, note: 'url' },
+            http: fromSource('yes', CLIENT, 'url with type "http" (a url with no type tries HTTP first); httpUrl is deprecated, though the MCP docs still use it'),
+            sse: fromSource('yes', CLIENT, 'url with type "sse", or the fallback when a url with no type fails over HTTP; the MCP docs still call url the SSE endpoint'),
           },
         },
-        TOOLS: { status: 'yes', source: MCP, note: 'results reach the model as llmContent and the user as returnDisplay; tools run behind a confirmation prompt unless the server is trusted' },
+        TOOLS: { status: 'yes', source: MCP, note: 'results reach the model as llmContent and the user as returnDisplay; tools run behind a confirmation prompt unless the server is trusted (the code also requires a trusted folder)' },
         RESOURCES: { status: 'yes', source: MCP, note: 'listed in /mcp, referenced as @server://..., read with resources/read' },
         PROMPTS: { status: 'yes', source: MCP, note: 'exposed as slash commands, run with prompts/get' },
-        ELICITATION: { parts: { form: silent(), url: silent() } },
-        MRTR: silent(),
-        SUBSCRIPTIONS: { parts: { list_changed: silent(), listen: silent('the docs describe no server-initiated notifications or event push') } },
-        TASKS: silent(),
-        SKILLS: { status: 'unknown', source: SKILLS, note: 'Agent Skills are local SKILL.md folders activated by the activate_skill tool; the docs do not say whether skills can arrive over MCP' },
-        APPS: silent(),
+        ELICITATION: { parts: { form: undeclared('elicitation'), url: undeclared('elicitation') } },
+        MRTR: oldProtocol(),
+        SUBSCRIPTIONS: {
+          parts: {
+            list_changed: fromSource('yes', CLIENT, 'tool, resource and prompt list_changed notifications each refresh that list'),
+            listen: unfound('no implementation found for inbound event push; the MCP docs describe none'),
+            listen_rpc: oldProtocol(),
+          },
+        },
+        TASKS: undeclared('the tasks extension'),
+        SKILLS: unfound('Agent Skills are local SKILL.md folders activated by the activate_skill tool; the docs do not say whether skills can arrive over MCP, and no implementation was found in the MCP client', SKILLS),
+        APPS: undeclared('the MCP Apps extension'),
         AUTH: {
           status: 'yes',
           conditions: { modes: ['interactive'] },
@@ -527,14 +605,25 @@
           source: MCP,
           note: 'OAuth 2.0 with discovery and dynamic client registration for SSE and HTTP servers, plus custom headers and Google credential providers',
         },
-        PROGRESS: { parts: { progress: silent(), cancellation: silent() } },
-        PAGINATION: silent(),
-        COMPLETION: silent(),
-        ERRORS: silent(),
-        DEPRECATED: { parts: { roots: silent(), sampling: silent(), logging: silent() } },
+        PROGRESS: {
+          parts: {
+            progress: fromSource('yes', CLIENT, 'tool calls carry a progressToken and notifications/progress are shown for the running call'),
+            cancellation: unfound('no implementation found: the tool call passes a timeout and no abort signal to the SDK', SRC + CLIENT),
+          },
+        },
+        PAGINATION: fromSource('partial', CLIENT, 'resources/list follows nextCursor; tools/list and prompts/list are requested once, so only their first page is seen (the engine cannot model that and replays every page)'),
+        COMPLETION: unfound('no implementation found in the MCP client; the MCP docs do not mention it'),
+        ERRORS: unfound('the MCP docs do not mention it'),
+        DEPRECATED: {
+          parts: {
+            roots: fromSource('yes', CLIENT, 'declares roots with listChanged, answers roots/list with the workspace folders and sends notifications/roots/list_changed'),
+            sampling: undeclared('sampling'),
+            logging: unfound('no implementation found: no handler for notifications/message; the MCP docs do not mention it', SRC + CLIENT),
+          },
+        },
       };
-      const noHttp = { status: 'no', source: HOOKS, note: 'only "command" hooks are documented' };
-      const asyncHooks = { status: 'unknown', source: HOOKS, note: 'the hooks reference gives no sync/async setting for command hooks; only PreCompress is documented as asynchronous' };
+      const noHttp = { status: 'no', source: HOOKS_REF, note: 'only "command" hooks are documented' };
+      const asyncHooks = { status: 'no', source: HOOKS, note: 'hooks run synchronously: the CLI waits for all matching hooks before continuing (PreCompress alone is fired asynchronously)' };
       return {
         label: 'Gemini CLI',
         launch: { interactive: 'gemini', headless: 'gemini -p' },
@@ -543,15 +632,19 @@
         surfaces: ['cli', 'ide'],
         defaults: { mode: 'interactive', surface: 'cli', version: null, protocol: null, optIns: [] },
         support: { mcp, hooks: { http: noHttp, async: asyncHooks } },
-        // Fully qualified name mcp_{server}_{tool}, sanitized and cut to 63 characters.
-        toolName: (server, tool) => `mcp_${server}_${tool}`.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 63),
+        // Fully qualified name mcp_{server}_{tool}; past 63 characters the middle is replaced (generateValidName in
+        // src/tools/mcp-tool.ts).
+        toolName: (server, tool) => {
+          const name = `mcp_${server}_${tool}`.replace(/[^A-Za-z0-9_.:-]/g, '_');
+          return name.length > 63 ? `${name.slice(0, 30)}...${name.slice(-30)}` : name;
+        },
         // Sim hook events map onto Gemini's: SessionStart, Stop (AfterAgent), PreToolUse (BeforeTool),
         // PostToolUse (AfterTool), UserPromptSubmit (BeforeAgent). Output: `show` is systemMessage,
         // `context` is hookSpecificOutput.additionalContext, `block` is decision "deny" with a reason.
         hook(event, out, opts = {}) {
           const r = { agent: null, user: out.show || null, warn: null, continues: false, async: false };
           const warn = (w) => { r.warn = [r.warn, w].filter(Boolean).join(' '); };
-          if (opts.async) warn('Gemini CLI documents command hooks that run inline; it does not document an async hook setting, so async delivery needs an external Trigger.');
+          if (opts.async) warn('Gemini CLI runs command hooks synchronously and waits for them, so async delivery needs an external Trigger.');
           if (event === 'Stop') {
             if (out.block) {
               r.agent = `AfterAgent hook feedback:\n${out.block}`;
@@ -588,8 +681,9 @@
       };
     })(),
 
-    // Antigravity (agy). Built from the vendor docs read on 2026-11-27: /docs/hooks/, /docs/mcp/,
-    // /docs/mcp-apps. Anything those pages do not state is 'unknown', never 'yes'. Surfaces: the
+    // Antigravity (agy). Checked 2026-12-26 against antigravity.google/docs (hooks, mcp, mcp-apps,
+    // build-mcp-servers, build-plugins) and the vendor's CLI changelog on GitHub (latest then: CLI 1.6.4).
+    // Anything those do not state is 'unknown', never 'yes'. Surfaces: the
     // CLI (agy, the default), the IDE, and the desktop App (the only surface that renders MCP Apps).
     antigravity: {
       label: 'Antigravity',
@@ -605,15 +699,15 @@
             parts: {
               stdio: { status: 'yes', source: AGY_MCP, note: 'command, args, env, cwd' },
               http: { status: 'yes', source: AGY_MCP, note: 'serverUrl; remote servers must use Streamable HTTP' },
-              sse: { status: 'no', source: AGY_MCP, note: 'legacy HTTP+SSE and httpUrl are not supported in config files; the docs also say the Python SDK can connect SSE servers' },
+              sse: { status: 'no', source: AGY_MCP, note: 'legacy HTTP+SSE and httpUrl are not supported in config files' },
             },
           },
           TOOLS: { status: 'yes', source: AGY_MCP, note: 'lazy-loaded by default (the agent reads a schema file and calls call_mcp_tool); eager tools are mcp_<server>_<tool>' },
-          RESOURCES: { status: 'unknown', source: AGY_MCP, note: 'only says resources from installed servers are "automatically available"; no detail' },
-          PROMPTS: { status: 'unknown', source: null, note: 'not mentioned' },
-          ELICITATION: { parts: { form: { status: 'unknown', source: null }, url: { status: 'unknown', source: null } }, note: 'not mentioned' },
+          RESOURCES: { status: 'yes', source: AGY_HOOKS, note: 'the agent reads them with the list_resources and read_resource tools' },
+          PROMPTS: { status: 'unknown', source: AGY_SLASH, note: 'MCP prompts are mentioned only for the / menu of Antigravity Mobile on paired Remote Control sessions, a surface not modelled here' },
+          ELICITATION: { parts: { form: { status: 'unknown', source: AGY_CLI_LOG }, url: { status: 'unknown', source: AGY_CLI_LOG } }, note: 'the CLI changelog (1.6.2) says the CLI handles MCP tool elicitations but names no mode (form or url)' },
           MRTR: { status: 'unknown', source: null, note: 'not mentioned' },
-          SUBSCRIPTIONS: { parts: { list_changed: { status: 'unknown', source: null }, listen: { status: 'unknown', source: null } }, note: 'not mentioned; no MCP event channel is documented. The documented way an outside event reaches an idle session is a background task that finishes and wakes the agent (see watcher; use the backgroundWatch step)' },
+          SUBSCRIPTIONS: { parts: { list_changed: { status: 'yes', source: AGY_BUILD, note: 'notifications/tools/list_changed re-fetches tools/list; resource and prompt list changes are not mentioned' }, listen: { status: 'unknown', source: null } }, note: 'no MCP event channel is documented. The documented way an outside event reaches an idle session is a background task that finishes and wakes the agent (see watcher; use the backgroundWatch step)' },
           TASKS: { status: 'unknown', source: AGY_MCP, note: 'tools.<name>.background ("off"|"always") runs the tool\'s calls as background tasks, but the page does not call it MCP Tasks' },
           SKILLS: { status: 'unknown', source: AGY_MCP, note: 'not an MCP primitive here; the page only suggests pairing a server with a separate skill' },
           APPS: {
@@ -621,10 +715,16 @@
             conditions: { surfaces: ['app'], minVersion: '2.34.0' },
             otherwise: { status: 'no', source: AGY_APPS, note: 'the CLI and IDE run the tool as plain text with no iframe' },
             source: AGY_APPS,
-            note: 'App only, and only when the client advertises io.modelcontextprotocol/ui; surfaces: inline, side panel (aux_pane), full page (global), file viewer (file)',
+            note: 'App only, and only when the client advertises io.modelcontextprotocol/ui; surfaces: inline, side panel (aux_pane), full page (global), file viewer (file). The 2.34.0 changelog entry says it came to eligible paid consumer plans',
           },
-          AUTH: { status: 'yes', source: AGY_MCP, note: 'OAuth 2.0 + PKCE (manual client, CIMD, DCR), google_credentials, custom headers; CIMD needs IDE 2.6.0 or later' },
-          PROGRESS: { parts: { progress: { status: 'unknown', source: null }, cancellation: { status: 'unknown', source: null } }, note: 'not mentioned; the docs give only call timeouts (180 s) and connect timeouts (300 s)' },
+          AUTH: { status: 'yes', source: AGY_MCP, note: 'OAuth 2.0 + PKCE (manual client, CIMD, DCR), google_credentials, custom headers; CIMD on the App, CLI and IDE, not Remote Agents (build-mcp-servers page)' },
+          PROGRESS: {
+            parts: {
+              progress: { status: 'yes', conditions: { surfaces: ['cli'] }, otherwise: 'unknown', source: AGY_CLI_LOG, note: 'CLI 1.1.11: long-running MCP tool calls report progress' },
+              cancellation: { status: 'unknown', source: null },
+            },
+            note: 'the docs give call timeouts (180 s) and connect timeouts (300 s); cancellation of an MCP request is not mentioned',
+          },
           PAGINATION: { status: 'unknown', source: null, note: 'not mentioned' },
           COMPLETION: { status: 'unknown', source: null, note: 'not mentioned' },
           ERRORS: { status: 'unknown', source: null, note: 'not mentioned' },
@@ -636,9 +736,12 @@
         },
       },
       toolName: (server, tool) => `mcp_${server}_${tool}`,
-      // Hooks per /docs/hooks/. SessionStart, PreInvocation and PostInvocation can inject steps:
-      // systemMessage reaches the agent, errorMessage reaches the user only. PreToolUse gates with
-      // a decision; Stop can only return a decision and a reason; PostToolUse returns nothing.
+      // Native hooks.json per /docs/hooks/. SessionStart, PreInvocation and PostInvocation can inject
+      // steps: systemMessage reaches the agent, errorMessage reaches the user only. PreToolUse gates with
+      // a decision; Stop can only return a decision and a reason; PostToolUse can only replace the tool
+      // output (overwriteResult, not modelled: the engine has no replaced-output step).
+      // Portable plugin hooks (Agent Plugins 1.1.0, /docs/build-plugins/) add two routes, in the App and
+      // in local CLI sessions: PostToolUse additional_context (CLI 1.5.21) and UserPromptSubmit (CLI 1.6.1).
       hook(event, out, opts = {}) {
         const r = { agent: null, user: null, warn: null, continues: false, async: false };
         const sys = (text) => `[systemMessage injected by ${event} hook]\n${text}`;
@@ -649,6 +752,11 @@
           r.user = text;
           if (headless) warns.push('In -p mode an errorMessage marks the turn as errored and exits non-zero.');
         };
+        const surface = (opts.selection && opts.selection.surface) || 'cli';
+        const version = opts.selection && opts.selection.version;
+        // Portable plugin hooks: the docs name the App, the CLI changelog names local CLI sessions.
+        const portable = (cliSince) => surface === 'app' || (surface === 'cli' && !(version && cmpVersion(version, cliSince) < 0));
+        const noPortable = () => `Antigravity documents portable plugin ${event} hooks for the App and local CLI sessions of a new enough version, not this selection; it reaches nobody.`;
         switch (event) {
           case 'SessionStart':
           case 'PreInvocation':
@@ -678,10 +786,25 @@
             if (out.show) warns.push('PreToolUse has no documented user-facing message besides the ambiguous reason; `show` is dropped.');
             break;
           case 'PostToolUse':
-            if (out.context || out.show || out.block) warns.push('PostToolUse output is documented as `{}` only; nothing reaches the agent or the user.');
+            if (out.context) {
+              if (portable('1.5.21')) {
+                r.agent = `[additional_context from a plugin PostToolUse hook, appended to the tool result]\n${out.context}`;
+                warns.push('Modelled as a portable (Agent Plugins 1.1.0) plugin hook, skipped if the tool failed or returned no text. A native hooks.json PostToolUse adds no context; it can only replace the output (overwriteResult).');
+              } else warns.push(noPortable());
+            }
+            if (out.block) warns.push('PostToolUse has no documented blocking output; `block` is ignored.');
+            if (out.show) warns.push('PostToolUse has no documented way to show the user a message; `show` is dropped.');
+            break;
+          case 'UserPromptSubmit':
+            if (!(out.context || out.show || out.block)) break;
+            if (!portable('1.6.1')) { warns.push(noPortable()); break; }
+            warns.push('UserPromptSubmit exists only for portable (Agent Plugins 1.1.0) plugin hooks, not native hooks.json.');
+            if (out.block) warns.push('A deny stops the prompt: the agent never sees it. The docs do not say whether you are shown the reason.');
+            else if (out.context) r.agent = `[additional_context from a plugin UserPromptSubmit hook]\n${out.context}`;
+            if (out.show) warns.push('A portable UserPromptSubmit hook has no documented user-facing message; `show` is dropped.');
             break;
           default:
-            if (out.context || out.show || out.block) warns.push(`Antigravity has no ${event} hook (events: SessionStart, PreToolUse, PostToolUse, PreInvocation, PostInvocation, Stop); it never fires.`);
+            if (out.context || out.show || out.block) warns.push(`Antigravity has no ${event} hook (events: SessionStart, PreToolUse, PostToolUse, PreInvocation, PostInvocation, Stop, and UserPromptSubmit for portable plugin hooks); it never fires.`);
         }
         r.warn = warns.join(' ') || null;
         return r;
@@ -699,21 +822,22 @@
       // consumes the stream, and the task finishing wakes it. Documented: run_command takes CommandLine,
       // WaitMsBeforeAsync, IsDaemon and NotificationTimeoutSeconds, and manage_task lists, inspects, feeds and
       // kills background tasks (hooks page); "tools.<name>.background" = "always" runs an MCP tool's calls as
-      // background tasks (mcp page); a background task that finishes wakes the agent, completions reach it as
-      // queued messages, and a notice that a background task finished appears in the turn's "Worked for"
-      // section (changelog); /schedule is the timer variant of the same wake-up (schedule page). NOT documented,
+      // background tasks (mcp page); a background task that finishes wakes the agent (CLI changelog 1.5.10,
+      // stated for agy acp; 1.5.27 names background task notifications); /schedule is the timer variant of
+      // the same wake-up (schedule page). With NotificationTimeoutSeconds the agent is also woken while the
+      // command is still running (CLI changelog 1.5.17); that wake is not modelled. NOT documented,
       // so left unknown: the text of the completion message, whether it carries the task's stdout (the event),
       // when a mid-turn completion is read, whether a WaitMsBeforeAsync or IsDaemon task wakes differently, and
       // whether an MCP tool's background call wakes the way a run_command task does.
       watcher: {
         via: ['run_command', 'tool'],
         wakesIdle: true,
-        sources: [AGY_HOOKS, AGY_MCP, AGY_CHANGELOG, AGY_SCHEDULE],
+        sources: [AGY_HOOKS, AGY_MCP, AGY_CHANGELOG, AGY_SCHEDULE, AGY_CLI_LOG],
         // The tool call that starts a run_command watcher (only documented argument names).
         runCommand: (command, opts = {}) => ({ tool: 'run_command', args: { CommandLine: command, ...(opts.waitMs !== undefined ? { WaitMsBeforeAsync: opts.waitMs } : {}) } }),
         // The per-tool setting that makes an MCP tool's calls background tasks.
         toolConfig: (tool) => ({ tools: { [tool]: { background: 'always' } } }),
-        // The completion notice; the changelog says a notice appears, its wording is display-only and unverified.
+        // The completion notice; its wording is display-only and unverified.
         done: (id) => `Background task ${id} finished`,
         unknown: 'the completion message text, whether it carries the task output, and when a mid-turn completion is read',
       },
@@ -724,12 +848,16 @@
       banner: { glyph: '◆', title: 'GitHub Copilot' }, // display-only; wording unverified
       // Three surfaces share the name: the Copilot CLI ('cli'), VS Code agent mode ('ide') and the
       // Copilot SDK ('sdk'). The docs differ per surface, so most entries below are surface-split.
+      // Rechecked 2026-12-26 (CLI 1.0.129). 'read from source' means github/copilot-sdk, not docs, not a run.
       modes: ['interactive', 'headless'],
       surfaces: ['cli', 'ide', 'sdk'],
       defaults: { mode: 'interactive', surface: 'cli', version: null, protocol: null, optIns: [] },
       support: {
         mcp: {
-          CORE: { status: 'unknown', source: null, note: 'no Copilot doc says which MCP protocol revision it negotiates' },
+          CORE: {
+            status: 'yes', conditions: { minVersion: '1.0.81' }, otherwise: 'unknown', source: COPILOT_CHANGELOG,
+            note: 'CLI 1.0.81 changelog: "Ship MCP 2026-07-28 support to CLI, SDK, IDE, and in-memory clients"; the version number is the CLI\'s, the SDK and VS Code number theirs differently',
+          },
           TRANSPORT: {
             parts: {
               stdio: { status: 'yes', source: COPILOT_CLI_MCP },
@@ -739,8 +867,9 @@
           },
           TOOLS: { status: 'yes', source: COPILOT_VSCODE_MCP, note: 'subject to the session tool-approval policy; the CLI takes a per-server tools allowlist' },
           RESOURCES: {
-            status: 'partial', conditions: { surfaces: ['ide'] }, otherwise: 'unknown', source: COPILOT_VSCODE_MCP,
-            note: 'sessions read resources for MCP Apps only; native servers do not appear in the resource browser; the CLI and SDK pages do not mention resources',
+            status: 'partial', conditions: { surfaces: ['ide'] }, source: COPILOT_VSCODE_MCP,
+            note: 'sessions read resources for MCP Apps only; native servers do not appear in the resource browser',
+            otherwise: { status: 'partial', source: COPILOT_CHANGELOG, note: 'the CLI has host RPCs to read and list resources (1.0.70) and a resource dashboard (1.0.100); nothing says the model reads resources on its own' },
           },
           PROMPTS: {
             status: 'partial', conditions: { surfaces: ['sdk'] }, otherwise: 'unknown', source: COPILOT_SDK_MCP,
@@ -748,46 +877,63 @@
           },
           ELICITATION: {
             parts: {
-              form: { status: 'yes', conditions: { surfaces: ['ide'] }, otherwise: 'unknown', source: COPILOT_VSCODE_MCP, note: 'during an active turn; the CLI page is silent' },
-              url: { status: 'yes', conditions: { surfaces: ['ide'] }, otherwise: 'unknown', source: COPILOT_VSCODE_MCP, note: 'during an active turn; the CLI page is silent' },
+              form: { status: 'yes', source: COPILOT_VSCODE_MCP, note: 'VS Code: during an active turn. CLI: the changelog (1.0.107) describes MCP elicitation forms. SDK: the client handles requests with onElicitationRequest (read from source)' },
+              url: { status: 'yes', conditions: { surfaces: ['ide', 'sdk'] }, otherwise: 'unknown', source: COPILOT_VSCODE_MCP, note: 'VS Code: during an active turn. SDK: elicitation mode "url" (read from source, nodejs/src/types.ts). No CLI statement about URL mode' },
             },
           },
-          MRTR: { status: 'unknown', source: COPILOT_SDK_MCP, note: 'the SDK page mentions "multi round-trip continuations" for sampling and elicitation in passing; no API or input_required detail' },
+          MRTR: {
+            status: 'partial', conditions: { surfaces: ['sdk'] }, otherwise: 'unknown', source: COPILOT_SDK_MCP,
+            note: 'documented only for prompt retrieval in the SDK: a server can request sampling or elicitation through multi round-trip continuations',
+          },
           SUBSCRIPTIONS: {
             parts: {
-              list_changed: { status: 'unknown', source: COPILOT_VSCODE_MCP, note: 'docs only say to verify tool-list changes in each target Copilot client; the SDK documents a prompts.list_changed session event' },
-              listen: { status: 'unknown', source: null, note: 'no Copilot doc describes subscriptions/listen or pushed events waking an idle agent' },
+              list_changed: { status: 'yes', conditions: { surfaces: ['cli'], minVersion: '1.0.85' }, otherwise: 'unknown', source: COPILOT_CHANGELOG, note: 'CLI 1.0.85: same-turn tool-list refresh after change notifications, including modern subscription-based servers' },
+              listen: { status: 'unknown', source: COPILOT_CHANGELOG, note: 'the CLI changelog mentions subscriptions only for list changes; nothing says a pushed event reaches or wakes an idle agent' },
             },
           },
-          TASKS: { status: 'unknown', source: null, note: 'not documented' },
+          // The CLI changelog (1.0.41) has experimental Tasks for tools with taskSupport "required", the
+          // older design; nothing says the CLI declares the io.modelcontextprotocol/tasks extension.
+          TASKS: { status: 'unknown', source: COPILOT_CHANGELOG, note: 'the CLI has experimental Tasks for tools with taskSupport "required" (1.0.41), an older design; nothing mentions the tasks extension' },
           SKILLS: { status: 'unknown', source: COPILOT_VSCODE_MCP, note: 'the docs call skills separate from the MCP prompts protocol and ship them in agent plugins; Skills over MCP is not documented (a tracker mentions a VS Code flag)' },
           APPS: {
-            status: 'partial', conditions: { surfaces: ['ide'] }, otherwise: 'unknown', source: COPILOT_VSCODE_MCP,
-            note: 'experimental; VS Code renders Apps inline only, not fullscreen or picture-in-picture; the CLI and SDK pages do not mention Apps',
+            status: 'partial', conditions: { surfaces: ['ide', 'sdk'] }, otherwise: 'unknown', source: COPILOT_VSCODE_MCP,
+            note: 'experimental; VS Code renders Apps inline only, not fullscreen or picture-in-picture. SDK: needs enableMcpApps, the runtime MCP_APPS flag and the host\'s own renderer (read from source). No CLI statement',
           },
-          AUTH: { status: 'yes', source: COPILOT_VSCODE_MCP, note: 'OAuth in Copilot sessions; the CLI takes headers and environment variables' },
-          PROGRESS: { parts: { progress: { status: 'unknown', source: null }, cancellation: { status: 'unknown', source: null } } },
-          PAGINATION: { status: 'unknown', source: null },
+          AUTH: { status: 'yes', source: COPILOT_VSCODE_MCP, note: 'OAuth in Copilot sessions; the CLI command reference documents OAuth sign-in with /mcp auth, and takes headers and environment variables' },
+          PROGRESS: {
+            parts: {
+              progress: { status: 'yes', conditions: { surfaces: ['cli'] }, otherwise: 'unknown', source: COPILOT_CHANGELOG, note: 'the CLI shows MCP progress messages in the timeline (0.0.389); nothing says the model sees them' },
+              cancellation: { status: 'yes', conditions: { surfaces: ['cli'], minVersion: '1.0.85' }, otherwise: 'unknown', source: COPILOT_CHANGELOG, note: 'CLI 1.0.85: cancelling an MCP tool call notifies the server and ends the turn' },
+            },
+          },
+          PAGINATION: {
+            status: 'partial', conditions: { surfaces: ['sdk'] }, otherwise: 'unknown', source: COPILOT_SDK_MCP,
+            note: 'documented only for the SDK\'s host-side prompt listing (one page and an optional nextCursor)',
+          },
           COMPLETION: { status: 'unknown', source: null },
           ERRORS: { status: 'unknown', source: null },
           DEPRECATED: {
             parts: {
-              roots: { status: 'yes', conditions: { surfaces: ['ide'] }, otherwise: 'unknown', source: COPILOT_VSCODE_MCP, note: 'deprecated in MCP; integrations must check the negotiated capability' },
-              sampling: { status: 'yes', conditions: { surfaces: ['ide'] }, otherwise: 'unknown', source: COPILOT_VSCODE_MCP, note: 'deprecated in MCP; during an active turn, with per-server approval' },
+              roots: { status: 'unknown', source: COPILOT_VSCODE_MCP, note: 'deprecated in MCP; the VS Code page says to check the negotiated capability and returned roots, which does not say Copilot offers roots' },
+              sampling: { status: 'yes', conditions: { surfaces: ['ide', 'cli'] }, otherwise: 'unknown', source: COPILOT_VSCODE_MCP, note: 'deprecated in MCP; with approval. VS Code: during an active turn. CLI: the changelog adds sampling in 1.0.13' },
               logging: { status: 'unknown', source: null, note: 'not documented' },
             },
           },
         },
         hooks: {
-          http: { status: 'yes', conditions: { surfaces: ['cli'] }, otherwise: 'unknown', source: COPILOT_HOOKS_REF, note: 'preToolUse and permissionRequest URLs must be https; HTTP preToolUse hooks are fail-open. VS Code hooks are in public preview and the docs say events and configuration differ per surface' },
-          async: { status: 'unknown', source: COPILOT_HOOKS_REF, note: 'the docs describe only synchronous hooks that block the agent; no async hook type exists' },
+          http: { status: 'yes', conditions: { surfaces: ['cli'], minVersion: '1.0.35' }, otherwise: 'unknown', source: COPILOT_HOOKS_REF, note: 'preToolUse and permissionRequest URLs must be https; HTTP preToolUse hooks are fail-open; the CLI added HTTP hooks in 1.0.35' },
+          async: { status: 'unknown', source: COPILOT_HOOKS_REF, note: 'no async hook option is documented; the notification event fires asynchronously and its additionalContext can start work in an idle session' },
         },
       },
-      // Tool naming is not documented for Copilot; this form is unverified.
-      toolName: (server, tool) => `${server}-${tool}`,
+      // The CLI command reference ("MCP tool name sanitization") and the SDK README: server-tool,
+      // other characters replaced with "-", capped at 64. Punycode for Unicode and the numeric
+      // suffix on a truncation collision are not modelled.
+      toolName: (server, tool) => `${server}-${tool}`.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 64),
+      // No serverInstructions(): the CLI puts only allowlisted servers' instructions in the system
+      // prompt up front and retrieves others on demand, which the engine cannot express.
       // Copilot hooks (CLI): sessionStart, userPromptSubmitted, preToolUse, postToolUse, agentStop.
       // Only additionalContext on sessionStart and postToolUse (and subagentStart, notification)
-      // reaches the model; an agentStop "block" forces another turn with its reason as the
+      // reaches the model; a preToolUse "deny" gives the agent its reason; an agentStop "block" forces another turn with its reason as the
       // prompt, and the CLI ends the turn after 8 consecutive blocks. The docs do not say hook
       // output is shown to the user.
       hook(event, out, opts = {}) {
@@ -801,6 +947,12 @@
             r.continues = true;
           }
           if (out.context) warns.push('Copilot agentStop hooks take no additionalContext; return `block` to force another turn.');
+        } else if (event === 'PreToolUse') {
+          if (out.block) {
+            r.agent = `preToolUse hook denied the tool call: ${out.block}`;
+            r.role = 'tool · hook denial';
+          }
+          if (out.context) warns.push('Copilot documents no additionalContext for the PreToolUse hook; the agent does not see it.');
         } else if (event === 'SessionStart' || event === 'PostToolUse') {
           if (out.context) r.agent = `[${event === 'SessionStart' ? 'sessionStart' : 'postToolUse'} hook additionalContext]\n${out.context}`;
           if (out.block) warns.push(`Copilot ${event} hooks cannot block a turn.`);
@@ -2715,8 +2867,8 @@
       sups.push(s);
       if (s.status === 'no') extra = joinWarn(extra, `${R.h.label} does not support HTTP hooks${s.unmet.length ? ` here: ${s.unmet.join('; ')}` : ''}.`);
     }
-    // Stop additionalContext has a route only where an adapter declares one (claude-code, partial).
-    if (event === 'Stop' && out.additionalContext && !m.caveat) {
+    // Stop additionalContext has a route only where an adapter declares one (claude-code).
+    if (event === 'Stop' && out.additionalContext && !m.routed) {
       extra = joinWarn(extra, `${R.h.label} has no documented route for Stop-hook additionalContext; it reaches nobody.`);
     }
     R.lastHook = emit(R, caveat(R, {
@@ -4155,7 +4307,7 @@
     if (t.stdio && !t.http) return { drop: false, warn: null };
     if (t.stdio) return { drop: false, warn: `Channels need ${R.def.server} started as a local stdio subprocess; over its Streamable HTTP endpoint (${t.http.endpoint}) ${event} is not delivered. Set mcp.transports.stdio: false to model the remote deployment.` };
     const why = `channels are for local stdio servers; ${R.def.server} is remote HTTP only`;
-    return { drop: true, why, warn: `${R.h.label}: ${why}, and the only documented push for a remote HTTP server is list_changed, so ${R.def.server}:${event} is dropped and the idle session stays asleep. A background watcher (backgroundWatch with via 'monitor' or 'hook') is the documented way to hear the event.` };
+    return { drop: true, why, warn: `${R.h.label}: ${why}, so ${R.def.server}:${event} is dropped and the idle session stays asleep. Claude Code's MCP events (public beta, opt-in) can reach a remote HTTP server, but this replay does not model them; it models a background watcher (backgroundWatch with via 'monitor' or 'hook').` };
   }
 
   function watcherDone(R, w) {
@@ -4165,7 +4317,11 @@
     const wk = wd.wakesIdle && typeof wd.wakesIdle === 'object' ? wd.wakesIdle[w.via] : wd.wakesIdle;
     const woke = !!(wk && R.idle);
     const unverified = wd.unverifiedWake && wd.unverifiedWake[w.via];
-    const unknown = `${R.h.label} documents no payload for the completion notice, so whether the ${R.def.server}:${w.event} event itself reaches the agent is unknown (${wd.unknown}).`;
+    // An adapter that knows what follows a completion says so (notes); otherwise the payload is unknown.
+    const notes = wd.notes ? wd.notes(w.via, w.id, `${R.def.server}:${w.event}`) : [
+      `Watcher ${w.id} is finished; start another backgroundWatch to hear the next ${w.event}.`,
+      `${R.h.label} documents no payload for the completion notice, so whether the ${R.def.server}:${w.event} event itself reaches the agent is unknown (${wd.unknown}).`,
+    ];
     return {
       wakes: woke,
       user: line,
@@ -4173,8 +4329,7 @@
       warn: joinWarn(
         unverified && R.idle ? `Unverified: ${unverified}, so the idle session is not shown waking; the line is queued for the agent.` : null,
         woke || (unverified && R.idle) ? null : `The session is mid-turn, so nothing wakes: the completion of background task ${w.id} is queued for the agent.`,
-        `Watcher ${w.id} is finished; start another backgroundWatch to hear the next ${w.event}.`,
-        unknown,
+        ...notes,
       ),
     };
   }

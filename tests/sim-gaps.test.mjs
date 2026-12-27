@@ -35,21 +35,17 @@ const STEPS = "start('s'), say('done'), stop()";
 
 // ---- Stop additionalContext (#11008) ---------------------------------------------------------
 
-test('Stop additionalContext reaches the agent as a system reminder, without continuing the turn', () => {
+test('Stop additionalContext reaches the agent and continues the turn, and the user sees it', () => {
   const { hook, turn } = replay({ parts: STOP("{ additionalContext: 'x' }"), steps: STEPS, opts: CC });
   assert.equal(hook.parts.length, 1);
   assert.equal(hook.parts[0].role, 'system');
   assert.match(hook.parts[0].text, /^<system-reminder>\nStop hook additional context: x\n<\/system-reminder>$/);
-  assert.equal(turn.continues, false);
+  assert.equal(hook.user, 'Stop hook says: x');
+  assert.equal(turn.continues, true);
   assert.equal(hook.quiet, false);
   assert.equal(hook.raw, 'x');
-});
-
-test('Stop additionalContext is flagged undocumented in a caveat, never as confirmed', () => {
-  const { hook } = replay({ parts: STOP("{ additionalContext: 'x' }"), steps: STEPS, opts: CC });
-  assert.ok(hook.caveats && hook.caveats.length === 1, 'one caveat');
-  assert.match(hook.caveats[0], /Claude Code/);
-  assert.match(hook.caveats[0], /does not document|undocumented|not documented/);
+  assert.equal(hook.caveats, undefined);
+  assert.equal(hook.warn, null);
 });
 
 test('Stop context still warns and reaches nobody under claude-code (unchanged)', () => {

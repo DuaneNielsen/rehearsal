@@ -295,9 +295,8 @@ from the model, so two scenarios cannot disagree about what the system does. `st
   skills declares no skills extension. A plugin skill prints as `/<name>` (the live slash name, e.g.
   `/acme:drive`), never prefixed with the MCP server name. The default stays MCP delivery.
 - **Stop hook `additionalContext`**: a hook may return `{ additionalContext: 'text' }` on `Stop`.
-  Under `claude-code` it reaches the agent as a system reminder without forcing a continuation, and
-  the hook step carries a caveat: Claude Code's hooks docs do not confirm the field for Stop, so the
-  delivery is partial and unverified, never `yes`. Other harnesses warn that it reaches nobody.
+  Under `claude-code` it reaches the agent as a system reminder and continues the turn, and the user
+  sees `Stop hook says: ...` (hooks docs, checked 2026-12-26). Other harnesses warn that it reaches nobody.
   `context` on Stop is unchanged (warns, reaches nobody).
 - **`expect` sees a `meanwhile` reply**: each `w.call` log entry of the `meanwhile` (world) event
   carries the tool's `result`, and the latest world event is `last.world` (the 7th `expect`
@@ -416,10 +415,11 @@ authorization extensions and for an expired token. Without them a step is unchan
 
 ## Harness adapters
 
-The Claude Code adapter records the behaviour checked on 2026-11-27 against the
+The Claude Code adapter records the behaviour checked on 2026-12-26 (v2.1.358) against the
 [MCP](https://code.claude.com/docs/en/mcp), [channels](https://code.claude.com/docs/en/channels),
-[channel reference](https://code.claude.com/docs/en/channels-reference) and
-[hooks](https://code.claude.com/docs/en/hooks) documentation. This covers SessionStart,
+[channel reference](https://code.claude.com/docs/en/channels-reference),
+[hooks](https://code.claude.com/docs/en/hooks), [tools](https://code.claude.com/docs/en/tools-reference),
+[headless](https://code.claude.com/docs/en/headless) and [changelog](https://code.claude.com/docs/en/changelog) pages. This covers SessionStart,
 UserPromptSubmit, Stop, async delivery, HTTP hook restrictions on SessionStart and Setup,
 channels, tasks, skills over MCP and elicitation. Unverified features are marked `unknown`.
 
@@ -448,9 +448,41 @@ leaves open (no version pinned) becomes a caveat on the step, shown as an amber 
 exported as `caveats`. The export also carries `harnessSelection` and the resolved
 `harnessSupport` matrix.
 
-Every `codex` and `gemini-cli` entry is either sourced to the vendor's own docs (read
-2026-11-27) or an explicit `unknown` (`codex` leaves `source: null` and says the page is silent;
-`gemini-cli` cites the page it read). The `examples/` sims pin the Claude Code channel selection in
+The Antigravity adapter was checked on 2026-12-26 against antigravity.google/docs (hooks, MCP, MCP Apps, build MCP
+servers, build plugins) and the CLI [changelog](https://github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md)
+(1.6.4); none of it was tested against a running `agy` session. A hook's `context` under `PostToolUse` or
+`UserPromptSubmit` is modelled as a portable (Agent Plugins 1.1.0) plugin hook, in the App and the CLI only. Not
+modelled: a native `PostToolUse` hook replacing the tool output (`overwriteResult`), and the
+`NotificationTimeoutSeconds` wake of a command that is still running.
+
+The Copilot adapter was checked on 2026-12-26 against the GitHub Copilot [hooks](https://docs.github.com/en/copilot/reference/hooks-configuration),
+[CLI command](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference) and
+[SDK MCP](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/mcp) pages, the VS Code
+[MCP guide](https://code.visualstudio.com/api/extension-guides/ai/mcp), the CLI
+[changelog](https://github.com/github/copilot-cli/blob/main/changelog.md) (1.0.129) and the
+[SDK source](https://github.com/github/copilot-sdk). An entry read from the source says `read from source` in its
+note; none of it was tested against a running Copilot. A `minVersion` is a CLI version, and an older one reads
+`unknown`. Not modelled: the CLI puts only allowlisted servers' instructions in the system prompt up front and
+retrieves the others on demand, while the replay shows every server's; a truncated tool name gets no numeric
+suffix and Unicode is replaced, not Punycode-encoded; experimental Tasks for `taskSupport: "required"` tools.
+
+The Codex adapter was checked on 2026-12-26 against the [MCP](https://developers.openai.com/codex/mcp),
+[hooks](https://developers.openai.com/codex/hooks) and [changelog](https://learn.chatgpt.com/docs/changelog) pages and
+OpenAI's [source](https://github.com/openai/codex/tree/rust-v0.180.0/codex-rs) at 0.180.0. An entry read from the source
+and not from the docs says `read from source` in its note; none of it was tested against a running Codex. Not
+modelled: Codex keeps a tool call open while it polls an MCP task, and it asks for progress without showing it.
+The tool list is refreshed on `list_changed` only with `--enable mcp_tool_list_changed`, so the subscriptions
+example breaks its refresh requirement under `codex` without that opt-in.
+
+The Gemini CLI adapter was checked on 2026-12-26 against the [MCP](https://geminicli.com/docs/tools/mcp-server/) and
+[hooks](https://geminicli.com/docs/hooks/) pages and Google's [source](https://github.com/google-gemini/gemini-cli/tree/v0.74.1/packages/core)
+at 0.74.1. An entry read from the source says `read from source` in its note; none of it was tested against a running
+Gemini CLI. An `unknown` means no statement or implementation was found. Not modelled: Gemini CLI reads only the first
+page of `tools/list` and `prompts/list`, and the engine replays every page. Google's
+[README](https://github.com/google-gemini/gemini-cli/blob/v0.74.1/README.md) limits the CLI to Gemini Code Assist
+Standard or Enterprise, Code Assist for GitHub and paid API or Vertex keys since 2026-06-18.
+
+The `examples/` sims pin the Claude Code channel selection in
 `harnessOptions` (`--channels`, protocol 2025-11-25): Claude Code's v2 runtime does not register a
 channel server that negotiates 2026-07-28, and MCP Tasks need 2026-07-28, so a sim cannot have both.
 
@@ -561,9 +593,8 @@ push('mail.arrived', { from: 'OPS' }),   // the watcher finishes; the idle sessi
 - The next `push()` of that event completes the watcher. It is one-shot: after it, start another
   `backgroundWatch` to hear the next event. A completion wakes an idle session; mid-turn it is queued and does not
   wake. The event log and any open `eventsStream` see the push as usual.
-- Sourced (antigravity.google/docs: hooks, mcp, changelog, schedule): the `run_command` and `manage_task`
-  arguments, the per-tool `background` setting, that a finished background task wakes the agent, that
-  completions arrive as queued messages, and that a "background task finished" notice appears in the turn.
+- Sourced (antigravity.google/docs: hooks, mcp, schedule; the CLI changelog): the `run_command` and `manage_task`
+  arguments, the per-tool `background` setting, and that a finished background task wakes the agent.
   **Unknown, so not modelled:** the completion message text (the notice wording is display-only), whether it carries
   the task's stdout, so the event payload is not injected and the replay says so; when a mid-turn completion is read;
   whether `IsDaemon` or `WaitMsBeforeAsync` tasks wake differently; whether an MCP tool's background call wakes
@@ -602,18 +633,21 @@ band ("Not the agent") instead of the user's terminal or the agent's context; th
 
 ## Claude Code: channels are stdio-only; HTTP servers use a watcher
 
-Claude Code channels (`notifications/claude/channel`, `--channels`) are for local stdio servers; the only documented
-push for a remote HTTP server is `list_changed`. So under `claude-code` a `push()` depends on `def.mcp.transports`:
+Claude Code channels (`notifications/claude/channel`, `--channels`) are for local stdio servers. MCP events (public
+beta from v2.1.345, `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1`, claude.ai Pro/Max/Ultra, interactive terminal with Code
+Mode off, protocol 2026-07-28) can also wake Claude from a remote HTTP server; **the replay does not model them**. So under `claude-code` a `push()` depends on `def.mcp.transports`:
 
 - stdio only (`transports: { http: false }`): delivered as a channel, as before.
 - HTTP only (`transports: { stdio: false }`): dropped with a recorded warning; the idle session stays asleep, and a
   `subscribe()` line is not shown to the agent. The event is still in the event log.
 - both (the default): delivered as a stdio channel, with a warning that the HTTP deployment gets nothing.
 
-`backgroundWatch` documents the wake paths for an HTTP server: `via: 'monitor'` (the Monitor tool on the SSE feed;
-whether a Monitor line wakes an idle session is **unverified** in the docs, so the replay does not show it waking)
-and `via: 'hook'` (an `asyncRewake` command hook, which wakes the idle session; `hookEvent` defaults to
-`SessionStart`). Both need `command`; the event payload is not injected. The replay draws a Monitor watcher as the `Monitor(description)`
+`backgroundWatch` models two other wake paths for an HTTP server: `via: 'monitor'` (the Monitor tool on the SSE feed;
+each line reaches Claude and wakes it: the headless docs say so for a waiting `claude -p` run, and for an idle
+interactive session it was observed on 2026-12-26) and `via: 'hook'` (an `asyncRewake` command hook, which wakes the
+idle session only when the command exits with code 2, as the replay assumes; `hookEvent` defaults to `SessionStart`).
+Both need `command`; the event payload is not injected, although Claude receives what the command prints. Not modelled:
+the Monitor deadline (5 minutes by default, at most 30), its expiry notice, and a watch staying armed after a line. The replay draws a Monitor watcher as the `Monitor(description)`
 tool call with its command, and a hook watcher as the `asyncRewake` hook; "Ran command" is only for `run_command`.
 
 A requirement may be `{ text, owner: 'server' | 'client' }`. The owner shows in the traceability view and export,

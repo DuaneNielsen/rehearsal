@@ -36,10 +36,13 @@ AgentSim.define({ name: 'x', server: 'x', requirements: { A: 'a' },
 test('examples/subscriptions replays and passes under every harness', () => {
   const { S, def } = loadSim(join(ROOT, 'examples/subscriptions/subscriptions.sim.js'));
   for (const harness of Object.keys(S.harnesses)) {
-    const a = S.analyze(def, { harness });
+    // Codex acts on list_changed only with a feature flag; without it the refresh requirement breaks.
+    const a = S.analyze(def, harness === 'codex' ? { harness, optIns: ['--enable mcp_tool_list_changed'] } : { harness });
     assert.deepEqual([...a.problems], [], harness);
     for (const n of S.nodes(def)) assert.equal(a.status[n.id], 'pass', `${harness}: ${n.title}`);
   }
+  const plainCodex = S.analyze(def, { harness: 'codex' });
+  assert.deepEqual([...plainCodex.rows.filter((r) => r.state === 'broken').map((r) => r.id)], ['REFRESH']);
 });
 
 test('listen: the request carries _meta and the filter; the ack is the first message and carries the request id', () => {
@@ -158,20 +161,22 @@ test('Events (subscribe, push) stay a separate mechanism: no subscriptionId, no 
   assert.ok(!JSON.stringify(r.events.filter((e) => e.type === 'push' || e.type === 'event-sub')).includes(SUB));
 });
 
-test('harness support: delivery follows SUBSCRIPTIONS.list_changed, the stream is unknown for every adapter', () => {
+test('harness support: delivery follows SUBSCRIPTIONS.list_changed, the stream is no for gemini-cli and unknown elsewhere', () => {
   const steps = "listen({ toolsListChanged: true }), listChanged('tools')";
   const cc = sim(steps);
   assert.ok(cc.listens[0].caveats.some((c) => /SUBSCRIPTIONS|subscriptions\/listen/i.test(c) && /unknown|undocumented|not documented/i.test(c)), `${cc.listens[0].caveats}`);
   for (const h of Object.keys(cc.S.harnesses)) {
     const sel = cc.S.selectionOf(cc.def, { harness: h });
-    assert.equal(cc.S.resolveSupport(h, 'SUBSCRIPTIONS.listen_rpc', sel).status, 'unknown', h);
+    assert.equal(cc.S.resolveSupport(h, 'SUBSCRIPTIONS.listen_rpc', sel).status, h === 'gemini-cli' ? 'no' : 'unknown', h);
   }
   // claude -p only refreshes the tool list: list_changed is partial there, so the event carries a caveat.
   const headless = sim(steps, { opts: { harness: 'claude-code', mode: 'headless' } });
   assert.ok(headless.changes[0].caveats.length > 0);
-  // Codex documents nothing about list_changed: a caveat, and the refresh is still shown (not claimed absent).
+  // Codex only logs list_changed unless the feature flag is on: a warning without it, a caveat with it.
   const codex = sim(steps, { opts: { harness: 'codex' } });
-  assert.ok(codex.changes[0].caveats.length > 0);
+  assert.match(codex.changes[0].warn, /does not act on list-changed/);
+  const flagged = sim(steps, { opts: { harness: 'codex', optIns: ['--enable mcp_tool_list_changed'] } });
+  assert.ok(flagged.changes[0].caveats.length > 0);
 });
 
 test('apiSpec lists the subscription offer and the scenes that exercise it', () => {
@@ -235,8 +240,8 @@ test('listChanged refetch: a harness that does not refresh that list leaves the 
   assert.equal(tools.refetch.stale, false);
 });
 
-test('listChanged refetch: an undocumented harness shows the refetch with a caveat; nothing delivered means no refetch', () => {
-  const { changes } = refetchSim(`listChanged('tools', ${UNLOCK})`, { harness: 'codex' });
+test('listChanged refetch: a partial harness shows the refetch with a caveat; nothing delivered means no refetch', () => {
+  const { changes } = refetchSim(`listChanged('tools', ${UNLOCK})`, { harness: 'codex', optIns: ['--enable mcp_tool_list_changed'] });
   assert.ok(changes[0].caveats.length > 0);
   assert.deepEqual(plain(changes[0].agentTools), ['t', 'admin']);
   const none = refetchSim("listChanged('resources', { refetch: true })").changes[0];
