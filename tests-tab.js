@@ -37,7 +37,7 @@
     if (!d) return '';
     const tool = (/^Calls ([^(]+)\(/.exec(d.expected) || [])[1];
     const name = tool ? `<code>${esc(tool)}</code> ` : 'a call ';
-    const what = { missed: `${name}never called`, extra: 'too many extra calls', moved: `${name}called in another place`, failed: `${name}refused`, check: 'a check failed' }[d.cause];
+    const what = { missed: `${name}never called`, extra: 'too many extra calls', moved: `${name}called in another place`, failed: `${name}refused`, check: d.checks > 1 ? `${d.checks} checks failed` : 'a check failed' }[d.cause];
     const then = [...new Set(more.map((p) => p.turn).filter((t) => t !== d.turn))].map((t) => t + 1);
     return `${d.kind === 'wandered' ? 'Wandered' : 'Left the script'} in message ${d.turn + 1}: ${what}${then.length ? `, and again in message ${then.join(', ')}` : ''}`;
   }
@@ -312,8 +312,8 @@
     const line = (cls, label, text) => `<div class="row line ${cls}"><div class="kind">${label}</div><div class="cell">${text}</div></div>`;
     const said = (cls, label, see, text) => line(cls, esc(label), `<button type="button" class="io-line text" data-see="${see}" aria-haspopup="dialog">${esc(text.trim().split('\n')[0].replace(/[*`]/g, ''))}</button>`);
     steps = replay.steps(shown.scene);
-    // A failed check goes under the call it follows; one of no call, under its message. A place already naming it says enough.
-    const failed = shown.places.some((p) => p.cause === 'check') ? [] : shown.failed || [];
+    // A failed check goes under the call it follows; one of no call, under its message. The one a place names is said there.
+    const failed = (shown.failed || []).filter((c) => !shown.places.some((p) => p.cause === 'check' && p.expected.endsWith(`: ${c.label}`)));
     const checks = (turn, step, other) => failed.filter((c) => c.turn === turn && c.step === step).map((c) => `<div class="row place" data-place="check"><h3>Check failed <span>${esc(c.label)}</span></h3>${other ? '<p>The agent made this call with other arguments than the script does.</p>' : ''}</div>`).join('');
     const html = shown.flow.map((t, i) => {
       const here = shown.places.map((p, k) => ({ p, k })).filter(({ p }) => p.turn === i);
@@ -475,6 +475,7 @@
       const res = await fetch('/api/tests');
       const body = await res.json();
       if (!res.ok) throw new Error(body.error);
+      for (const t of body.tests) if (t.active) t.active.live ||= []; // a server older than this page sends none
       data = body;
       draw();
     } catch (err) {

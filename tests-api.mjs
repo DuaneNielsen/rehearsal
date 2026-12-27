@@ -9,10 +9,10 @@ import { trackOf } from './results.mjs';
 import { removeAll, vmVersion } from './vm.mjs';
 
 const refuse = (status, message) => Object.assign(new Error(message), { status });
-const brief = ({ id, model, agentVersion, started, ms, result, error, finding, messages, debrief, report, flow }) => ({
+const brief = ({ scene, id, model, agentVersion, started, ms, result, error, finding, messages, debrief, report, flow }, loaded) => ({
   id, model, agentVersion, started, ms, result, error, finding,
   costUsd: [...messages, debrief || {}, (debrief && debrief.then) || {}].reduce((n, m) => n + (m.costUsd || 0), 0),
-  distance: report && report.distance, places: placesOf({ flow, report, result }).map(({ kind, cause, turn, expected }) => ({ kind, cause, turn, expected })), track: flow && trackOf(flow),
+  distance: report && report.distance, places: placesOf({ flow, report, result }).map(({ kind, cause, turn, expected }) => ({ kind, cause, turn, expected, ...(cause === 'check' ? { checks: failedAt(loaded, { scene, report }).filter((c) => c.turn === turn).length } : {}) })), track: flow && trackOf(flow),
   failedChecks: report && !report.unplayed ? (report.checks || []).filter((c) => c.status === 'fail').map((c) => c.label) : [],
 });
 
@@ -105,7 +105,7 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
           key: sceneKey(c.scene), scene: c.scene, title: c.title, group: c.node.act || c.node.world,
           calls: c.turns.reduce((n, t) => n + t.calls.length, 0), needs: c.needs, missing: c.missing,
           state: c.state !== 'ready' ? c.state : runs.length ? worst(runs) : 'not run',
-          stale: runs.some((r) => r.stale), runs: runs.map(brief),
+          stale: runs.some((r) => r.stale), runs: runs.map((r) => brief(r, loaded)),
           active: active.has(c.scene) ? { ...active.get(c.scene), live: active.get(c.scene).live.map((r) => {
             try { return { ...r, track: soFar(liveFlow(simPath, loaded, c.node, c.scene, r.id)) }; } catch { return r; } // no journal yet
           }) } : null,
