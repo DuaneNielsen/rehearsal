@@ -15,7 +15,7 @@ const MAIL_SIM = join(ROOT, 'examples/mail/mail.sim.js');
 import { MCP_EXT_SIM, CC_CHANNELS, EXT_SIM_CHANNELS, withExtSim } from './ext-sim.mjs';
 
 // ---- claude-code adapter (REHEARSAL-T-HARNESS-CLAUDE) --------------------------------------------------
-// Facts read from https://code.claude.com/docs/en/{mcp,channels,channels-reference,hooks} on 2026-11-27.
+// Facts read from https://code.claude.com/docs/en/{mcp,channels,channels-reference,hooks,changelog}, rechecked 2026-12-26.
 
 const ccRows = (S, opts) => Object.fromEntries(S.supportMatrix('claude-code', S.selectionOf({}, { harness: 'claude-code', ...opts })).flatMap((r) => [[r.feature, r], ...(r.parts || []).map((p) => [p.feature, p])]));
 
@@ -24,7 +24,7 @@ test('claude-code: every flag is sourced or honestly unknown, and the unknown on
     assert.equal(JSON.stringify(S.validateAdapter('claude-code', S.harnesses['claude-code'])), '[]');
     const rows = ccRows(S, {});
     const unknown = Object.values(rows).filter((r) => !r.parts && r.declared === 'unknown').map((r) => r.feature).sort();
-    assert.deepEqual([...unknown], ['COMPLETION', 'DEPRECATED.logging', 'DEPRECATED.sampling', 'ERRORS', 'MRTR', 'PAGINATION']);
+    assert.deepEqual([...unknown], ['COMPLETION', 'DEPRECATED.logging', 'DEPRECATED.sampling', 'MRTR']);
     for (const r of Object.values(rows)) {
       if (r.parts) continue;
       if (r.declared === 'unknown') assert.equal(r.source, null, `${r.feature}: an unknown flag cites no source`);
@@ -35,10 +35,15 @@ test('claude-code: every flag is sourced or honestly unknown, and the unknown on
     // No flag the docs only partly cover reads as yes.
     assert.equal(rows.SKILLS.declared, 'partial');
     assert.equal(rows['SUBSCRIPTIONS.listen'].declared, 'partial');
+    assert.equal(rows.ERRORS.declared, 'partial');
+    assert.equal(ccRows(S, { version: '2.1.147' }).PAGINATION.status, 'yes');
+    assert.equal(ccRows(S, { version: '2.1.146' }).PAGINATION.status, 'partial');
+    assert.equal(ccRows(S, { mode: 'interactive' })['PROGRESS.progress'].status, 'yes');
+    assert.equal(ccRows(S, { mode: 'headless' })['PROGRESS.progress'].status, 'partial');
   });
 });
 
-test('claude-code: channels are opt-in, research preview, interactive, claude.ai/Console auth, and not on 2026-07-28', () => {
+test('claude-code: channels are opt-in, research preview, claude.ai/Console auth, and not on 2026-07-28', () => {
   withExtSim((S, def, n) => {
     const push = (opts) => S.run(def, n.id, undefined, undefined, { harness: 'claude-code', ...opts }).events.find((e) => e.type === 'push');
     const ok = push(CC_CHANNELS);
@@ -57,7 +62,7 @@ test('claude-code: channels are opt-in, research preview, interactive, claude.ai
     };
     dropped({ optIns: [] }, /needs opt-in --channels/);
     dropped({ protocol: '2026-07-28' }, /not on protocol 2026-07-28/);
-    dropped({ mode: 'headless' }, /interactive mode only/);
+    assert.equal(push({ ...CC_CHANNELS, mode: 'headless' }).wakes, true, 'channels run under claude -p too');
     dropped({ auth: 'api-key' }, /needs claude\.ai or console auth/);
     // A selection that leaves protocol or auth open delivers, with conditional caveats.
     const open = push({ optIns: ['--channels'] });

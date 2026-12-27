@@ -1,6 +1,6 @@
 // Claude Code push over a remote HTTP MCP server (#11262). Channels (notifications/claude/channel) are for local
-// stdio servers started with --channels; the only documented push for a remote HTTP server is list_changed. So a
-// push() on an HTTP-only sim is dropped with a recorded warning, and the documented wake paths on HTTP servers
+// stdio servers started with --channels. A push() on an HTTP-only sim is dropped with a recorded warning (MCP
+// events, a public beta that can reach HTTP servers, are not modelled), and the other wake paths on HTTP servers
 // (a Monitor on the SSE feed, an asyncRewake command hook) are modelled by backgroundWatch.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -48,7 +48,7 @@ test('HTTP-only server: the push is dropped, nothing wakes, and the warning says
   assert.equal(pushes[0].parts.length, 0);
   assert.equal(pushes[0].user, null);
   assert.match(pushes[0].warn, /channels are for local stdio servers/);
-  assert.match(pushes[0].warn, /list_changed/);
+  assert.match(pushes[0].warn, /MCP events .*does not model them/);
   assert.match(pushes[0].warn, /backgroundWatch/);
   assert.equal(r.idle, true, 'the session stays asleep');
 });
@@ -91,7 +91,7 @@ test('claude-code watcher is sourced and valid; only claude-code and antigravity
   for (const other of ['codex', 'gemini-cli', 'copilot']) assert.equal(S.harnesses[other].watcher, undefined, other);
 });
 
-test('a Monitor watcher on the SSE feed starts, and whether its line wakes an idle session is unverified', () => {
+test('a Monitor watcher on the SSE feed starts, and its line wakes the idle session', () => {
   const { watches, pushes, r } = sim(`backgroundWatch('e', { via: 'monitor', command: 'curl -N http://localhost/api/v1/events', endpoint: 'GET /api/v1/events' }), stop(), push('e', 'one')`, { transports: '{ stdio: false }' });
   const w = watches[0];
   assert.equal(w.via, 'monitor');
@@ -100,12 +100,12 @@ test('a Monitor watcher on the SSE feed starts, and whether its line wakes an id
   assert.deepEqual(plain(w.problems), []);
   assert.equal(w.warn, undefined);
   const p = pushes[0];
-  assert.equal(p.wakes, false, 'the docs do not say a Monitor line wakes an idle session, so it is not assumed');
-  assert.match(p.warn, /unverified/i);
-  assert.match(p.warn, /Monitor/);
+  assert.equal(p.wakes, true);
+  assert.match(p.warn, /a real Monitor watch stays armed/);
+  assert.doesNotMatch(p.warn, /unverified|unknown/i);
   assert.deepEqual(plain(p.watcher), { id: 'w1', via: 'monitor' });
-  assert.equal(p.parts.length, 1, 'the line is queued for the agent');
-  assert.equal(r.idle, true);
+  assert.equal(p.parts.length, 1, 'the line reaches the agent');
+  assert.equal(r.idle, false);
 });
 
 test('a Monitor line that arrives mid-turn is delivered without a wake claim', () => {
@@ -115,12 +115,13 @@ test('a Monitor line that arrives mid-turn is delivered without a wake claim', (
 });
 
 test('an asyncRewake command hook watcher wakes the idle session', () => {
-  const { watches, pushes, r } = sim("backgroundWatch('e', { via: 'hook', command: 'curl -N http://localhost/api/v1/events | head -n 1' }), stop(), push('e', 'one')", { transports: '{ stdio: false }' });
+  const { watches, pushes, r } = sim("backgroundWatch('e', { via: 'hook', command: 'curl -N http://localhost/api/v1/events | head -n 1; exit 2' }), stop(), push('e', 'one')", { transports: '{ stdio: false }' });
   const w = watches[0];
   assert.equal(w.via, 'hook');
   assert.equal(w.config.hooks.SessionStart[0].hooks[0].asyncRewake, true);
-  assert.equal(w.config.hooks.SessionStart[0].hooks[0].command, 'curl -N http://localhost/api/v1/events | head -n 1');
+  assert.equal(w.config.hooks.SessionStart[0].hooks[0].command, 'curl -N http://localhost/api/v1/events | head -n 1; exit 2');
   assert.equal(pushes[0].wakes, true);
+  assert.match(pushes[0].warn, /exits with code 2/);
   assert.equal(r.idle, false);
   assert.equal(pushes[0].caveats, undefined);
 });

@@ -35,7 +35,7 @@ What `projects/rehearsal` supports today against MCP spec revision **2026-07-28*
   `claude-code` / `codex` / `gemini-cli` / `antigravity` / `copilot`: `y` yes, `p` partial, `n`
   no, `u` unknown. A row split into parts gives each part (e.g. `form` / `url`). Conditions
   (interactive mode only, a minimum version, a surface, an opt-in) are in the row notes. `codex` and `gemini-cli` entries are all sourced to vendor docs read 2026-11-27 or an
-  explicit `u` (the vendor page is silent). An entry with no source is unverified elsewhere; most `u` values are "the vendor docs do not mention it".
+  explicit `u` (the vendor page is silent). `claude-code` entries were rechecked on 2026-12-26. An entry with no source is unverified elsewhere; most `u` values are "the vendor docs do not mention it".
 - **Status** — `supported`: the engine models it and `mcp.mjs` conforms where it applies;
   `partial`: one of them covers some of it; `missing`: neither does; `n-a`: does not apply.
 
@@ -50,17 +50,17 @@ What `projects/rehearsal` supports today against MCP spec revision **2026-07-28*
 | 5 | Resources | core | `resources/list`, `resources/read`, `resources/templates/list`, `notifications/resources/{list_changed,updated}` | `listResources`, `readResource`, templates, `watchResources` | list + read of one URI, empty templates | `RESOURCES` y/u/y/u/p | supported | no `icons`/`size`, no `https://` |
 | 6 | Prompts | core | `prompts/list`, `prompts/get`, `notifications/prompts/list_changed` | `prompts`, `prompt` (+ `input_required` on `mrtrLoop`), `listPrompts` (paged) | n-a (no prompts) | `PROMPTS` y/u/y/u/p | supported | list change has no agent effect (row 10) |
 | 7 | Argument completion | core | `completion/complete` | `complete()`, `def.completions`, 100 cap | n-a (nothing to complete) | `COMPLETION` u/u/u/u/u | supported | no harness documents it |
-| 8 | Pagination and list caching | core | `cursor`/`nextCursor`; `ttlMs`, `cacheScope` | `*Config` paging on tools/prompts/resources/skills | one page, `ttlMs` + `cacheScope` | `PAGINATION` u/u/u/u/u | supported | no per-authorization lists |
-| 9 | Progress and cancellation | core | `notifications/progress`, `notifications/cancelled` | `progressCall()`: progress, interrupt, rate limit, overlap, cancel race | n-a (no long calls) | progress p/u/u/u/u; cancel p/u/u/u/u | supported | server-sent `notifications/cancelled` ending a listen |
+| 8 | Pagination and list caching | core | `cursor`/`nextCursor`; `ttlMs`, `cacheScope` | `*Config` paging on tools/prompts/resources/skills | one page, `ttlMs` + `cacheScope` | `PAGINATION` y/u/u/u/u | supported | no per-authorization lists; only cc is sourced |
+| 9 | Progress and cancellation | core | `notifications/progress`, `notifications/cancelled` | `progressCall()`: progress, interrupt, rate limit, overlap, cancel race | n-a (no long calls) | progress y/u/u/u/u; cancel p/u/u/u/u | supported | server-sent `notifications/cancelled` ending a listen |
 | 10 | `subscriptions/listen` and list-changed | core | `subscriptions/listen`, `notifications/subscriptions/acknowledged` | `listen`, `listChanged` (opt-in `refetch`), `resourceUpdated`, `endListen` | none (static lists) | list_changed y/u/u/u/u; listen u/u/u/u/u | partial | `mcp.mjs` opens no stream; harness `listen` support unknown |
 | 11 | Multi round-trip requests | core | `InputRequiredResult`, `inputRequests`, `inputResponses`, `requestState` | `mrtr`, `readResource`, `prompt` + `ctx.inputRequired` on `mrtrLoop` | n-a | `MRTR` u/u/u/u/u | supported | no harness documents it |
 | 12 | Elicitation (form, URL) | core client feature | `elicitation/create` inside `inputRequests` | `elicit` (form, URL), multi-round via `mrtr` | n-a | form y/u/u/u/y; url y/u/u/u/y | supported | cx/gm/ag undocumented |
-| 13 | Error codes | core | `-32020`, `-32021`, `-32022`, `-32602`, `-32601`, `isError` | `MCP_ERRORS`, `rpcFail`, `apiSpec().errors` | `-32601`/`-32602`/`-32022`/`-32700` | `ERRORS` u/u/u/u/u | supported | no harness documents it |
+| 13 | Error codes | core | `-32020`, `-32021`, `-32022`, `-32602`, `-32601`, `isError` | `MCP_ERRORS`, `rpcFail`, `apiSpec().errors` | `-32601`/`-32602`/`-32022`/`-32700` | `ERRORS` p/u/u/u/u | supported | only cc documents `isError` results |
 | 14 | Deprecated: roots, sampling, logging | deprecated (+ removed methods) | `roots/list`, `sampling/createMessage`, `notifications/message` | `mrtr`, `logCall`, `removed`; `analyze().deprecations` | removed `ping` refused on modern | roots y/u/u/u/y; sampling u/u/u/u/y; logging u/u/u/u/u | partial | none known in the sim; roots/sampling/logging harness support mostly unknown |
 | 15 | Tasks extension | extension `io.modelcontextprotocol/tasks` | `tasks/get`, `tasks/update`, `tasks/cancel`, `notifications/tasks` | `async` tool + `task*` steps: poll, input, fail, cancel | n-a (no long tools) | `TASKS` y/u/u/u/u | supported | no `notifications/tasks` |
 | 16 | Skills over MCP | extension `io.modelcontextprotocol/skills` | `skills/list`, `skills/get`, `resources/read`, `resources/directory/read` | `skills*` steps: manifest, digest, approval | n-a (serves no skills) | `SKILLS` p/u/u/u/u | supported | no host prompting-mode model |
 | 17 | MCP Apps | extension `io.modelcontextprotocol/ui` | `_meta.ui.resourceUri` → `ui://`; `ui/*` over postMessage | `app()`, `tool.ui`, `uiResources`, `ui/*` bridge | n-a (no `ui://`) | `APPS` n/u/u/y/p | partial | `size-changed`; HTML not run |
-| 18 | Events (extra row) | extension `io.modelcontextprotocol/events` (Beta) | `events/list`, `events/poll`, `events/stream`, `events/subscribe` | `events` + `subscribe` + `push` + `eventsList` + `eventsPoll` + `eventsStream` | none | channels p/u/u/u/u | partial | no `events/error`, `terminated`, `truncated`; no webhook (server-to-server, out of scope) |
+| 18 | Events (extra row) | extension `io.modelcontextprotocol/events` (Beta) | `events/list`, `events/poll`, `events/stream`, `events/subscribe` | `events` + `subscribe` + `push` + `eventsList` + `eventsPoll` + `eventsStream` | none | channels p/u/u/u/u | partial | cc MCP events (beta) not modelled; no `events/error`, `terminated`, `truncated`; no webhook (server-to-server, out of scope) |
 
 **Supported (14):** 1 Stateless core, 2 Transports, 3 Authorization, 4 Tools, 5 Resources, 6 Prompts,
 7 Completion, 8 Pagination and caching, 9 Progress and cancellation, 11 MRTR, 12 Elicitation,
@@ -176,8 +176,8 @@ At the first audit (`c7e6c6487`) it was missing 11, partial 7, supported 0.
   own stream. Client cancels with `notifications/cancelled` on stdio or by closing the stream on
   HTTP. Servers send `notifications/cancelled` only to tear down a `subscriptions/listen`.
   **Now:** `progressCall()` shows a long call reporting progress and the user interrupting it.
-  Claude Code's entries are `partial` (progress is documented only as keeping a call alive;
-  cancellation only for tasks). Also modelled, as `progressCall` options: rate limiting
+  Claude Code's progress is `yes` in interactive mode (changelog; `claude -p` is `partial`) and
+  cancellation is `partial` (documented only for tasks). Also modelled, as `progressCall` options: rate limiting
   (`minIntervalMs` makes the server drop notifications closer than the interval except the final
   one; `floodPerSecond` flags an unthrottled server that exceeds it, the spec's SHOULD);
   overlapping requests (`concurrent: [{ token }]` streams each under its own token, interleaved,
@@ -282,7 +282,9 @@ At the first audit (`c7e6c6487`) it was missing 11, partial 7, supported 0.
   `listen` registry is unchanged: poll reads the event log, not `R.listens`.
   **Relation to row 10:** both rows live under the adapters' one `SUBSCRIPTIONS` feature, as
   different parts. Events uses the `listen` part (Claude Code channels: `partial`, research preview,
-  opt-in with `--channels`, claude.ai or console auth, not on 2026-07-28 connections); core
+  opt-in with `--channels`, claude.ai or console auth, not on 2026-07-28 connections; also under
+  `claude -p`). Claude Code also documents MCP events (public beta, v2.1.345+, opt-in by environment
+  variable, 2026-07-28), which the engine does not model; core
   `subscriptions/listen` uses `listen_rpc`, which no adapter declares. The old `supportsEvents: true`
   claim for Claude Code that disagreed with the client matrix is gone: the channels entry is now
   sourced and `partial`. Webhook delivery (`events/subscribe`) has the server POST to a client-supplied

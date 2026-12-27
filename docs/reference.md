@@ -295,9 +295,8 @@ from the model, so two scenarios cannot disagree about what the system does. `st
   skills declares no skills extension. A plugin skill prints as `/<name>` (the live slash name, e.g.
   `/acme:drive`), never prefixed with the MCP server name. The default stays MCP delivery.
 - **Stop hook `additionalContext`**: a hook may return `{ additionalContext: 'text' }` on `Stop`.
-  Under `claude-code` it reaches the agent as a system reminder without forcing a continuation, and
-  the hook step carries a caveat: Claude Code's hooks docs do not confirm the field for Stop, so the
-  delivery is partial and unverified, never `yes`. Other harnesses warn that it reaches nobody.
+  Under `claude-code` it reaches the agent as a system reminder and continues the turn, and the user
+  sees `Stop hook says: ...` (hooks docs, checked 2026-12-26). Other harnesses warn that it reaches nobody.
   `context` on Stop is unchanged (warns, reaches nobody).
 - **`expect` sees a `meanwhile` reply**: each `w.call` log entry of the `meanwhile` (world) event
   carries the tool's `result`, and the latest world event is `last.world` (the 7th `expect`
@@ -416,10 +415,11 @@ authorization extensions and for an expired token. Without them a step is unchan
 
 ## Harness adapters
 
-The Claude Code adapter records the behaviour checked on 2026-11-27 against the
+The Claude Code adapter records the behaviour checked on 2026-12-26 (v2.1.358) against the
 [MCP](https://code.claude.com/docs/en/mcp), [channels](https://code.claude.com/docs/en/channels),
-[channel reference](https://code.claude.com/docs/en/channels-reference) and
-[hooks](https://code.claude.com/docs/en/hooks) documentation. This covers SessionStart,
+[channel reference](https://code.claude.com/docs/en/channels-reference),
+[hooks](https://code.claude.com/docs/en/hooks), [tools](https://code.claude.com/docs/en/tools-reference),
+[headless](https://code.claude.com/docs/en/headless) and [changelog](https://code.claude.com/docs/en/changelog) pages. This covers SessionStart,
 UserPromptSubmit, Stop, async delivery, HTTP hook restrictions on SessionStart and Setup,
 channels, tasks, skills over MCP and elicitation. Unverified features are marked `unknown`.
 
@@ -602,18 +602,21 @@ band ("Not the agent") instead of the user's terminal or the agent's context; th
 
 ## Claude Code: channels are stdio-only; HTTP servers use a watcher
 
-Claude Code channels (`notifications/claude/channel`, `--channels`) are for local stdio servers; the only documented
-push for a remote HTTP server is `list_changed`. So under `claude-code` a `push()` depends on `def.mcp.transports`:
+Claude Code channels (`notifications/claude/channel`, `--channels`) are for local stdio servers. MCP events (public
+beta from v2.1.345, `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1`, claude.ai Pro/Max/Ultra, interactive terminal with Code
+Mode off, protocol 2026-07-28) can also wake Claude from a remote HTTP server; **the replay does not model them**. So under `claude-code` a `push()` depends on `def.mcp.transports`:
 
 - stdio only (`transports: { http: false }`): delivered as a channel, as before.
 - HTTP only (`transports: { stdio: false }`): dropped with a recorded warning; the idle session stays asleep, and a
   `subscribe()` line is not shown to the agent. The event is still in the event log.
 - both (the default): delivered as a stdio channel, with a warning that the HTTP deployment gets nothing.
 
-`backgroundWatch` documents the wake paths for an HTTP server: `via: 'monitor'` (the Monitor tool on the SSE feed;
-whether a Monitor line wakes an idle session is **unverified** in the docs, so the replay does not show it waking)
-and `via: 'hook'` (an `asyncRewake` command hook, which wakes the idle session; `hookEvent` defaults to
-`SessionStart`). Both need `command`; the event payload is not injected. The replay draws a Monitor watcher as the `Monitor(description)`
+`backgroundWatch` models two other wake paths for an HTTP server: `via: 'monitor'` (the Monitor tool on the SSE feed;
+each line reaches Claude and wakes it: the headless docs say so for a waiting `claude -p` run, and for an idle
+interactive session it was observed on 2026-12-26) and `via: 'hook'` (an `asyncRewake` command hook, which wakes the
+idle session only when the command exits with code 2, as the replay assumes; `hookEvent` defaults to `SessionStart`).
+Both need `command`; the event payload is not injected, although Claude receives what the command prints. Not modelled:
+the Monitor deadline (5 minutes by default, at most 30), its expiry notice, and a watch staying armed after a line. The replay draws a Monitor watcher as the `Monitor(description)`
 tool call with its command, and a hook watcher as the `asyncRewake` hook; "Ran command" is only for `run_command`.
 
 A requirement may be `{ text, owner: 'server' | 'client' }`. The owner shows in the traceability view and export,

@@ -19,7 +19,7 @@ before(() => { dir = mkdtempSync(join(tmpdir(), 'rehearsal-progress-')); });
 after(() => { rmSync(dir, { recursive: true, force: true }); });
 
 // A one-tool sim; `body` is the tool's run(s, a, ctx), `opts` the progressCall options.
-function sim({ body, opts = '{}', extra = '', harness } = {}) {
+function sim({ body, opts = '{}', extra = '', harness, mode } = {}) {
   const src = `const { start, user, progressCall, expect, stop } = AgentSim.steps;
 AgentSim.define({ name: 'x', server: 'x', requirements: { A: 'a' },
   ${harness ? `harness: '${harness}',` : ''}
@@ -29,7 +29,7 @@ AgentSim.define({ name: 'x', server: 'x', requirements: { A: 'a' },
   const p = join(dir, `s${seq++}.sim.js`);
   writeFileSync(p, src, 'utf8');
   const { S, def } = loadSim(p);
-  const r = S.run(def, S.nodes(def)[0].id, undefined, undefined, {});
+  const r = S.run(def, S.nodes(def)[0].id, undefined, undefined, mode ? { mode } : {});
   return { S, def, r, ev: r.events.find((e) => e.type === 'tool') };
 }
 
@@ -124,11 +124,13 @@ test('timeout: progress resets the idle clock, the maximum still cancels; no res
   assert.equal(fine.cancel, undefined, 'progress every 2 s keeps a 3 s idle timeout alive');
 });
 
-test('harness honesty: claude-code progress is only partly documented, codex stays unknown, both caveat', () => {
-  const cc = sim({ harness: 'claude-code' }).ev;
+test('harness honesty: claude-code shows progress interactively, partly under claude -p; codex stays unknown', () => {
+  const shown = sim({ harness: 'claude-code' }).ev;
+  assert.ok(!(shown.caveats || []).some((c) => /idle timeout|keeping a call alive/.test(c)), `${shown.caveats}`);
+  const cc = sim({ harness: 'claude-code', mode: 'headless' }).ev;
   const cx = sim({ harness: 'codex' }).ev;
-  assert.ok(cc.caveats.some((c) => /idle timeout/.test(c)), 'the documented idle-timeout fact is carried');
-  assert.ok(cx.caveats.length >= 1 && cx.caveats.every((c) => !/idle timeout/.test(c)));
+  assert.ok(cc.caveats.some((c) => /keeping a call alive/.test(c)), 'the documented claude -p limit is carried');
+  assert.ok(cx.caveats.length >= 1 && cx.caveats.every((c) => !/keeping a call alive/.test(c)));
 });
 
 test('apiSpec marks the tool as reporting progress', () => {

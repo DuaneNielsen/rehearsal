@@ -73,8 +73,8 @@ test('modern connect: discover probe, instructions reach the agent, tools/call c
   assert.match(connect.parts[0].text, /^# MCP Server Instructions\n\n## x\nUse t\.$/);
   assert.match(connect.user, /x MCP server connected \(protocol 2026-07-28 · x 0\.0\.0\)/);
   // Claude Code's sourced table (REHEARSAL-T-HARNESS-CLAUDE) declares CORE 'partial': the v2 runtime negotiates
-  // 2026-07-28 only with servers that support it, depending on version and flag fetching. The step says so.
-  assert.ok(connect.caveats.some((c) => /Stateless core.*only partly supported: The v2 client runtime/.test(c)), 'CORE support is partial, so the step says so');
+  // 2026-07-28 only with servers that support it. The step says so.
+  assert.ok(connect.caveats.some((c) => /Stateless core.*only partly supported: On v2\.1\.323\+/.test(c)), 'CORE support is partial, so the step says so');
   assert.equal(tools.parts.length, 1);
   const call = tool.wire[0].msg;
   assert.equal(call.method, 'tools/call');

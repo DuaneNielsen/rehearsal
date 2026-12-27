@@ -6,7 +6,7 @@
 //   tools         { name: { implements: [ID], doc, example, async?, task?, run(state, args, ctx) } }
 //                 async: true serves the tool as an MCP task (see the Tasks extension section)
 //   hooks         { SessionStart: { implements: [ID], async?, run(state, ctx) } }   returns { context, show, block }
-//                 (Stop also takes additionalContext: claude-code only, undocumented, delivered with a caveat)
+//                 (Stop also takes additionalContext: claude-code only, where it continues the turn)
 //   skills        { name: { implements: [ID], summary, body, delivery? } }  Skills over MCP (progressive load);
 //                 delivery: 'plugin' marks a skill the harness loads from plugin files by its description:
 //                 same load step, and the catalog and load print /<name> (no server prefix), but no MCP Skills support row, extension or wire
@@ -136,8 +136,9 @@
     return { mcp, hooks: { http: legacy(flags.httpHooks), async: legacy(flags.asyncHooks) } };
   }
 
-  // Claude Code's support table. Every fact is read from the vendor docs on 2026-11-27:
+  // Claude Code's support table. Every fact is read from the vendor docs, rechecked on 2026-12-26 (v2.1.358):
   //   MCP       https://code.claude.com/docs/en/mcp
+  //   changelog https://code.claude.com/docs/en/changelog
   //   channels  https://code.claude.com/docs/en/channels  and  .../channels-reference
   //   hooks     https://code.claude.com/docs/en/hooks
   // A feature the docs do not mention is 'unknown', never 'yes' and never 'no'.
@@ -145,13 +146,15 @@
   const CC_CHANNELS = 'https://code.claude.com/docs/en/channels';
   const CC_HOOKS = 'https://code.claude.com/docs/en/hooks';
   const CC_TOOLS = 'https://code.claude.com/docs/en/tools-reference';
+  const CC_HEADLESS = 'https://code.claude.com/docs/en/headless';
+  const CC_CHANGELOG = 'https://code.claude.com/docs/en/changelog';
   const ccUnknown = (note) => ({ status: 'unknown', source: null, note });
   const CC_ELICIT_HEADLESS = { status: 'partial', note: 'In claude -p and Agent SDK sessions there is no dialog: an Elicitation hook (or onElicitation callback) can answer, otherwise Claude Code asks the server to cancel the task.', source: CC_MCP };
   const CLAUDE_CODE_SUPPORT = {
     mcp: {
       CORE: {
         status: 'partial', source: CC_MCP,
-        note: 'The v2 client runtime (TypeScript SDK 2.0) negotiates 2026-07-28 with servers that support it and connects to every other server as v1 does; which runtime a session gets depends on version and feature-flag fetching. Select a protocol to see per-feature effects.',
+        note: 'On v2.1.323+ Claude Code connects only through the v2 client runtime (TypeScript SDK 2.x): it negotiates 2026-07-28 with servers that support it and uses the earlier handshake with the others. MCP_SDK_GENERATION=v1 is a compatibility mode that always uses the earlier handshake. Select a protocol to see per-feature effects.',
       },
       TRANSPORT: {
         source: CC_MCP,
@@ -204,10 +207,10 @@
             // The engine's push() models Claude Code channels (notifications/claude/channel), a Claude Code
             // extension that is not the MCP subscriptions/listen call.
             status: 'partial',
-            conditions: { optIn: '--channels', excludeProtocols: ['2026-07-28'], auth: ['claude.ai', 'console'], modes: ['interactive'] },
-            otherwise: { status: 'no', note: 'Channels are research preview and opt-in per session with --channels (the flag is not in --help); they need claude.ai or Console API-key auth, are unavailable on Bedrock, Google Cloud and Foundry, are ignored with claude -p, and a server that negotiates 2026-07-28 is not registered as a channel on the v2 runtime.', source: CC_CHANNELS },
+            conditions: { optIn: '--channels', excludeProtocols: ['2026-07-28'], auth: ['claude.ai', 'console'] },
+            otherwise: { status: 'no', note: 'Channels are research preview and opt-in per session with --channels (the flag is not in --help); they need claude.ai or Console API-key auth, are unavailable on Bedrock, Google Cloud and Foundry, and a server that negotiates 2026-07-28 is not registered as a channel on the v2 runtime.', source: CC_CHANNELS },
             source: CC_CHANNELS,
-            note: 'Research preview; the flag syntax and protocol contract may change. Team and Enterprise need the channelsEnabled managed setting, and the server must be on an approved allowlist (or use --dangerously-load-development-channels). This is notifications/claude/channel, a Claude Code extension, not MCP subscriptions/listen; Claude Code documents no support for subscriptions/listen itself.',
+            note: 'Research preview; the flag syntax and protocol contract may change. Team and Enterprise need the channelsEnabled managed setting, and the server must be on an approved allowlist (or use --dangerously-load-development-channels, which claude -p ignores). Channels also run with claude -p, where tools that need terminal input are disabled. This is notifications/claude/channel, a Claude Code extension, not MCP subscriptions/listen. Not modelled: MCP events (public beta, v2.1.345+, CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1, claude.ai Pro/Max/Ultra, interactive terminal with Code Mode off, HTTP or stdio on 2026-07-28, ' + CC_MCP + '), which can wake Claude from a remote HTTP server.',
           },
         },
       },
@@ -221,7 +224,7 @@
         status: 'partial', conditions: { minVersion: '2.1.331', modes: ['interactive'] },
         otherwise: { status: 'no', note: 'MCP skills need v2.1.331+ and are not supported in claude -p, cloud sessions, GitHub Actions, remote-control server mode or the Agent SDK.', source: CC_MCP },
         source: CC_MCP,
-        note: 'Public beta. Skills are named server:skill and run as /server:skill; the user types the command or Claude loads the skill (auto mode: a classifier decides without reading it; manual and acceptEdits modes prompt). Needs a recent model, a direct Anthropic connection with flag fetching on, and is off by default for Team/Enterprise /login and for API-key and Console logins (rolling out). Up to 100 skills per server.',
+        note: 'Public beta. Skills are named server:skill and run as /server:skill; the user types the command or Claude loads the skill (auto mode: a classifier decides without reading it; manual and acceptEdits modes prompt). Needs a recent model and, outside cloud providers, a direct Anthropic connection with flag fetching on. On for Pro, Max, Ultra, API-key and Console logins; off for Team/Enterprise /login until the organization turns it on (on by default from 2027-01-21) and on cloud providers until an administrator does. Up to 100 skills per server.',
       },
       APPS: { status: 'no', source: 'https://modelcontextprotocol.io/extensions/client-matrix.md', note: 'The MCP extension client matrix lists Claude Code as not supporting MCP Apps (Claude web and Desktop do); the Claude Code docs only say ui:// resources are excluded from @ suggestions and the resource list.' },
       AUTH: {
@@ -231,13 +234,26 @@
       PROGRESS: {
         source: CC_MCP,
         parts: {
-          progress: { status: 'partial', source: CC_MCP, note: 'Documented only as keeping a call alive: the per-call idle timeout (5 minutes for HTTP/SSE/WebSocket/connectors, 30 for stdio) counts progress notifications. Whether the user sees progress is not documented.' },
+          progress: {
+            status: 'yes', conditions: { modes: ['interactive'] },
+            otherwise: { status: 'partial', note: 'With claude -p progress is documented only as keeping a call alive.', source: CC_MCP },
+            source: CC_CHANGELOG,
+            note: 'The user sees progress: the changelog fixes its rendering in the collapsed tool view and, from 2.1.283, shows the latest progress of a backgrounded call. The per-call idle timeout (5 minutes for HTTP/SSE/WebSocket/connectors, 30 for stdio) also counts it.',
+          },
           cancellation: { status: 'partial', source: CC_MCP, note: 'Documented only for tasks: tasks/cancel is sent when Claude or the person stops a task while the server is connected, not on exit, and the server may still finish it. MCP-level request cancellation is not documented.' },
         },
       },
-      PAGINATION: ccUnknown('Not mentioned in the MCP docs page.'),
+      PAGINATION: {
+        status: 'yes', conditions: { minVersion: '2.1.147' },
+        otherwise: { status: 'partial', note: 'Before v2.1.147 some lists stop at the first page.', source: CC_CHANGELOG },
+        source: CC_CHANGELOG,
+        note: 'tools/list (2.1.144), resources, templates and prompts (2.1.147) are followed past the first page. skills/list paging is not mentioned.',
+      },
       COMPLETION: ccUnknown('Not mentioned in the MCP docs page.'),
-      ERRORS: ccUnknown('Not mentioned in the MCP docs page.'),
+      ERRORS: {
+        status: 'partial', source: CC_MCP,
+        note: 'Documented for tool results: with isError: true Claude receives the text as the tool\'s error message (long text is cut in the middle). Handling of JSON-RPC protocol errors in general is not documented.',
+      },
       DEPRECATED: {
         source: CC_MCP,
         parts: {
@@ -326,6 +342,8 @@
       // shows the latest progress; stopping sends tasks/cancel and tells Claude no result is coming,
       // and a stopped task is never followed again. The docs quote only the "completed." line; the
       // same form is assumed for the other terminal statuses.
+      // Unconfirmed on 2026-12-26: for a local session the page now says "Ask Claude for the result"; only cloud
+      // sessions are said to pick it up unprompted. wakesIdle stays until a live test settles it.
       tasks: {
         delivery: 'poll',
         wakesIdle: true,
@@ -334,14 +352,14 @@
         stopped: (id) => `MCP task ${id} was stopped; no result is coming.`,
         source: CC_MCP,
       },
-      // Checked against https://code.claude.com/docs/en/hooks on 2026-11-27:
+      // Checked against https://code.claude.com/docs/en/hooks on 2026-12-26:
       //  - SessionStart, UserPromptSubmit: plain stdout and hookSpecificOutput.additionalContext reach the
       //    agent as a system reminder that starts with the hook's name; `show` (systemMessage) is a
       //    warning shown to the user.
       //  - Stop: decision "block" + reason (or exit 2) stops Claude from stopping, and the reason is
       //    the agent's feedback, labelled "Stop hook feedback" in the transcript. Plain stdout on Stop is
-      //    not documented as reaching anybody. `additionalContext` on Stop is NOT in the docs: the engine
-      //    delivers it as a system reminder, no continuation, with a caveat (partial, never yes).
+      //    not documented as reaching anybody. hookSpecificOutput.additionalContext on Stop is non-error
+      //    feedback that continues the conversation; the user sees "Stop hook says: ...".
       //    stop_hook_active and an 8-continuation cap guard loops
       //    (CLAUDE_CODE_STOP_HOOK_BLOCK_CAP); the engine does not model the cap.
       //  - async ("async": true, command hooks only): cannot block; additionalContext and systemMessage
@@ -373,12 +391,12 @@
             r.continues = true;
           }
           if (out.additionalContext) {
-            // Not confirmed by the hooks docs (hookSpecificOutput.additionalContext on Stop): modelled as
-            // a system reminder that does not force a continuation, and always carried with a caveat.
             const reminder = `<system-reminder>\nStop hook additional context: ${out.additionalContext}\n</system-reminder>`;
             r.agent = r.agent ? `${r.agent}\n${reminder}` : reminder;
             if (!out.block) r.role = 'system';
-            r.caveat = 'Claude Code: Stop-hook additionalContext is undocumented. The hooks docs do not confirm it for Stop (one 2.1.322 trace showed the text reach the model once); treat delivery as unverified.';
+            r.continues = true;
+            r.routed = true;
+            r.user = [r.user, `Stop hook says: ${out.additionalContext}`].filter(Boolean).join('\n');
           }
           if (out.context) {
             r.warn = 'Claude Code documents no route for plain Stop-hook output to the agent. Return `block` (decision "block" with a reason) to reach the agent or `show` to reach the user.';
@@ -392,18 +410,24 @@
       // a push() for a server that offers no stdio transport, and says so for one that offers both.
       channels: 'stdio',
       // Wake paths that reach an idle session from a remote HTTP server's outside event stream (backgroundWatch).
-      // Documented: the Monitor tool runs a background command whose output lines reach the agent, and a command
-      // hook with asyncRewake runs in the background and wakes the agent when it finishes. NOT documented, so
-      // unverified: whether a Monitor line wakes an IDLE session (the docs describe delivery, not waking).
+      // Monitor: each output line reaches Claude (tools-reference), and a claude -p run that is only waiting on
+      // the watch "keeps responding to what the watch reports" (headless). For an idle interactive session no doc
+      // sentence says so; a line, and the expiry notice, were observed waking one on 2026-12-26.
+      // asyncRewake: wakes Claude only when the command exits with code 2, showing it stderr, or stdout (hooks).
+      // Not modelled: the Monitor deadline (5 min default, 30 max, 10 with -p), its expiry notice, a watch
+      // staying armed after a line, and the command's output as the agent's message.
       watcher: {
         via: ['monitor', 'hook'],
-        wakesIdle: { monitor: false, hook: true },
-        unverifiedWake: { monitor: 'the docs describe a Monitor line reaching the agent but do not say whether it wakes an idle session' },
-        sources: [CC_TOOLS, CC_HOOKS],
+        wakesIdle: { monitor: true, hook: true },
+        sources: [CC_TOOLS, CC_HEADLESS, CC_HOOKS],
+        notes: (via, id, event) => (via === 'hook'
+          ? [`Watcher ${id} is finished; start another backgroundWatch to hear the next ${event}.`,
+            'Claude Code wakes only if the hook command exits with code 2, which this replay assumes. It shows Claude the hook\'s stderr, or stdout if stderr is empty; the replay does not add the event, since it cannot know what the command prints.']
+          : [`The replay ends watcher ${id} here; a real Monitor watch stays armed until its command exits or its deadline passes (5 minutes by default), so start another backgroundWatch to model the next ${event}.`,
+            'Each output line reaches Claude; the replay does not add the event, since it cannot know what the command prints.']),
         monitor: (command, opts = {}) => ({ tool: 'Monitor', args: { command, description: opts.description || 'watch the server event feed' } }),
         hook: (command, opts = {}) => ({ hooks: { [opts.hookEvent || 'SessionStart']: [{ hooks: [{ type: 'command', command, async: true, asyncRewake: true }] }] } }),
         done: (id, via) => (via === 'hook' ? `Async hook ${id} finished` : `Monitor ${id}: new output`),
-        unknown: 'the notice wording and whether it carries the event payload',
       },
       push(server, event, text) {
         return {
@@ -2715,8 +2739,8 @@
       sups.push(s);
       if (s.status === 'no') extra = joinWarn(extra, `${R.h.label} does not support HTTP hooks${s.unmet.length ? ` here: ${s.unmet.join('; ')}` : ''}.`);
     }
-    // Stop additionalContext has a route only where an adapter declares one (claude-code, partial).
-    if (event === 'Stop' && out.additionalContext && !m.caveat) {
+    // Stop additionalContext has a route only where an adapter declares one (claude-code).
+    if (event === 'Stop' && out.additionalContext && !m.routed) {
       extra = joinWarn(extra, `${R.h.label} has no documented route for Stop-hook additionalContext; it reaches nobody.`);
     }
     R.lastHook = emit(R, caveat(R, {
@@ -4155,7 +4179,7 @@
     if (t.stdio && !t.http) return { drop: false, warn: null };
     if (t.stdio) return { drop: false, warn: `Channels need ${R.def.server} started as a local stdio subprocess; over its Streamable HTTP endpoint (${t.http.endpoint}) ${event} is not delivered. Set mcp.transports.stdio: false to model the remote deployment.` };
     const why = `channels are for local stdio servers; ${R.def.server} is remote HTTP only`;
-    return { drop: true, why, warn: `${R.h.label}: ${why}, and the only documented push for a remote HTTP server is list_changed, so ${R.def.server}:${event} is dropped and the idle session stays asleep. A background watcher (backgroundWatch with via 'monitor' or 'hook') is the documented way to hear the event.` };
+    return { drop: true, why, warn: `${R.h.label}: ${why}, so ${R.def.server}:${event} is dropped and the idle session stays asleep. Claude Code's MCP events (public beta, opt-in) can reach a remote HTTP server, but this replay does not model them; it models a background watcher (backgroundWatch with via 'monitor' or 'hook').` };
   }
 
   function watcherDone(R, w) {
@@ -4165,7 +4189,11 @@
     const wk = wd.wakesIdle && typeof wd.wakesIdle === 'object' ? wd.wakesIdle[w.via] : wd.wakesIdle;
     const woke = !!(wk && R.idle);
     const unverified = wd.unverifiedWake && wd.unverifiedWake[w.via];
-    const unknown = `${R.h.label} documents no payload for the completion notice, so whether the ${R.def.server}:${w.event} event itself reaches the agent is unknown (${wd.unknown}).`;
+    // An adapter that knows what follows a completion says so (notes); otherwise the payload is unknown.
+    const notes = wd.notes ? wd.notes(w.via, w.id, `${R.def.server}:${w.event}`) : [
+      `Watcher ${w.id} is finished; start another backgroundWatch to hear the next ${w.event}.`,
+      `${R.h.label} documents no payload for the completion notice, so whether the ${R.def.server}:${w.event} event itself reaches the agent is unknown (${wd.unknown}).`,
+    ];
     return {
       wakes: woke,
       user: line,
@@ -4173,8 +4201,7 @@
       warn: joinWarn(
         unverified && R.idle ? `Unverified: ${unverified}, so the idle session is not shown waking; the line is queued for the agent.` : null,
         woke || (unverified && R.idle) ? null : `The session is mid-turn, so nothing wakes: the completion of background task ${w.id} is queued for the agent.`,
-        `Watcher ${w.id} is finished; start another backgroundWatch to hear the next ${w.event}.`,
-        unknown,
+        ...notes,
       ),
     };
   }
