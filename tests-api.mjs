@@ -149,7 +149,7 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
         await runner(simPath, {
           scenes, runs, model, control: mine,
           onEvent: (e) => {
-            note = e.type === 'image' ? `Building the agent image from ${e.base}. This happens once.` : null;
+            note = e.type === 'image' ? `Building the agent image from ${e.base}. This happens once.` : e.type === 'waiting' ? 'Waiting for a sandbox.' : null;
             if (e.type === 'run') active.get(e.scene)?.live.push({ id: e.id, started: new Date().toISOString() });
             if (e.type === 'end') {
               const used = settings.agent.credentials === claude.credentials && account();

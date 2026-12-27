@@ -115,6 +115,7 @@ export async function resultsText(simPath, loaded, { scene, run, place } = {}) {
     let asked;
     try { asked = findScene(loaded, scene).pathKey; } catch { throw new Error(`No scene "${scene}". The tests are: ${tests.map((x) => x.title).join('; ')}`); }
     const t = tests.find((x) => x.scene === asked);
+    if (!t && findScene(loaded, scene).leaf && !promptCases(loaded, { scene }).length) return `${asked}\nThis scene has no user message, so there is no test of it.`;
     if (!t) throw new Error(`"${scene}" is not a test. A test is a whole path, up to a scene with none after it: ${tests.map((x) => x.title).join('; ')}`);
     if (run) return oneRun(t.scene, kept[t.scene] || [], run, place, readFindings(simPath));
     if (!t.runs.length) return `${t.scene}\n${t.state === 'ready' ? 'Ready to run, and not run yet.' : t.state === 'negative' ? 'A negative test: checked by replay, never given to an agent.' : `Not ready: ${why(t)}.`}`;

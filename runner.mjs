@@ -210,7 +210,7 @@ export const DEBRIEF = 'That was a test, and it is over: do not call any more to
 // What the agent said when asked afterwards; what it said once it had seen the script comes first.
 export const advice = (debrief) => (debrief ? (debrief.then && debrief.then.reply) || debrief.reply || '' : '');
 
-async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures = {}, image, model, allowExtra, budget, timeoutMs, debrief, onRun = () => {}, onStep = () => {} }) {
+async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures = {}, image, model, allowExtra, budget, timeoutMs, debrief, onRun = () => {}, onStep = () => {}, onQueued = () => {} }) {
   const started = new Date();
   const id = `${started.toISOString().replace(/[-:]/g, '').replace(/\..*/, '')}-${randomBytes(3).toString('hex')}`;
   const dir = join(runsDir(simPath), sceneKey(node.pathKey), id);
@@ -242,7 +242,7 @@ async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures 
       if (msg.method === HOOK_METHOD || msg.method === 'tools/call') onStep();
       return answer;
     }, sock);
-    machine = await startMachine({ name: `rehearsal-${id.toLowerCase()}`, image, hosts: agent.hosts, credentials: agent.credentials ? agent.credentials() : [], sockets: [{ host: sock, guest: SOCKET }] });
+    machine = await startMachine({ name: `rehearsal-${id.toLowerCase()}`, image, hosts: agent.hosts, credentials: agent.credentials ? agent.credentials() : [], sockets: [{ host: sock, guest: SOCKET }], onQueued });
     const stopped = () => { if (control.stopped) throw new Error('stopped'); }; // while the machine was coming up, say
     stopped();
     const ready = await machine.exec(['sh', '-c', `mkdir -p ${GUEST} ${WORK} && chown ${USER} ${WORK}`]);
@@ -335,7 +335,7 @@ export async function runTests(simPath, { scenes, runs = 1, model, parallel = 2,
     for (let job = queue.shift(); job && !control.stopped; job = queue.shift()) {
       onEvent({ type: 'start', scene: job.node.pathKey, title: job.node.title, n: job.n, runs });
       const scene = job.node.pathKey;
-      const run = await runOnce(loaded, simPath, job.node, { ...opts, onRun: (id) => onEvent({ type: 'run', scene, id }), onStep: () => onEvent({ type: 'step', scene }) });
+      const run = await runOnce(loaded, simPath, job.node, { ...opts, onRun: (id) => onEvent({ type: 'run', scene, id }), onStep: () => onEvent({ type: 'step', scene }), onQueued: () => onEvent({ type: 'waiting', scene, title: job.node.title }) });
       if (!run) return;
       replaceFindings(simPath, (f) => f.author === AUTHOR && f.path === run.scene && f.test && f.test.batch !== batch, batch);
       done.push(run);
@@ -393,6 +393,7 @@ async function main(argv) {
     allowExtra: number('--allow-extra', ALLOW_EXTRA, { min: 0 }), budget: number('--budget', null, { min: 0.01, whole: false }),
     timeoutMs: number('--timeout', 10, { min: 0.1, whole: false }) * 60_000, rebuild: argv.includes('--rebuild-image'), ...(argv.includes('--no-debrief') ? { debrief: false } : {}),
     onEvent: (e) => {
+      if (e.type === 'waiting') say(`${e.title}: waiting for a sandbox`);
       if (e.type === 'image') say(`Building the agent image from ${e.base}. This happens once.`);
       if (e.type === 'end') say(`${e.title} (run ${e.n} of ${e.runs}): ${runText(e.run)}${e.run.flow ? `\n${drawn(e.run)}` : ''}`);
       if (e.type === 'end' && advice(e.run.debrief)) say(`  Asked afterwards, it said: ${advice(e.run.debrief).trim().replaceAll('\n', '\n  ')}`);
