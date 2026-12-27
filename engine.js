@@ -357,6 +357,7 @@
   const COPILOT_CLI_MCP = 'https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers';
   const COPILOT_SDK_MCP = 'https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/mcp';
   const COPILOT_HOOKS_REF = 'https://docs.github.com/en/copilot/reference/hooks-configuration';
+  const COPILOT_CHANGELOG = 'https://github.com/github/copilot-cli/blob/main/changelog.md';
 
   const harnesses = {
     'claude-code': {
@@ -847,12 +848,16 @@
       banner: { glyph: '◆', title: 'GitHub Copilot' }, // display-only; wording unverified
       // Three surfaces share the name: the Copilot CLI ('cli'), VS Code agent mode ('ide') and the
       // Copilot SDK ('sdk'). The docs differ per surface, so most entries below are surface-split.
+      // Rechecked 2026-12-26 (CLI 1.0.129). 'read from source' means github/copilot-sdk, not docs, not a run.
       modes: ['interactive', 'headless'],
       surfaces: ['cli', 'ide', 'sdk'],
       defaults: { mode: 'interactive', surface: 'cli', version: null, protocol: null, optIns: [] },
       support: {
         mcp: {
-          CORE: { status: 'unknown', source: null, note: 'no Copilot doc says which MCP protocol revision it negotiates' },
+          CORE: {
+            status: 'yes', conditions: { minVersion: '1.0.81' }, otherwise: 'unknown', source: COPILOT_CHANGELOG,
+            note: 'CLI 1.0.81 changelog: "Ship MCP 2026-07-28 support to CLI, SDK, IDE, and in-memory clients"; the version number is the CLI\'s, the SDK and VS Code number theirs differently',
+          },
           TRANSPORT: {
             parts: {
               stdio: { status: 'yes', source: COPILOT_CLI_MCP },
@@ -862,8 +867,9 @@
           },
           TOOLS: { status: 'yes', source: COPILOT_VSCODE_MCP, note: 'subject to the session tool-approval policy; the CLI takes a per-server tools allowlist' },
           RESOURCES: {
-            status: 'partial', conditions: { surfaces: ['ide'] }, otherwise: 'unknown', source: COPILOT_VSCODE_MCP,
-            note: 'sessions read resources for MCP Apps only; native servers do not appear in the resource browser; the CLI and SDK pages do not mention resources',
+            status: 'partial', conditions: { surfaces: ['ide'] }, source: COPILOT_VSCODE_MCP,
+            note: 'sessions read resources for MCP Apps only; native servers do not appear in the resource browser',
+            otherwise: { status: 'partial', source: COPILOT_CHANGELOG, note: 'the CLI has host RPCs to read and list resources (1.0.70) and a resource dashboard (1.0.100); nothing says the model reads resources on its own' },
           },
           PROMPTS: {
             status: 'partial', conditions: { surfaces: ['sdk'] }, otherwise: 'unknown', source: COPILOT_SDK_MCP,
@@ -871,46 +877,63 @@
           },
           ELICITATION: {
             parts: {
-              form: { status: 'yes', conditions: { surfaces: ['ide'] }, otherwise: 'unknown', source: COPILOT_VSCODE_MCP, note: 'during an active turn; the CLI page is silent' },
-              url: { status: 'yes', conditions: { surfaces: ['ide'] }, otherwise: 'unknown', source: COPILOT_VSCODE_MCP, note: 'during an active turn; the CLI page is silent' },
+              form: { status: 'yes', source: COPILOT_VSCODE_MCP, note: 'VS Code: during an active turn. CLI: the changelog (1.0.107) describes MCP elicitation forms. SDK: the client handles requests with onElicitationRequest (read from source)' },
+              url: { status: 'yes', conditions: { surfaces: ['ide', 'sdk'] }, otherwise: 'unknown', source: COPILOT_VSCODE_MCP, note: 'VS Code: during an active turn. SDK: elicitation mode "url" (read from source, nodejs/src/types.ts). No CLI statement about URL mode' },
             },
           },
-          MRTR: { status: 'unknown', source: COPILOT_SDK_MCP, note: 'the SDK page mentions "multi round-trip continuations" for sampling and elicitation in passing; no API or input_required detail' },
+          MRTR: {
+            status: 'partial', conditions: { surfaces: ['sdk'] }, otherwise: 'unknown', source: COPILOT_SDK_MCP,
+            note: 'documented only for prompt retrieval in the SDK: a server can request sampling or elicitation through multi round-trip continuations',
+          },
           SUBSCRIPTIONS: {
             parts: {
-              list_changed: { status: 'unknown', source: COPILOT_VSCODE_MCP, note: 'docs only say to verify tool-list changes in each target Copilot client; the SDK documents a prompts.list_changed session event' },
-              listen: { status: 'unknown', source: null, note: 'no Copilot doc describes subscriptions/listen or pushed events waking an idle agent' },
+              list_changed: { status: 'yes', conditions: { surfaces: ['cli'], minVersion: '1.0.85' }, otherwise: 'unknown', source: COPILOT_CHANGELOG, note: 'CLI 1.0.85: same-turn tool-list refresh after change notifications, including modern subscription-based servers' },
+              listen: { status: 'unknown', source: COPILOT_CHANGELOG, note: 'the CLI changelog mentions subscriptions only for list changes; nothing says a pushed event reaches or wakes an idle agent' },
             },
           },
-          TASKS: { status: 'unknown', source: null, note: 'not documented' },
+          // The CLI changelog (1.0.41) has experimental Tasks for tools with taskSupport "required", the
+          // older design; nothing says the CLI declares the io.modelcontextprotocol/tasks extension.
+          TASKS: { status: 'unknown', source: COPILOT_CHANGELOG, note: 'the CLI has experimental Tasks for tools with taskSupport "required" (1.0.41), an older design; nothing mentions the tasks extension' },
           SKILLS: { status: 'unknown', source: COPILOT_VSCODE_MCP, note: 'the docs call skills separate from the MCP prompts protocol and ship them in agent plugins; Skills over MCP is not documented (a tracker mentions a VS Code flag)' },
           APPS: {
-            status: 'partial', conditions: { surfaces: ['ide'] }, otherwise: 'unknown', source: COPILOT_VSCODE_MCP,
-            note: 'experimental; VS Code renders Apps inline only, not fullscreen or picture-in-picture; the CLI and SDK pages do not mention Apps',
+            status: 'partial', conditions: { surfaces: ['ide', 'sdk'] }, otherwise: 'unknown', source: COPILOT_VSCODE_MCP,
+            note: 'experimental; VS Code renders Apps inline only, not fullscreen or picture-in-picture. SDK: needs enableMcpApps, the runtime MCP_APPS flag and the host\'s own renderer (read from source). No CLI statement',
           },
-          AUTH: { status: 'yes', source: COPILOT_VSCODE_MCP, note: 'OAuth in Copilot sessions; the CLI takes headers and environment variables' },
-          PROGRESS: { parts: { progress: { status: 'unknown', source: null }, cancellation: { status: 'unknown', source: null } } },
-          PAGINATION: { status: 'unknown', source: null },
+          AUTH: { status: 'yes', source: COPILOT_VSCODE_MCP, note: 'OAuth in Copilot sessions; the CLI command reference documents OAuth sign-in with /mcp auth, and takes headers and environment variables' },
+          PROGRESS: {
+            parts: {
+              progress: { status: 'yes', conditions: { surfaces: ['cli'] }, otherwise: 'unknown', source: COPILOT_CHANGELOG, note: 'the CLI shows MCP progress messages in the timeline (0.0.389); nothing says the model sees them' },
+              cancellation: { status: 'yes', conditions: { surfaces: ['cli'], minVersion: '1.0.85' }, otherwise: 'unknown', source: COPILOT_CHANGELOG, note: 'CLI 1.0.85: cancelling an MCP tool call notifies the server and ends the turn' },
+            },
+          },
+          PAGINATION: {
+            status: 'partial', conditions: { surfaces: ['sdk'] }, otherwise: 'unknown', source: COPILOT_SDK_MCP,
+            note: 'documented only for the SDK\'s host-side prompt listing (one page and an optional nextCursor)',
+          },
           COMPLETION: { status: 'unknown', source: null },
           ERRORS: { status: 'unknown', source: null },
           DEPRECATED: {
             parts: {
-              roots: { status: 'yes', conditions: { surfaces: ['ide'] }, otherwise: 'unknown', source: COPILOT_VSCODE_MCP, note: 'deprecated in MCP; integrations must check the negotiated capability' },
-              sampling: { status: 'yes', conditions: { surfaces: ['ide'] }, otherwise: 'unknown', source: COPILOT_VSCODE_MCP, note: 'deprecated in MCP; during an active turn, with per-server approval' },
+              roots: { status: 'unknown', source: COPILOT_VSCODE_MCP, note: 'deprecated in MCP; the VS Code page says to check the negotiated capability and returned roots, which does not say Copilot offers roots' },
+              sampling: { status: 'yes', conditions: { surfaces: ['ide', 'cli'] }, otherwise: 'unknown', source: COPILOT_VSCODE_MCP, note: 'deprecated in MCP; with approval. VS Code: during an active turn. CLI: the changelog adds sampling in 1.0.13' },
               logging: { status: 'unknown', source: null, note: 'not documented' },
             },
           },
         },
         hooks: {
-          http: { status: 'yes', conditions: { surfaces: ['cli'] }, otherwise: 'unknown', source: COPILOT_HOOKS_REF, note: 'preToolUse and permissionRequest URLs must be https; HTTP preToolUse hooks are fail-open. VS Code hooks are in public preview and the docs say events and configuration differ per surface' },
-          async: { status: 'unknown', source: COPILOT_HOOKS_REF, note: 'the docs describe only synchronous hooks that block the agent; no async hook type exists' },
+          http: { status: 'yes', conditions: { surfaces: ['cli'], minVersion: '1.0.35' }, otherwise: 'unknown', source: COPILOT_HOOKS_REF, note: 'preToolUse and permissionRequest URLs must be https; HTTP preToolUse hooks are fail-open; the CLI added HTTP hooks in 1.0.35' },
+          async: { status: 'unknown', source: COPILOT_HOOKS_REF, note: 'no async hook option is documented; the notification event fires asynchronously and its additionalContext can start work in an idle session' },
         },
       },
-      // Tool naming is not documented for Copilot; this form is unverified.
-      toolName: (server, tool) => `${server}-${tool}`,
+      // The CLI command reference ("MCP tool name sanitization") and the SDK README: server-tool,
+      // other characters replaced with "-", capped at 64. Punycode for Unicode and the numeric
+      // suffix on a truncation collision are not modelled.
+      toolName: (server, tool) => `${server}-${tool}`.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 64),
+      // No serverInstructions(): the CLI puts only allowlisted servers' instructions in the system
+      // prompt up front and retrieves others on demand, which the engine cannot express.
       // Copilot hooks (CLI): sessionStart, userPromptSubmitted, preToolUse, postToolUse, agentStop.
       // Only additionalContext on sessionStart and postToolUse (and subagentStart, notification)
-      // reaches the model; an agentStop "block" forces another turn with its reason as the
+      // reaches the model; a preToolUse "deny" gives the agent its reason; an agentStop "block" forces another turn with its reason as the
       // prompt, and the CLI ends the turn after 8 consecutive blocks. The docs do not say hook
       // output is shown to the user.
       hook(event, out, opts = {}) {
@@ -924,6 +947,12 @@
             r.continues = true;
           }
           if (out.context) warns.push('Copilot agentStop hooks take no additionalContext; return `block` to force another turn.');
+        } else if (event === 'PreToolUse') {
+          if (out.block) {
+            r.agent = `preToolUse hook denied the tool call: ${out.block}`;
+            r.role = 'tool · hook denial';
+          }
+          if (out.context) warns.push('Copilot documents no additionalContext for the PreToolUse hook; the agent does not see it.');
         } else if (event === 'SessionStart' || event === 'PostToolUse') {
           if (out.context) r.agent = `[${event === 'SessionStart' ? 'sessionStart' : 'postToolUse'} hook additionalContext]\n${out.context}`;
           if (out.block) warns.push(`Copilot ${event} hooks cannot block a turn.`);

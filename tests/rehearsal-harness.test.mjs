@@ -414,41 +414,57 @@ for (const [name, path] of [['mail', MAIL_SIM], ['mini-mail', MINI_MAIL_SIM]]) {
 }
 
 // ---- GitHub Copilot adapter (VS Code agent mode, Copilot CLI, Copilot SDK) ----
-const COPILOT_UNKNOWN = ['CORE', 'MRTR', 'SUBSCRIPTIONS', 'TASKS', 'SKILLS', 'PROGRESS', 'PAGINATION', 'COMPLETION', 'ERRORS', 'hooks.async'];
+const COPILOT_UNKNOWN = ['TASKS', 'SKILLS', 'SUBSCRIPTIONS.listen', 'COMPLETION', 'ERRORS', 'DEPRECATED.roots', 'DEPRECATED.logging', 'hooks.async'];
+const copilotAt = (S, key, opts) => S.resolveSupport('copilot', key, S.selectionOf({}, { harness: 'copilot', ...opts })).status;
 
 test('copilot: the adapter conforms and every undocumented feature is unknown, never yes', () => {
   const S = loadEngine();
   assert.equal(JSON.stringify(S.validateAdapter('copilot', S.harnesses.copilot)), '[]');
-  const at = (surface) => Object.fromEntries(S.supportMatrix('copilot', S.selectionOf({}, { harness: 'copilot', surface })).map((r) => [r.feature, r.status]));
   for (const surface of ['cli', 'ide', 'sdk']) {
-    const m = at(surface);
-    for (const k of COPILOT_UNKNOWN) assert.equal(m[k], 'unknown', `${surface} ${k}`);
-    assert.equal(m.TOOLS, 'yes');
-  }
-  for (const k of ['SUBSCRIPTIONS.listen', 'SUBSCRIPTIONS.list_changed', 'DEPRECATED.logging']) {
-    assert.equal(S.resolveSupport('copilot', k, S.selectionOf({}, { harness: 'copilot' })).status, 'unknown', k);
+    for (const k of COPILOT_UNKNOWN) assert.equal(copilotAt(S, k, { surface }), 'unknown', `${surface} ${k}`);
+    assert.equal(copilotAt(S, 'TOOLS', { surface }), 'yes');
   }
 });
 
-test('copilot: elicitation, sampling, roots, Apps, resources and prompts depend on the surface', () => {
+test('copilot: support depends on the surface', () => {
   const S = loadEngine();
-  const st = (key, surface) => S.resolveSupport('copilot', key, S.selectionOf({}, { harness: 'copilot', surface })).status;
-  for (const key of ['ELICITATION.form', 'ELICITATION.url', 'DEPRECATED.roots', 'DEPRECATED.sampling']) {
-    assert.equal(st(key, 'ide'), 'yes', key);
-    assert.equal(st(key, 'cli'), 'unknown', key);
-    assert.equal(st(key, 'sdk'), 'unknown', key);
+  const rows = {
+    // [cli, ide, sdk]
+    CORE: ['yes', 'yes', 'yes'],
+    'ELICITATION.form': ['yes', 'yes', 'yes'],
+    'ELICITATION.url': ['unknown', 'yes', 'yes'],
+    'DEPRECATED.sampling': ['yes', 'yes', 'unknown'],
+    RESOURCES: ['partial', 'partial', 'partial'],
+    APPS: ['unknown', 'partial', 'partial'],
+    PROMPTS: ['unknown', 'unknown', 'partial'],
+    MRTR: ['unknown', 'unknown', 'partial'],
+    PAGINATION: ['unknown', 'unknown', 'partial'],
+    'SUBSCRIPTIONS.list_changed': ['yes', 'unknown', 'unknown'],
+    'PROGRESS.progress': ['yes', 'unknown', 'unknown'],
+    'PROGRESS.cancellation': ['yes', 'unknown', 'unknown'],
+    'hooks.http': ['yes', 'unknown', 'unknown'],
+  };
+  for (const [key, want] of Object.entries(rows)) {
+    assert.deepEqual(['cli', 'ide', 'sdk'].map((surface) => copilotAt(S, key, { surface })), want, key);
   }
-  for (const key of ['APPS', 'RESOURCES']) {
-    assert.equal(st(key, 'ide'), 'partial', key);
-    assert.equal(st(key, 'cli'), 'unknown', key);
-  }
-  assert.equal(st('PROMPTS', 'sdk'), 'partial');
-  assert.equal(st('PROMPTS', 'ide'), 'unknown');
   const apps = S.resolveSupport('copilot', 'APPS', S.selectionOf({}, { harness: 'copilot', surface: 'ide' }));
   assert.match(apps.caveats[0], /only partly supported: experimental; VS Code renders Apps inline only/);
-  assert.equal(S.resolveSupport('copilot', 'TRANSPORT', S.selectionOf({}, { harness: 'copilot' })).status, 'partial');
-  assert.equal(st('hooks.http', 'cli'), 'yes');
-  assert.equal(st('hooks.http', 'ide'), 'unknown');
+  assert.equal(copilotAt(S, 'TRANSPORT'), 'partial');
+});
+
+test('copilot: a CLI older than the changelog entry reads unknown, not no', () => {
+  const S = loadEngine();
+  for (const [key, before, since] of [['CORE', '1.0.80', '1.0.81'], ['SUBSCRIPTIONS.list_changed', '1.0.84', '1.0.85'], ['PROGRESS.cancellation', '1.0.84', '1.0.85'], ['hooks.http', '1.0.34', '1.0.35']]) {
+    assert.equal(copilotAt(S, key, { version: before }), 'unknown', key);
+    assert.equal(copilotAt(S, key, { version: since }), 'yes', key);
+  }
+});
+
+test('copilot: tool names are server-tool, sanitized and capped at 64', () => {
+  const h = loadEngine().harnesses.copilot;
+  assert.equal(h.toolName('mail', 'send'), 'mail-send');
+  assert.equal(h.toolName('My Server', 'weather.lookup@v2'), 'My-Server-weather-lookup-v2');
+  assert.equal(h.toolName('s'.repeat(40), 't'.repeat(40)).length, 64);
 });
 
 test('copilot: hooks deliver what the Copilot hook docs say reaches the agent', () => {
@@ -471,6 +487,10 @@ test('copilot: hooks deliver what the Copilot hook docs say reaches the agent', 
   assert.equal(asy.async, false);
   assert.match(asy.agent, /A!/);
   assert.match(h.hook('Stop', { show: 'S!' }).warn, /do not say hook output is shown to the user/);
+  const deny = h.hook('PreToolUse', { block: 'B!' });
+  assert.equal(deny.agent, 'preToolUse hook denied the tool call: B!');
+  assert.equal(deny.role, 'tool · hook denial');
+  assert.equal(deny.warn, null);
 });
 
 for (const [name, file] of [['mail', MAIL_SIM], ['mini-mail', join(ROOT, 'examples/mini-mail/mini-mail.sim.js')]]) {

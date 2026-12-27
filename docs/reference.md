@@ -455,6 +455,17 @@ servers, build plugins) and the CLI [changelog](https://github.com/google-antigr
 modelled: a native `PostToolUse` hook replacing the tool output (`overwriteResult`), and the
 `NotificationTimeoutSeconds` wake of a command that is still running.
 
+The Copilot adapter was checked on 2026-12-26 against the GitHub Copilot [hooks](https://docs.github.com/en/copilot/reference/hooks-configuration),
+[CLI command](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference) and
+[SDK MCP](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/mcp) pages, the VS Code
+[MCP guide](https://code.visualstudio.com/api/extension-guides/ai/mcp), the CLI
+[changelog](https://github.com/github/copilot-cli/blob/main/changelog.md) (1.0.129) and the
+[SDK source](https://github.com/github/copilot-sdk). An entry read from the source says `read from source` in its
+note; none of it was tested against a running Copilot. A `minVersion` is a CLI version, and an older one reads
+`unknown`. Not modelled: the CLI puts only allowlisted servers' instructions in the system prompt up front and
+retrieves the others on demand, while the replay shows every server's; a truncated tool name gets no numeric
+suffix and Unicode is replaced, not Punycode-encoded; experimental Tasks for `taskSupport: "required"` tools.
+
 The Codex adapter was checked on 2026-12-26 against the [MCP](https://developers.openai.com/codex/mcp),
 [hooks](https://developers.openai.com/codex/hooks) and [changelog](https://learn.chatgpt.com/docs/changelog) pages and
 OpenAI's [source](https://github.com/openai/codex/tree/rust-v0.180.0/codex-rs) at 0.180.0. An entry read from the source

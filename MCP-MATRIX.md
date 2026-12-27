@@ -43,20 +43,20 @@ What `projects/rehearsal` supports today against MCP spec revision **2026-07-28*
 
 | # | Standard | Spec status | Methods / notifications | Engine | mcp.mjs | Harness (cc/cx/gm/ag/cp) | Status | Gap |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Stateless core, `server/discover`, per-request `_meta` | core | `server/discover`; `_meta` `io.modelcontextprotocol/*`; `resultType` | `def.mcp`, `connect()`: discover, `-32022` retry, dual-era fallback | dual-era discover + `_meta`; `initialize` fallback | `CORE` p/p/n/u/u | supported | client era unsourced except cc |
+| 1 | Stateless core, `server/discover`, per-request `_meta` | core | `server/discover`; `_meta` `io.modelcontextprotocol/*`; `resultType` | `def.mcp`, `connect()`: discover, `-32022` retry, dual-era fallback | dual-era discover + `_meta`; `initialize` fallback | `CORE` p/p/n/u/y | supported | client era unsourced except cc |
 | 2 | Transports: stdio, Streamable HTTP | core (HTTP+SSE deprecated) | NDJSON stdio; HTTP POST + `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, `Mcp-Param-*` | `transport()`: stdio, HTTP headers + validation, SSE 405 | stdio; opt-in `--http` POST `/mcp`: headers + Origin validated, JSON replies, GET/DELETE 405 | stdio y/y/y/y/y; http y/y/y/y/y; sse y/u/y/n/p | supported | `mcp.mjs` replies JSON only (no SSE stream); engine lacks `Mcp-Name` on `resources/read` |
 | 3 | Authorization | core, optional, HTTP only; DCR deprecated; 2 auth extensions | OAuth 2.1, RFC 9728 PRM, RFC 8707, RFC 9207 `iss`, CIMD | `authorize()`: 401, PRM, consent, scopes, step-up; opt-in `extension` (client-credentials, enterprise-managed); `expired` + `refreshToken` refresh | n-a (stdio; loopback HTTP, no auth) | `AUTH` y/y/y/y/y | supported | no vendor documents the extensions (client matrix empty); DCR only a flag |
 | 4 | Tools | core | `tools/list`, `tools/call`, `notifications/tools/list_changed` | `call`, `listTools`: content types, `outputSchema`, annotations | list + call, `isError`, `-32602` | `TOOLS` y/y/y/y/y | supported | no `inputSchema` arg validation |
 | 5 | Resources | core | `resources/list`, `resources/read`, `resources/templates/list`, `notifications/resources/{list_changed,updated}` | `listResources`, `readResource`, templates, `watchResources` | list + read of one URI, empty templates | `RESOURCES` y/y/y/y/p | supported | no `icons`/`size`, no `https://` |
 | 6 | Prompts | core | `prompts/list`, `prompts/get`, `notifications/prompts/list_changed` | `prompts`, `prompt` (+ `input_required` on `mrtrLoop`), `listPrompts` (paged) | n-a (no prompts) | `PROMPTS` y/u/y/u/p | supported | list change has no agent effect (row 10) |
 | 7 | Argument completion | core | `completion/complete` | `complete()`, `def.completions`, 100 cap | n-a (nothing to complete) | `COMPLETION` u/u/u/u/u | supported | no harness documents it |
-| 8 | Pagination and list caching | core | `cursor`/`nextCursor`; `ttlMs`, `cacheScope` | `*Config` paging on tools/prompts/resources/skills | one page, `ttlMs` + `cacheScope` | `PAGINATION` y/y/p/u/u | supported | no per-authorization lists; cc and cx sourced |
-| 9 | Progress and cancellation | core | `notifications/progress`, `notifications/cancelled` | `progressCall()`: progress, interrupt, rate limit, overlap, cancel race | n-a (no long calls) | progress y/u/y/y/u; cancel p/y/u/u/u | supported | server-sent `notifications/cancelled` ending a listen; cx progress (logged only) not modelled; ag progress CLI only |
-| 10 | `subscriptions/listen` and list-changed | core | `subscriptions/listen`, `notifications/subscriptions/acknowledged` | `listen`, `listChanged` (opt-in `refetch`), `resourceUpdated`, `endListen` | none (static lists) | list_changed y/p/y/y/u; listen u/u/u/u/u | partial | `mcp.mjs` opens no stream; harness `listen` support unknown |
-| 11 | Multi round-trip requests | core | `InputRequiredResult`, `inputRequests`, `inputResponses`, `requestState` | `mrtr`, `readResource`, `prompt` + `ctx.inputRequired` on `mrtrLoop` | n-a | `MRTR` u/y/n/u/u | supported | only cx, read from source |
+| 8 | Pagination and list caching | core | `cursor`/`nextCursor`; `ttlMs`, `cacheScope` | `*Config` paging on tools/prompts/resources/skills | one page, `ttlMs` + `cacheScope` | `PAGINATION` y/y/p/u/p | supported | no per-authorization lists; cc and cx sourced |
+| 9 | Progress and cancellation | core | `notifications/progress`, `notifications/cancelled` | `progressCall()`: progress, interrupt, rate limit, overlap, cancel race | n-a (no long calls) | progress y/u/y/y/y; cancel p/y/u/u/y | supported | server-sent `notifications/cancelled` ending a listen; cx progress (logged only) not modelled; ag progress CLI only |
+| 10 | `subscriptions/listen` and list-changed | core | `subscriptions/listen`, `notifications/subscriptions/acknowledged` | `listen`, `listChanged` (opt-in `refetch`), `resourceUpdated`, `endListen` | none (static lists) | list_changed y/p/y/y/y; listen u/u/u/u/u | partial | `mcp.mjs` opens no stream; harness `listen` support unknown |
+| 11 | Multi round-trip requests | core | `InputRequiredResult`, `inputRequests`, `inputResponses`, `requestState` | `mrtr`, `readResource`, `prompt` + `ctx.inputRequired` on `mrtrLoop` | n-a | `MRTR` u/y/n/u/p | supported | only cx, read from source |
 | 12 | Elicitation (form, URL) | core client feature | `elicitation/create` inside `inputRequests` | `elicit` (form, URL), multi-round via `mrtr` | n-a | form y/y/n/u/y; url y/y/n/u/y | supported | ag names no mode; gm does not declare it, read from source; cx interactive only, read from source |
 | 13 | Error codes | core | `-32020`, `-32021`, `-32022`, `-32602`, `-32601`, `isError` | `MCP_ERRORS`, `rpcFail`, `apiSpec().errors` | `-32601`/`-32602`/`-32022`/`-32700` | `ERRORS` p/u/u/u/u | supported | only cc documents `isError` results |
-| 14 | Deprecated: roots, sampling, logging | deprecated (+ removed methods) | `roots/list`, `sampling/createMessage`, `notifications/message` | `mrtr`, `logCall`, `removed`; `analyze().deprecations` | removed `ping` refused on modern | roots y/n/y/u/y; sampling u/n/n/u/y; logging u/u/u/u/u | partial | none known in the sim; roots/sampling/logging harness support mostly unknown |
+| 14 | Deprecated: roots, sampling, logging | deprecated (+ removed methods) | `roots/list`, `sampling/createMessage`, `notifications/message` | `mrtr`, `logCall`, `removed`; `analyze().deprecations` | removed `ping` refused on modern | roots y/n/y/u/u; sampling u/n/n/u/y; logging u/u/u/u/u | partial | none known in the sim; roots/sampling/logging harness support mostly unknown |
 | 15 | Tasks extension | extension `io.modelcontextprotocol/tasks` | `tasks/get`, `tasks/update`, `tasks/cancel`, `notifications/tasks` | `async` tool + `task*` steps: poll, input, fail, cancel | n-a (no long tools) | `TASKS` y/y/n/u/u | supported | no `notifications/tasks`; cx in-turn polling not modelled |
 | 16 | Skills over MCP | extension `io.modelcontextprotocol/skills` | `skills/list`, `skills/get`, `resources/read`, `resources/directory/read` | `skills*` steps: manifest, digest, approval | n-a (serves no skills) | `SKILLS` p/u/u/u/u | supported | no host prompting-mode model |
 | 17 | MCP Apps | extension `io.modelcontextprotocol/ui` | `_meta.ui.resourceUri` → `ui://`; `ui/*` over postMessage | `app()`, `tool.ui`, `uiResources`, `ui/*` bridge | n-a (no `ui://`) | `APPS` n/u/n/y/p | partial | `size-changed`; HTML not run |
@@ -143,7 +143,7 @@ At the first audit (`c7e6c6487`) it was missing 11, partial 7, supported 0.
   `watchResources` / `resourceNotify`, annotations, and template-variable completion (row 7).
   `mcp.mjs` serves `resources/list` and `resources/read` for one URI (`rehearsal://spec/export.json`),
   an empty `resources/templates/list`, `-32602` for an unknown URI on modern connections and `-32002`
-  for legacy ones. Claude Code's entry is `yes` in interactive mode only; copilot is IDE only. Gap:
+  for legacy ones. Claude Code's entry is `yes` in interactive mode only; copilot is `partial` (MCP Apps reads in the IDE, host RPCs in the CLI). Gap:
   `icons` / `size` pass through unmodelled; no `https://` direct-fetch scheme.
 - **6 Prompts** — Prompts are user-controlled (slash commands). **Now:** `def.prompts`, the
   user-side `prompt()` step (`prompts/get`, `-32602` for an unknown prompt) and `listPrompts()`
@@ -151,7 +151,7 @@ At the first audit (`c7e6c6487`) it was missing 11, partial 7, supported 0.
   `prompt(name, args, answers, { capabilities })` then completes it through `mrtrLoop` (row 11),
   each retry a new `prompts/get` with `inputResponses` and `requestState`, gated on the `MRTR` and
   per-method rows like the `mrtr` step; `apiSpec().prompts` lists each prompt's `inputRequired`
-  methods. Claude Code is `yes` in interactive mode; copilot is SDK only. Gap: a prompts list
+  methods. Claude Code is `yes` in interactive mode; copilot is SDK only (`partial`). Gap: a prompts list
   change has no agent-side effect (row 10). `mcp.mjs` has no prompts.
 - **7 Completion** — **Now:** `def.completions` for `ref/prompt` and `ref/resource`, the user-side
   `complete(ref, argument, value, { context })` step, `capabilities.completions` when declared, the
@@ -216,7 +216,7 @@ At the first audit (`c7e6c6487`) it was missing 11, partial 7, supported 0.
   sensitive or third-party flows. Actions `accept` / `decline` / `cancel`. **Now:** the `elicit`
   step shows the form or link to the user (not the agent) with schema and secret checks, and the
   `mrtr` step carries elicitation across several rounds. Claude Code is `yes` for both modes in
-  interactive mode; copilot `yes` in the IDE; codex is `yes` for both in interactive mode (read from source); gemini-cli is `no` for both (read
+  interactive mode; copilot `yes` for form everywhere and URL in the IDE and SDK (SDK read from source); codex is `yes` for both in interactive mode (read from source); gemini-cli is `no` for both (read
   from source: it declares only the roots capability); antigravity's CLI changelog mentions MCP elicitation but
   names no mode, so both stay unknown.
 - **13 Error codes** — `-32000..-32019` legacy (do not use), `-32020..-32099` MCP-reserved:
@@ -271,7 +271,7 @@ At the first audit (`c7e6c6487`) it was missing 11, partial 7, supported 0.
   (`inline`, `fullscreen`, `pip`: `ui/request-display-mode`, `appCapabilities.availableDisplayModes`,
   `HostContext.availableDisplayModes`, `host-context-changed`) and the `ui/resource-teardown`
   handshake. Which modes a given host offers is a sim option (`def.uiHost`), not a vendor claim. Flags: Claude Code `no` (matches the client matrix),
-  antigravity `yes` on the app surface from 2.34.0, copilot `partial` in the IDE. Gap:
+  antigravity `yes` on the app surface from 2.34.0, copilot `partial` in the IDE and SDK. Gap:
   `size-changed`; the app HTML is not executed.
 - **18 Events** — Extension, SEP-3415 Final, Beta. Delivery modes poll (`events/poll`), push
   (`events/stream`), webhook (`events/subscribe`); discovery via `events/list`. The engine models
