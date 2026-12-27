@@ -448,9 +448,16 @@ leaves open (no version pinned) becomes a caveat on the step, shown as an amber 
 exported as `caveats`. The export also carries `harnessSelection` and the resolved
 `harnessSupport` matrix.
 
-Every `codex` and `gemini-cli` entry is either sourced to the vendor's own docs (read
-2026-11-27) or an explicit `unknown` (`codex` leaves `source: null` and says the page is silent;
-`gemini-cli` cites the page it read). The `examples/` sims pin the Claude Code channel selection in
+The Codex adapter was checked on 2026-12-26 against the [MCP](https://developers.openai.com/codex/mcp),
+[hooks](https://developers.openai.com/codex/hooks) and [changelog](https://learn.chatgpt.com/docs/changelog) pages and
+OpenAI's [source](https://github.com/openai/codex/tree/rust-v0.180.0/codex-rs) at 0.180.0. An entry read from the source
+and not from the docs says `read from source` in its note; none of it was tested against a running Codex. Not
+modelled: Codex keeps a tool call open while it polls an MCP task, and it asks for progress without showing it.
+The tool list is refreshed on `list_changed` only with `--enable mcp_tool_list_changed`, so the subscriptions
+example breaks its refresh requirement under `codex` without that opt-in.
+
+Every `gemini-cli` entry is either sourced to the vendor's own docs (read
+2026-11-27) or an explicit `unknown` that cites the page it read. The `examples/` sims pin the Claude Code channel selection in
 `harnessOptions` (`--channels`, protocol 2025-11-25): Claude Code's v2 runtime does not register a
 channel server that negotiates 2026-07-28, and MCP Tasks need 2026-07-28, so a sim cannot have both.
 

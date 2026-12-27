@@ -278,15 +278,19 @@
   };
   const CODEX_MCP = 'https://developers.openai.com/codex/mcp';
   const CODEX_HOOKS = 'https://developers.openai.com/codex/hooks';
+  const CODEX_CHANGELOG = 'https://learn.chatgpt.com/docs/changelog';
+  const CODEX_SRC = 'https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/';
   function codexSupport() {
-    const silent = (note) => ({ status: 'unknown', source: null, note: note || 'not documented on the Codex MCP page' });
+    // Rechecked 2026-12-26. 'read from source' means OpenAI's code at tag rust-v0.180.0, not its docs, and not a run.
+    const unfound = (note) => ({ status: 'unknown', source: null, note });
+    const fromSource = (status, file, note, extra) => ({ status, ...(extra || {}), source: CODEX_SRC + file, note: `read from source: ${note}` });
     const mcp = {};
-    for (const key of Object.keys(MCP_FEATURES)) mcp[key] = silent();
+    mcp.CORE = fromSource('partial', 'codex-mcp/src/server.rs', 'the default handshake is 2025-06-18; an eligible local stdio server is offered 2026-07-28 first (mcp_connection_sharing, on by default); HTTP needs --enable mcp_2026_07_28 (under development)');
     mcp.TRANSPORT = {
       parts: {
         stdio: { status: 'yes', source: CODEX_MCP, note: 'command, args, env, env_vars, cwd; lazy startup on first tool call by default' },
         http: { status: 'yes', source: CODEX_MCP, note: 'url; bearer token, headers helper, OAuth' },
-        sse: silent('the MCP page does not mention SSE'),
+        sse: unfound('no implementation found: the MCP page does not mention SSE and the transport config has only stdio and streamable HTTP'),
       },
     };
     mcp.TOOLS = {
@@ -297,16 +301,44 @@
       status: 'yes', source: CODEX_MCP,
       note: 'OAuth with CIMD and DCR for Streamable HTTP, bearer tokens, ChatGPT session auth for trusted first-party servers; `codex mcp login <server> [--no-browser]`',
     };
-    mcp.ELICITATION = { parts: { form: silent('OpenAI documents no elicitation; third-party trackers claim form mode only'), url: silent() } };
-    mcp.RESOURCES = silent('OpenAI documents no resources; third-party sources claim reads only');
-    mcp.SKILLS = silent('the page says plugins can contain skills, which is not Skills over MCP');
-    mcp.PROGRESS = { parts: { progress: silent(), cancellation: silent() } };
-    mcp.SUBSCRIPTIONS = { parts: { list_changed: silent(), listen: silent('no inbound events or wake-up documented') } };
-    mcp.DEPRECATED = { parts: { roots: silent(), sampling: silent(), logging: silent() } };
+    const elicit = () => fromSource('yes', 'core/src/config/mod.rs', 'the client declares form and URL elicitation (auth_elicitation, on by default); codex exec cancels every request, and approval policy never rejects them. The IDE extension was not checked', { conditions: { modes: ['interactive'] } });
+    mcp.ELICITATION = { parts: { form: elicit(), url: elicit() } };
+    mcp.MRTR = fromSource('yes', 'rmcp-client/src/rmcp_client.rs', 'input requests are answered on a 2026-07-28 session', { conditions: { minProtocol: '2026-07-28' } });
+    mcp.RESOURCES = fromSource('yes', 'core/src/tools/handlers/mcp_resource_spec.rs', 'the model gets list_mcp_resources, list_mcp_resource_templates and read_mcp_resource');
+    mcp.PROMPTS = unfound('no implementation found: no prompts/list or prompts/get call in the source');
+    mcp.COMPLETION = unfound('no implementation found: no completion/complete call in the source');
+    mcp.SKILLS = unfound('no implementation found for a user server: the docs say plugins can contain skills, which is not Skills over MCP');
+    mcp.APPS = unfound('not settled: the source passes on the UI extension an app-server client declares; which Codex clients declare it was not checked');
+    mcp.ERRORS = unfound('not checked: the source was not traced for every error code and isError');
+    mcp.TASKS = {
+      status: 'yes', conditions: { minVersion: '0.180.0', minProtocol: '2026-07-28' }, source: CODEX_CHANGELOG,
+      note: '0.180.0: follows long-running MCP tasks to completion with live progress. Read from source: tools/call stays open while Codex polls tasks/get, so the model gets the result in the same turn. The engine does not model that: it replays a task as running in the background',
+    };
+    mcp.PAGINATION = fromSource('yes', 'codex-mcp/src/rmcp_client.rs', 'follows nextCursor on tools/list');
+    mcp.PROGRESS = {
+      parts: {
+        progress: unfound('read from source (rmcp-client/src/logging_client_handler.rs): notifications/progress is only written to the log, so no display of it was found (the live progress of an MCP task is separate). The engine has no state for a client that asks for progress and does not show it'),
+        cancellation: fromSource('yes', 'rmcp-client/src/request_cancellation.rs', 'a dropped request sends notifications/cancelled'),
+      },
+    };
+    mcp.SUBSCRIPTIONS = {
+      parts: {
+        list_changed: fromSource('partial', 'features/src/lib.rs', 'by default the notification is only logged; with mcp_tool_list_changed (under development) a tool list change is honored within a turn', { conditions: { optIn: '--enable mcp_tool_list_changed' } }),
+        listen: unfound('no implementation found for a user server: events/stream is set up only for the built-in codex_apps server'),
+      },
+    };
+    const undeclared = () => fromSource('no', 'codex-mcp/src/rmcp_client.rs', 'initialize declares elicitation, experimental and extensions capabilities, not this one');
+    mcp.DEPRECATED = {
+      parts: {
+        roots: undeclared(),
+        sampling: undeclared(),
+        logging: unfound('read from source (rmcp-client/src/logging_client_handler.rs): notifications/message is only written to the Codex log; no display of it was found'),
+      },
+    };
     return {
       mcp,
       hooks: {
-        http: { status: 'unknown', source: null, note: 'the hooks page lists command and mcp_tool handlers (prompt and agent are parsed but skipped); http is not mentioned' },
+        http: unfound('no implementation found: the handler types are command and mcp_tool (prompt and agent are parsed but skipped)'),
         async: { status: 'yes', source: CODEX_HOOKS, note: 'command hooks only (async: true); output lands at the next safe point; cannot block; up to 8 at once per session' },
       },
     };
@@ -448,12 +480,12 @@
       surfaces: ['cli', 'ide'],
       defaults: { mode: 'interactive', surface: 'cli', version: null, protocol: null, optIns: [] },
       // Sourced from OpenAI's own pages (developers.openai.com/codex/mcp and /codex/hooks, which
-      // redirect to learn.chatgpt.com/docs/extend/mcp and /docs/hooks), read 2026-11-27. Where those
-      // pages are silent the row is 'unknown', never 'yes'. Third parties claim form elicitation
-      // (canimcp.dev) and resource reads (a 2026-04 blog); OpenAI does not, so they stay unknown.
+      // redirect to learn.chatgpt.com/docs/extend/mcp and /docs/hooks), its changelog and its source at
+      // rust-v0.180.0, checked 2026-12-26. Where none of them says, the row is 'unknown'.
       support: codexSupport(),
-      // Unverified: the MCP page says nothing about how Codex names MCP tools to the model.
-      toolName: (server, tool) => `${server}.${tool}`,
+      // Read from source (codex-mcp/src/tools.rs, rust-v0.180.0): the namespace is mcp__<server> and hooks
+      // see mcp__<server>__<tool>. Sanitizing and hashing of long or clashing names is not modelled.
+      toolName: (server, tool) => `mcp__${server}__${tool}`,
       // Codex hooks (hooks page). Command hooks get JSON on stdin; what they print is delivered as:
       //   additionalContext (and plain stdout on SessionStart/UserPromptSubmit/SubagentStart) -> developer
       //   context for the model; systemMessage -> a warning shown to the user; decision "block" + reason
@@ -463,11 +495,11 @@
       hook(event, out, opts = {}) {
         const r = { agent: null, user: out.show || null, warn: null, continues: false, async: !!opts.async, role: null };
         const sel = opts.selection || {};
-        // Non-managed hooks only run once reviewed with /hooks. The page documents that review and the
-        // --dangerously-bypass-hook-trust flag for automation but not how `codex exec` treats hooks.
+        // Non-managed hooks only run once reviewed with /hooks. Read from source (hooks/src/engine/discovery.rs):
+        // that holds under `codex exec` too, unless --dangerously-bypass-hook-trust is given.
         const bypass = (sel.optIns || []).includes('--dangerously-bypass-hook-trust');
         if (sel.mode === 'headless' && !bypass) {
-          r.warn = 'Unverified: Codex runs non-managed hooks only after review in /hooks, and its docs do not describe `codex exec` hook behaviour. Pin --dangerously-bypass-hook-trust or trust the hooks first.';
+          r.warn = 'Codex runs a non-managed hook only once it is trusted (/hooks): codex exec skips an untrusted one. Pin --dangerously-bypass-hook-trust or trust the hooks first.';
         }
         const add = (w) => { r.warn = [r.warn, w].filter(Boolean).join(' '); };
         if (opts.async) {
@@ -489,7 +521,7 @@
             break;
           case 'PreToolUse':
             if (out.block) { r.agent = `PreToolUse hook denied the tool call: ${out.block}`; r.role = 'tool · hook denial'; }
-            if (out.context) add('Plain output from a PreToolUse hook is ignored by Codex.');
+            if (out.context) { r.agent = (r.agent ? `${r.agent}\n` : '') + `[${event} hook]\n${out.context}`; r.role = r.role || 'developer · hook additionalContext'; }
             break;
           case 'PostToolUse':
             if (out.block) { r.agent = out.block; r.role = 'tool · hook feedback (replaces the tool result)'; }
@@ -501,6 +533,10 @@
               add('A UserPromptSubmit block stops the prompt: the agent never sees it.');
             }
             if (out.context) { r.agent = `[${event} hook]\n${out.context}`; r.role = 'developer · hook additionalContext'; }
+            break;
+          case 'PermissionRequest':
+            if (out.block) { r.agent = `PermissionRequest hook denied the approval: ${out.block}`; r.role = 'tool · hook denial'; }
+            if (out.context) { r.agent = (r.agent ? `${r.agent}\n` : '') + `[${event} hook]\n${out.context}`; r.role = r.role || 'developer · hook additionalContext'; }
             break;
           default:
             if (out.context) { r.agent = `[${event} hook]\n${out.context}`; r.role = 'developer · hook additionalContext'; }

@@ -197,19 +197,26 @@ test('codex: support table is sourced where OpenAI documents a feature and unkno
     assert.equal(JSON.stringify(S.validateAdapter('codex', h)), '[]');
     const m = Object.fromEntries(S.supportMatrix('codex').map((r) => [r.feature, r]));
     const yes = Object.values(m).filter((r) => r.status === 'yes').map((r) => r.feature).sort();
-    assert.deepEqual(yes, ['AUTH', 'TOOLS', 'hooks.async']);
-    for (const f of [...yes, 'TRANSPORT']) assert.match(m[f].source || m[f].parts[0].source, /^https:\/\/developers\.openai\.com\/codex\/(mcp|hooks)$/, f);
+    assert.deepEqual(yes, ['AUTH', 'ELICITATION', 'MRTR', 'PAGINATION', 'RESOURCES', 'TASKS', 'TOOLS', 'hooks.async']);
+    const vendor = /^https:\/\/(developers\.openai\.com\/codex\/(mcp|hooks)$|learn\.chatgpt\.com\/docs\/changelog$|github\.com\/openai\/codex\/blob\/rust-v0\.180\.0\/)/;
+    for (const f of [...yes, 'TRANSPORT']) assert.match(m[f].source || m[f].parts[0].source, vendor, f);
+    // A fact taken from OpenAI's code and not its docs says so.
+    const entries = Object.entries(h.support.mcp).flatMap(([k, e]) => (e.parts ? Object.entries(e.parts).map(([p, pe]) => [`${k}.${p}`, pe]) : [[k, e]]));
+    for (const [k, e] of entries) if (/github\.com/.test(e.source || '')) assert.match(e.note, /^read from source: /, k);
     // Everything OpenAI does not document is unknown, never yes: no source, an unknown caveat on use.
-    for (const f of ['RESOURCES', 'PROMPTS', 'ELICITATION', 'MRTR', 'SUBSCRIPTIONS', 'TASKS', 'SKILLS', 'APPS', 'PROGRESS', 'PAGINATION', 'COMPLETION', 'ERRORS', 'DEPRECATED', 'CORE', 'hooks.http']) {
+    for (const f of ['PROMPTS', 'SKILLS', 'APPS', 'COMPLETION', 'ERRORS', 'hooks.http']) {
       assert.equal(m[f].status, 'unknown', f);
       assert.equal(m[f].source, null, f);
     }
     // TRANSPORT splits: stdio and HTTP documented, SSE not mentioned.
     assert.deepEqual(m.TRANSPORT.parts.map((p) => `${p.feature}=${p.status}`), ['TRANSPORT.stdio=yes', 'TRANSPORT.http=yes', 'TRANSPORT.sse=unknown']);
     assert.equal(m.TRANSPORT.status, 'partial');
-    // Third-party claims are noted but do not raise the status.
-    assert.match(m['ELICITATION.form'] ? m['ELICITATION.form'].note : S.harnesses.codex.support.mcp.ELICITATION.parts.form.note, /third-party/);
-    assert.match(S.harnesses.codex.support.mcp.RESOURCES.note, /third-party/);
+    // Elicitation is interactive only: codex exec cancels it.
+    const headless = S.selectionOf({}, { harness: 'codex', mode: 'headless' });
+    assert.equal(S.resolveSupport('codex', 'ELICITATION.form', headless).status, 'no');
+    // Tasks start at 0.180.0.
+    const old = S.selectionOf({}, { harness: 'codex', version: '0.179.0', protocol: '2026-07-28' });
+    assert.equal(S.resolveSupport('codex', 'TASKS', old).status, 'no');
   });
 });
 
@@ -226,8 +233,11 @@ test('codex hooks: what the user and the agent see, per event', () => {
     assert.equal(stop.agent, 'B!');
     assert.equal(stop.continues, true);
     assert.match(stop.warn, /no additionalContext/);
-    // PreToolUse: plain output ignored, block is a denial.
-    assert.match(h.hook('PreToolUse', { context: 'x' }, {}).warn, /ignored/);
+    // PreToolUse: additionalContext is developer context, block is a denial; PermissionRequest can deny too.
+    assert.match(h.hook('PreToolUse', { context: 'x' }, {}).agent, /PreToolUse hook\]\nx/);
+    const perm = h.hook('PermissionRequest', { block: 'no' }, {});
+    assert.match(perm.agent, /denied the approval: no/);
+    assert.equal(perm.warn, null);
     assert.match(h.hook('PreToolUse', { block: 'no' }, {}).agent, /denied the tool call: no/);
     // PostToolUse block replaces the tool result.
     assert.match(h.hook('PostToolUse', { block: 'fb' }, {}).role, /replaces the tool result/);
@@ -243,11 +253,11 @@ test('codex hooks: what the user and the agent see, per event', () => {
   });
 });
 
-test('codex hooks in headless mode carry the unverified hook-trust warning unless bypassed', () => {
+test('codex hooks in headless mode carry the hook-trust warning unless bypassed', () => {
   withExtSim((S) => {
     const h = S.harnesses.codex;
     const head = h.hook('SessionStart', { context: 'C!' }, { selection: { mode: 'headless', optIns: [] } });
-    assert.match(head.warn, /Unverified.*codex exec/);
+    assert.match(head.warn, /codex exec skips an untrusted one/);
     assert.equal(h.hook('SessionStart', { context: 'C!' }, { selection: { mode: 'headless', optIns: ['--dangerously-bypass-hook-trust'] } }).warn, null);
     assert.equal(h.hook('SessionStart', { context: 'C!' }, { selection: { mode: 'interactive' } }).warn, null);
     assert.equal(S.launchCommand('codex', { mode: 'headless', optIns: ['--dangerously-bypass-hook-trust'] }), 'codex exec --dangerously-bypass-hook-trust');
@@ -280,7 +290,7 @@ for (const rel of EXAMPLES) {
     const exp = S.exportSpec(def, { harness: 'codex', mode: 'headless', optIns: ['--dangerously-bypass-hook-trust'] });
     assert.equal(exp.harnessSelection.mode + exp.harnessSelection.optIns.join(), 'headless--dangerously-bypass-hook-trust');
     assert.equal(exp.harnessSupport.find((r) => r.feature === 'hooks.async').status, 'yes');
-    assert.equal(exp.harnessSupport.find((r) => r.feature === 'ELICITATION').status, 'unknown');
+    assert.equal(exp.harnessSupport.find((r) => r.feature === 'ELICITATION').status, 'no');
   });
 }
 
@@ -612,7 +622,7 @@ test('apiSpec documents the MCP server and is the one structure behind --export-
 
 test('apiSpec reads the selected adapter: every harness, including antigravity and copilot, gets its own names and support', () => {
   withExtSim((S, def) => {
-    const names = { 'claude-code': 'mcp__demo__run_job', codex: 'demo.run_job', 'gemini-cli': 'mcp_demo_run_job', antigravity: 'mcp_demo_run_job', copilot: 'demo-run_job' };
+    const names = { 'claude-code': 'mcp__demo__run_job', codex: 'mcp__demo__run_job', 'gemini-cli': 'mcp_demo_run_job', antigravity: 'mcp_demo_run_job', copilot: 'demo-run_job' };
     assert.deepEqual(Object.keys(names).sort(), Object.keys(S.harnesses).sort(), 'one row per adapter');
     for (const [harness, qualified] of Object.entries(names)) {
       const spec = S.apiSpec(def, { harness });

@@ -77,7 +77,7 @@ test('no adapter is migrated any more: an undocumented skill or task is an unkno
     assert.equal(by(codex, 'skill').warn, null);
     assert.match(by(codex, 'skill').caveats[0], /Skills over MCP extension support is unknown/);
     assert.equal(by(codex, 'task-complete').warn, null);
-    assert.match(by(codex, 'task-complete').caveats[0], /Tasks extension.*support is unknown/);
+    assert.match(by(codex, 'task-complete').caveats[0], /Tasks extension.*needs version 0\.180\.0 or later; no version selected/);
   });
 });
 
