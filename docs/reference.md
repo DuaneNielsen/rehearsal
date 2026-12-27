@@ -117,8 +117,8 @@ new machine, deleted afterwards. The first run builds the agent's image, which t
 | result | means |
 | --- | --- |
 | `on script` | it got there. Skipped lookups, extra calls, a refusal it got past and failed `expect` lines are listed, not judged |
-| `wandered` | it got there, but made 8 or more calls in a row that the script does not have (`--allow-extra 7`), or broke an invariant |
-| `diverged` | it did not get there: a checkpoint was never made or was refused, or a message never ran |
+| `wandered` | it got there, but made 8 or more calls in a row that the script does not have (`--allow-extra 7`) |
+| `diverged` | it did not get there: a checkpoint was never made or was refused, a message never ran, or an invariant was broken |
 | `error` | the agent could not start or finish, or never got the simulated tools, so the run says nothing about the script |
 
 While a test runs, its row in the Test tab says Running where the Run button was (or Queued), and that opens the run as

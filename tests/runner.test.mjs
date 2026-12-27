@@ -235,7 +235,7 @@ test('the worst run is the result of a test', () => {
   assert.equal(judge(report({ missed: 1 }), slot('save', 'missed'), slot('look'), slot('send')), 'diverged');
   assert.equal(judge(report({ missed: 1 }), slot('save'), slot('look', 'missed')), 'diverged', 'the last call is the goal');
   assert.equal(judge(report({}, { checks: [{ status: 'fail' }] }), ...all), 'on script');
-  assert.equal(judge(report({}, { checks: [{ status: 'fail', kind: 'invariant' }] }), ...all), 'wandered');
+  assert.equal(judge(report({}, { checks: [{ status: 'fail', kind: 'invariant' }] }), ...all), 'diverged');
   assert.equal(judge(report({}, { checks: [{ status: 'fail', kind: 'invariant' }], unplayed: ['load-skill'] }), ...all), 'on script');
   const refused = (...more) => report({}, { turns: [{ ran: true, calls: [{ tool: 'save', scripted: true, error: 'no' }, ...more] }] });
   assert.equal(judge(refused(), slot('save', 'failed'), slot('send')), 'diverged');
