@@ -117,8 +117,8 @@ export function changesOf(loaded, node) {
 }
 
 // diverged: it did not get there. A message never ran, or a checkpoint was never made or was refused: a scripted call
-// that changes something, or the last scripted call. wandered: it got there, but made more calls in a row that the script
-// does not have than allowed, or broke an invariant. on script: everything else that got there.
+// that changes something, or the last scripted call. A broken invariant diverges too: a rule that must never break did.
+// wandered: it got there, but made more calls in a row that the script does not have than allowed. on script: the rest.
 const longestDetour = (flow) => flow.reduce((most, turn) => {
   let run = 0;
   for (const r of turn.rows.filter((x) => x.agent)) { run = r.kind === 'extra' ? run + 1 : 0; most = Math.max(most, run); }
@@ -131,9 +131,9 @@ export function resultOf(report, flow, changes, allowExtra = ALLOW_EXTRA) {
   const refused = calls.filter((c) => (c.scripted || c.scriptedInTurn) && c.error && !c.errorScripted);
   const lost = slots.some((r, i) => ['missed', 'not reached'].includes(r.kind) && (i === slots.length - 1 || changes(r.script)))
     || refused.some((c) => !worked(c.tool) && (changes(c) || c.tool === slots.at(-1)?.script.tool));
-  if (lost || report.turns.some((t) => !t.ran)) return 'diverged';
   const broke = !report.unplayed && (report.checks || []).some((c) => c.kind === 'invariant' && c.status === 'fail'); // with steps nobody could play, a failed check says nothing
-  return broke || longestDetour(flow) > allowExtra ? 'wandered' : 'on script';
+  if (lost || broke || report.turns.some((t) => !t.ran)) return 'diverged';
+  return longestDetour(flow) > allowExtra ? 'wandered' : 'on script';
 }
 const RANK = ['on script', 'wandered', 'diverged', 'error'];
 export const worst = (runs) => runs.reduce((w, r) => (RANK.indexOf(r.result) > RANK.indexOf(w) ? r.result : w), 'on script');
