@@ -28,6 +28,9 @@ if (verb === '--version') console.log('smolvm 0.0.0-fake');
 else if (verb === 'machine run') create(flag('--name'), {});
 else if (verb === 'machine create') {
   if (!existsSync(flag('--from'))) die('Error: no such image');
+  // FAKE_SMOLVM_QUEUE_MS: there is no room for this long, and it says so while it waits.
+  const wait = Number(process.env.FAKE_SMOLVM_QUEUE_MS || 0);
+  if (wait) { console.error('smolvm: queued, waiting for room'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait); }
   const [, env] = /=(\w+)@/.exec(flag('--credential') || '') || [];
   if (env) appendFileSync(join(root, 'given.txt'), `${env} ${process.env[env]}\n`); // what smolvm would put on requests
   create(flag('--name'), { socket: (flag('--mount-socket') || '').split(':')[0] });

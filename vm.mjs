@@ -14,15 +14,23 @@ export const HOME = '/home/agent';
 const secrets = {};
 
 // Runs a program without blocking: the simulated tools answer from this process while the machine works.
-function run(argv, { timeoutMs = 600_000 } = {}) {
+// A smolvm that has to wait for room says it is queued. That wait is not the command's, so it gets its own, longer limit.
+const QUEUE_MS = 60 * 60_000;
+function run(argv, { timeoutMs = 600_000, onQueued } = {}) {
   return new Promise((done, fail) => {
     const child = spawn(BIN(), argv, { env: { ...process.env, ...secrets }, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     let timedOut = false;
     child.stdout.setEncoding('utf8').on('data', (d) => { stdout += d; });
-    child.stderr.setEncoding('utf8').on('data', (d) => { stderr += d; });
-    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeoutMs);
+    let timer;
+    let queued = false;
+    const limit = (ms) => { clearTimeout(timer); timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, ms); };
+    limit(timeoutMs);
+    child.stderr.setEncoding('utf8').on('data', (d) => {
+      stderr += d;
+      if (!queued && /\bqueued\b/i.test(stderr)) { queued = true; limit(QUEUE_MS + timeoutMs); onQueued?.(); }
+    });
     child.on('error', (err) => { clearTimeout(timer); fail(err); });
     child.on('close', (code) => { clearTimeout(timer); done({ code, stdout, stderr, timedOut }); });
   });
@@ -90,7 +98,7 @@ export const removeAll = () => Promise.all([...live].map(remove));
 // A fresh machine. It reaches the hosts named here and nothing else; a credential is { name, env, host, value? }: inside,
 // env holds a placeholder, and smolvm puts the real value (from this process's environment unless given) on requests to
 // that host only.
-export async function startMachine({ name, image, cpus = 2, memMiB = 2048, hosts = [], credentials = [], sockets = [] }) {
+export async function startMachine({ name, image, cpus = 2, memMiB = 2048, hosts = [], credentials = [], sockets = [], onQueued, limitMs }) {
   live.add(name);
   for (const c of credentials) { if (c.value) secrets[c.env] = c.value; else delete secrets[c.env]; }
   const stop = async () => { await remove(name); live.delete(name); };
@@ -99,8 +107,8 @@ export async function startMachine({ name, image, cpus = 2, memMiB = 2048, hosts
       // The image remembers it was built with the network open, so naming no host has to say so.
       ...(hosts.length ? hosts.flatMap((h) => ['--allow-host', h]) : ['--deny-cidr', '0.0.0.0/0', '--deny-cidr', '::/0']),
       ...credentials.flatMap((c) => ['--credential', `${c.name}=${c.env}@${c.host}`]),
-      ...sockets.flatMap((s) => ['--mount-socket', `${s.host}:${s.guest}`])]);
-    await must('starting the machine', ['machine', 'start', '--name', name]);
+      ...sockets.flatMap((s) => ['--mount-socket', `${s.host}:${s.guest}`])], { onQueued, timeoutMs: limitMs });
+    await must('starting the machine', ['machine', 'start', '--name', name], { onQueued, timeoutMs: limitMs });
   } catch (err) { await stop(); throw err; }
   return {
     name,

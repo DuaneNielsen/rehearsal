@@ -42,6 +42,18 @@ test('help lists every command and has a page for each', () => {
   assert.equal(cli('help', 'nope').status, 2);
 });
 
+test('"show" opens a scene that has no user message, and says it is not tested', () => {
+  const path = join(home, 'quiet.sim.js');
+  writeFileSync(path, [
+    'const { start, stop, say, user } = AgentSim.steps; const scene = AgentSim.scene;',
+    "AgentSim.define({ name: 'q', server: 'x', requirements: { A: 'a' }, worlds: { W: () => ({}) }, tools: {},",
+    "  scenes: { W: [scene('Starts and stops', [start('s'), say('hello'), stop()], []), scene('Asked', [start('s'), user('hi'), say('yes'), stop()], [])] } });",
+  ].join('\n'));
+  const out = cli('show', path, 'W::Starts and stops');
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /## As scripted[\s\S]*This scene has no user message, so there is no test of it\./);
+});
+
 test('a served sim is listed, its link is read by "show", and the page can open another', async (t) => {
   const first = copy('one');
   const second = copy('two');
