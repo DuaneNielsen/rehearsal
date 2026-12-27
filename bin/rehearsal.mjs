@@ -71,7 +71,7 @@ process.stdout.on('error', (err) => {
 const [cmd, ...rest] = process.argv.slice(2);
 const run = (script, args) => {
   const child = spawn(process.execPath, [join(root, script), ...args], { stdio: 'inherit' });
-  for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => child.kill(s));
+  for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => child.kill(s));
   child.on('exit', (code, sig) => process.exit(code ?? (sig ? 1 : 0)));
 };
 if (!cmd || cmd === '-h' || cmd === '--help' || (cmd === 'help' && !rest.length)) {

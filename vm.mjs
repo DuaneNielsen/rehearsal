@@ -16,23 +16,37 @@ const secrets = {};
 // Runs a program without blocking: the simulated tools answer from this process while the machine works.
 // A smolvm that has to wait for room says it is queued. That wait is not the command's, so it gets its own, longer limit.
 const QUEUE_MS = 60 * 60_000;
+const GRACE_MS = 3_000;
+const running = new Map(); // child -> what ends it
+// smolvm may be a wrapper with helpers of its own, so each command gets a process group, and the group is what is
+// ended. A group of its own hears no Ctrl-C from the terminal: whoever is interrupted calls removeAll().
+const signalGroup = (child, signal) => { try { process.kill(-child.pid, signal); } catch { /* all gone */ } };
+process.on('exit', () => { for (const child of running.keys()) signalGroup(child, 'SIGKILL'); });
+
 function run(argv, { timeoutMs = 600_000, onQueued } = {}) {
   return new Promise((done, fail) => {
-    const child = spawn(BIN(), argv, { env: { ...process.env, ...secrets }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(BIN(), argv, { env: { ...process.env, ...secrets }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     let stdout = '';
     let stderr = '';
     let timedOut = false;
     child.stdout.setEncoding('utf8').on('data', (d) => { stdout += d; });
     let timer;
     let queued = false;
-    const limit = (ms) => { clearTimeout(timer); timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, ms); };
+    let grace;
+    const end = () => {
+      signalGroup(child, 'SIGTERM'); // a helper gets to give back what it holds
+      grace ??= setTimeout(() => { signalGroup(child, 'SIGKILL'); child.stdout.destroy(); child.stderr.destroy(); }, GRACE_MS);
+    };
+    running.set(child, end);
+    const over = () => { clearTimeout(timer); clearTimeout(grace); running.delete(child); };
+    const limit = (ms) => { clearTimeout(timer); timer = setTimeout(() => { timedOut = true; end(); }, ms); };
     limit(timeoutMs);
     child.stderr.setEncoding('utf8').on('data', (d) => {
       stderr += d;
       if (!queued && /\bqueued\b/i.test(stderr)) { queued = true; limit(QUEUE_MS + timeoutMs); onQueued?.(); }
     });
-    child.on('error', (err) => { clearTimeout(timer); fail(err); });
-    child.on('close', (code) => { clearTimeout(timer); done({ code, stdout, stderr, timedOut }); });
+    child.on('error', (err) => { over(); fail(err); });
+    child.on('close', (code) => { over(); done({ code, stdout, stderr, timedOut }); });
   });
 }
 async function must(what, argv, opts) {
@@ -93,7 +107,10 @@ export async function ensureImage({ base, setup = [] }, { rebuild = false, onBui
 }
 
 const live = new Set();
-export const removeAll = () => Promise.all([...live].map(remove));
+export const removeAll = () => {
+  for (const end of running.values()) end();
+  return Promise.all([...live].map(remove));
+};
 
 // A fresh machine. It reaches the hosts named here and nothing else; a credential is { name, env, host, value? }: inside,
 // env holds a placeholder, and smolvm puts the real value (from this process's environment unless given) on requests to
