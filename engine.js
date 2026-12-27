@@ -348,6 +348,10 @@
   const AGY_HOOKS = 'https://antigravity.google/docs/hooks/';
   const AGY_CHANGELOG = 'https://antigravity.google/docs/changelog/';
   const AGY_SCHEDULE = 'https://antigravity.google/docs/commands/schedule/';
+  const AGY_BUILD = 'https://antigravity.google/docs/build-mcp-servers/';
+  const AGY_PLUGINS = 'https://antigravity.google/docs/build-plugins/';
+  const AGY_SLASH = 'https://antigravity.google/docs/slash-commands/';
+  const AGY_CLI_LOG = 'https://raw.githubusercontent.com/google-antigravity/antigravity-cli/main/CHANGELOG.md';
 
   const COPILOT_VSCODE_MCP = 'https://code.visualstudio.com/api/extension-guides/ai/mcp';
   const COPILOT_CLI_MCP = 'https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers';
@@ -676,8 +680,9 @@
       };
     })(),
 
-    // Antigravity (agy). Built from the vendor docs read on 2026-11-27: /docs/hooks/, /docs/mcp/,
-    // /docs/mcp-apps. Anything those pages do not state is 'unknown', never 'yes'. Surfaces: the
+    // Antigravity (agy). Checked 2026-12-26 against antigravity.google/docs (hooks, mcp, mcp-apps,
+    // build-mcp-servers, build-plugins) and the vendor's CLI changelog on GitHub (latest then: CLI 1.6.4).
+    // Anything those do not state is 'unknown', never 'yes'. Surfaces: the
     // CLI (agy, the default), the IDE, and the desktop App (the only surface that renders MCP Apps).
     antigravity: {
       label: 'Antigravity',
@@ -693,15 +698,15 @@
             parts: {
               stdio: { status: 'yes', source: AGY_MCP, note: 'command, args, env, cwd' },
               http: { status: 'yes', source: AGY_MCP, note: 'serverUrl; remote servers must use Streamable HTTP' },
-              sse: { status: 'no', source: AGY_MCP, note: 'legacy HTTP+SSE and httpUrl are not supported in config files; the docs also say the Python SDK can connect SSE servers' },
+              sse: { status: 'no', source: AGY_MCP, note: 'legacy HTTP+SSE and httpUrl are not supported in config files' },
             },
           },
           TOOLS: { status: 'yes', source: AGY_MCP, note: 'lazy-loaded by default (the agent reads a schema file and calls call_mcp_tool); eager tools are mcp_<server>_<tool>' },
-          RESOURCES: { status: 'unknown', source: AGY_MCP, note: 'only says resources from installed servers are "automatically available"; no detail' },
-          PROMPTS: { status: 'unknown', source: null, note: 'not mentioned' },
-          ELICITATION: { parts: { form: { status: 'unknown', source: null }, url: { status: 'unknown', source: null } }, note: 'not mentioned' },
+          RESOURCES: { status: 'yes', source: AGY_HOOKS, note: 'the agent reads them with the list_resources and read_resource tools' },
+          PROMPTS: { status: 'unknown', source: AGY_SLASH, note: 'MCP prompts are mentioned only for the / menu of Antigravity Mobile on paired Remote Control sessions, a surface not modelled here' },
+          ELICITATION: { parts: { form: { status: 'unknown', source: AGY_CLI_LOG }, url: { status: 'unknown', source: AGY_CLI_LOG } }, note: 'the CLI changelog (1.6.2) says the CLI handles MCP tool elicitations but names no mode (form or url)' },
           MRTR: { status: 'unknown', source: null, note: 'not mentioned' },
-          SUBSCRIPTIONS: { parts: { list_changed: { status: 'unknown', source: null }, listen: { status: 'unknown', source: null } }, note: 'not mentioned; no MCP event channel is documented. The documented way an outside event reaches an idle session is a background task that finishes and wakes the agent (see watcher; use the backgroundWatch step)' },
+          SUBSCRIPTIONS: { parts: { list_changed: { status: 'yes', source: AGY_BUILD, note: 'notifications/tools/list_changed re-fetches tools/list; resource and prompt list changes are not mentioned' }, listen: { status: 'unknown', source: null } }, note: 'no MCP event channel is documented. The documented way an outside event reaches an idle session is a background task that finishes and wakes the agent (see watcher; use the backgroundWatch step)' },
           TASKS: { status: 'unknown', source: AGY_MCP, note: 'tools.<name>.background ("off"|"always") runs the tool\'s calls as background tasks, but the page does not call it MCP Tasks' },
           SKILLS: { status: 'unknown', source: AGY_MCP, note: 'not an MCP primitive here; the page only suggests pairing a server with a separate skill' },
           APPS: {
@@ -709,10 +714,16 @@
             conditions: { surfaces: ['app'], minVersion: '2.34.0' },
             otherwise: { status: 'no', source: AGY_APPS, note: 'the CLI and IDE run the tool as plain text with no iframe' },
             source: AGY_APPS,
-            note: 'App only, and only when the client advertises io.modelcontextprotocol/ui; surfaces: inline, side panel (aux_pane), full page (global), file viewer (file)',
+            note: 'App only, and only when the client advertises io.modelcontextprotocol/ui; surfaces: inline, side panel (aux_pane), full page (global), file viewer (file). The 2.34.0 changelog entry says it came to eligible paid consumer plans',
           },
-          AUTH: { status: 'yes', source: AGY_MCP, note: 'OAuth 2.0 + PKCE (manual client, CIMD, DCR), google_credentials, custom headers; CIMD needs IDE 2.6.0 or later' },
-          PROGRESS: { parts: { progress: { status: 'unknown', source: null }, cancellation: { status: 'unknown', source: null } }, note: 'not mentioned; the docs give only call timeouts (180 s) and connect timeouts (300 s)' },
+          AUTH: { status: 'yes', source: AGY_MCP, note: 'OAuth 2.0 + PKCE (manual client, CIMD, DCR), google_credentials, custom headers; CIMD on the App, CLI and IDE, not Remote Agents (build-mcp-servers page)' },
+          PROGRESS: {
+            parts: {
+              progress: { status: 'yes', conditions: { surfaces: ['cli'] }, otherwise: 'unknown', source: AGY_CLI_LOG, note: 'CLI 1.1.11: long-running MCP tool calls report progress' },
+              cancellation: { status: 'unknown', source: null },
+            },
+            note: 'the docs give call timeouts (180 s) and connect timeouts (300 s); cancellation of an MCP request is not mentioned',
+          },
           PAGINATION: { status: 'unknown', source: null, note: 'not mentioned' },
           COMPLETION: { status: 'unknown', source: null, note: 'not mentioned' },
           ERRORS: { status: 'unknown', source: null, note: 'not mentioned' },
@@ -724,9 +735,12 @@
         },
       },
       toolName: (server, tool) => `mcp_${server}_${tool}`,
-      // Hooks per /docs/hooks/. SessionStart, PreInvocation and PostInvocation can inject steps:
-      // systemMessage reaches the agent, errorMessage reaches the user only. PreToolUse gates with
-      // a decision; Stop can only return a decision and a reason; PostToolUse returns nothing.
+      // Native hooks.json per /docs/hooks/. SessionStart, PreInvocation and PostInvocation can inject
+      // steps: systemMessage reaches the agent, errorMessage reaches the user only. PreToolUse gates with
+      // a decision; Stop can only return a decision and a reason; PostToolUse can only replace the tool
+      // output (overwriteResult, not modelled: the engine has no replaced-output step).
+      // Portable plugin hooks (Agent Plugins 1.1.0, /docs/build-plugins/) add two routes, in the App and
+      // in local CLI sessions: PostToolUse additional_context (CLI 1.5.21) and UserPromptSubmit (CLI 1.6.1).
       hook(event, out, opts = {}) {
         const r = { agent: null, user: null, warn: null, continues: false, async: false };
         const sys = (text) => `[systemMessage injected by ${event} hook]\n${text}`;
@@ -737,6 +751,11 @@
           r.user = text;
           if (headless) warns.push('In -p mode an errorMessage marks the turn as errored and exits non-zero.');
         };
+        const surface = (opts.selection && opts.selection.surface) || 'cli';
+        const version = opts.selection && opts.selection.version;
+        // Portable plugin hooks: the docs name the App, the CLI changelog names local CLI sessions.
+        const portable = (cliSince) => surface === 'app' || (surface === 'cli' && !(version && cmpVersion(version, cliSince) < 0));
+        const noPortable = () => `Antigravity documents portable plugin ${event} hooks for the App and local CLI sessions of a new enough version, not this selection; it reaches nobody.`;
         switch (event) {
           case 'SessionStart':
           case 'PreInvocation':
@@ -766,10 +785,25 @@
             if (out.show) warns.push('PreToolUse has no documented user-facing message besides the ambiguous reason; `show` is dropped.');
             break;
           case 'PostToolUse':
-            if (out.context || out.show || out.block) warns.push('PostToolUse output is documented as `{}` only; nothing reaches the agent or the user.');
+            if (out.context) {
+              if (portable('1.5.21')) {
+                r.agent = `[additional_context from a plugin PostToolUse hook, appended to the tool result]\n${out.context}`;
+                warns.push('Modelled as a portable (Agent Plugins 1.1.0) plugin hook, skipped if the tool failed or returned no text. A native hooks.json PostToolUse adds no context; it can only replace the output (overwriteResult).');
+              } else warns.push(noPortable());
+            }
+            if (out.block) warns.push('PostToolUse has no documented blocking output; `block` is ignored.');
+            if (out.show) warns.push('PostToolUse has no documented way to show the user a message; `show` is dropped.');
+            break;
+          case 'UserPromptSubmit':
+            if (!(out.context || out.show || out.block)) break;
+            if (!portable('1.6.1')) { warns.push(noPortable()); break; }
+            warns.push('UserPromptSubmit exists only for portable (Agent Plugins 1.1.0) plugin hooks, not native hooks.json.');
+            if (out.block) warns.push('A deny stops the prompt: the agent never sees it. The docs do not say whether you are shown the reason.');
+            else if (out.context) r.agent = `[additional_context from a plugin UserPromptSubmit hook]\n${out.context}`;
+            if (out.show) warns.push('A portable UserPromptSubmit hook has no documented user-facing message; `show` is dropped.');
             break;
           default:
-            if (out.context || out.show || out.block) warns.push(`Antigravity has no ${event} hook (events: SessionStart, PreToolUse, PostToolUse, PreInvocation, PostInvocation, Stop); it never fires.`);
+            if (out.context || out.show || out.block) warns.push(`Antigravity has no ${event} hook (events: SessionStart, PreToolUse, PostToolUse, PreInvocation, PostInvocation, Stop, and UserPromptSubmit for portable plugin hooks); it never fires.`);
         }
         r.warn = warns.join(' ') || null;
         return r;
@@ -787,21 +821,22 @@
       // consumes the stream, and the task finishing wakes it. Documented: run_command takes CommandLine,
       // WaitMsBeforeAsync, IsDaemon and NotificationTimeoutSeconds, and manage_task lists, inspects, feeds and
       // kills background tasks (hooks page); "tools.<name>.background" = "always" runs an MCP tool's calls as
-      // background tasks (mcp page); a background task that finishes wakes the agent, completions reach it as
-      // queued messages, and a notice that a background task finished appears in the turn's "Worked for"
-      // section (changelog); /schedule is the timer variant of the same wake-up (schedule page). NOT documented,
+      // background tasks (mcp page); a background task that finishes wakes the agent (CLI changelog 1.5.10,
+      // stated for agy acp; 1.5.27 names background task notifications); /schedule is the timer variant of
+      // the same wake-up (schedule page). With NotificationTimeoutSeconds the agent is also woken while the
+      // command is still running (CLI changelog 1.5.17); that wake is not modelled. NOT documented,
       // so left unknown: the text of the completion message, whether it carries the task's stdout (the event),
       // when a mid-turn completion is read, whether a WaitMsBeforeAsync or IsDaemon task wakes differently, and
       // whether an MCP tool's background call wakes the way a run_command task does.
       watcher: {
         via: ['run_command', 'tool'],
         wakesIdle: true,
-        sources: [AGY_HOOKS, AGY_MCP, AGY_CHANGELOG, AGY_SCHEDULE],
+        sources: [AGY_HOOKS, AGY_MCP, AGY_CHANGELOG, AGY_SCHEDULE, AGY_CLI_LOG],
         // The tool call that starts a run_command watcher (only documented argument names).
         runCommand: (command, opts = {}) => ({ tool: 'run_command', args: { CommandLine: command, ...(opts.waitMs !== undefined ? { WaitMsBeforeAsync: opts.waitMs } : {}) } }),
         // The per-tool setting that makes an MCP tool's calls background tasks.
         toolConfig: (tool) => ({ tools: { [tool]: { background: 'always' } } }),
-        // The completion notice; the changelog says a notice appears, its wording is display-only and unverified.
+        // The completion notice; its wording is display-only and unverified.
         done: (id) => `Background task ${id} finished`,
         unknown: 'the completion message text, whether it carries the task output, and when a mid-turn completion is read',
       },

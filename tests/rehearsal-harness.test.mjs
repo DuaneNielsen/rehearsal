@@ -294,9 +294,10 @@ for (const rel of EXAMPLES) {
   });
 }
 
-// ---- Antigravity (agy) adapter, modelled from antigravity.google/docs/{hooks,mcp,mcp-apps} ----
+// ---- Antigravity (agy) adapter, modelled from antigravity.google/docs and the vendor's CLI changelog ----
+const AGY_VENDOR = /^https:\/\/(antigravity\.google\/docs\/|raw\.githubusercontent\.com\/google-antigravity\/)/;
 const MINI_MAIL_SIM = join(ROOT, 'examples/mini-mail/mini-mail.sim.js');
-const AGY_UNKNOWN = ['CORE', 'RESOURCES', 'PROMPTS', 'ELICITATION', 'MRTR', 'SUBSCRIPTIONS', 'TASKS', 'SKILLS', 'PROGRESS', 'PAGINATION', 'COMPLETION', 'ERRORS', 'DEPRECATED'];
+const AGY_UNKNOWN = ['CORE', 'PROMPTS', 'ELICITATION', 'MRTR', 'TASKS', 'SKILLS', 'PAGINATION', 'COMPLETION', 'ERRORS', 'DEPRECATED'];
 
 test('antigravity: conforms to the contract and flags only documented facts as yes', () => {
   const { S, def } = loadSim(MINI_MAIL_SIM);
@@ -306,13 +307,18 @@ test('antigravity: conforms to the contract and flags only documented facts as y
   for (const k of AGY_UNKNOWN) assert.equal(row(k).status, 'unknown', k);
   assert.equal(row('TOOLS').status, 'yes');
   assert.equal(row('AUTH').status, 'yes');
+  assert.equal(row('RESOURCES').status, 'yes');
   assert.equal(row('hooks.http').status, 'no');
   assert.equal(row('hooks.async').status, 'unknown');
+  const m = S.harnesses.antigravity.support.mcp;
+  assert.deepEqual([m.SUBSCRIPTIONS.parts.list_changed.status, m.SUBSCRIPTIONS.parts.listen.status], ['yes', 'unknown']);
+  const progress = (surface) => S.resolveSupport('antigravity', 'PROGRESS.progress', S.selectionOf({}, { harness: 'antigravity', surface })).status;
+  assert.deepEqual([progress('cli'), progress('ide'), progress('app')], ['yes', 'unknown', 'unknown']);
   const tr = S.harnesses.antigravity.support.mcp.TRANSPORT.parts;
   assert.deepEqual([tr.stdio.status, tr.http.status, tr.sse.status], ['yes', 'yes', 'no']);
   // Every yes/no carries a vendor URL.
   for (const [k, e] of Object.entries(S.harnesses.antigravity.support.mcp)) {
-    for (const x of e.parts ? Object.values(e.parts) : [e]) if (x.status === 'yes' || x.status === 'no') assert.match(x.source, /^https:\/\/antigravity\.google\/docs\//, k);
+    for (const x of e.parts ? Object.values(e.parts) : [e]) if (x.status === 'yes' || x.status === 'no') assert.match(x.source, AGY_VENDOR, k);
   }
 });
 
@@ -351,9 +357,23 @@ test('antigravity: hooks deliver to the agent and the user as the hooks docs say
   assert.match(stop.warn, /`show` is dropped/);
   assert.equal(stop.user, null);
   assert.match(h.hook('PreToolUse', { block: 'nope' }).warn, /agent or to you/);
-  assert.equal(h.hook('PostToolUse', { context: 'x' }).agent, null);
-  assert.match(h.hook('PostToolUse', { context: 'x' }).warn, /\{\}/);
-  assert.match(h.hook('UserPromptSubmit', { context: 'x' }).warn, /no UserPromptSubmit hook/);
+  const sel = (surface, version = null) => ({ selection: { mode: 'interactive', surface, version } });
+  for (const event of ['PostToolUse', 'UserPromptSubmit']) {
+    for (const o of [sel('cli'), sel('app'), sel('cli', '1.6.4')]) {
+      const r = h.hook(event, { context: 'x' }, o);
+      assert.match(r.agent, /additional_context from a plugin/, event);
+      assert.match(r.warn, /portable/, event);
+    }
+    for (const o of [sel('ide'), sel('cli', '1.5.0')]) {
+      const r = h.hook(event, { context: 'x' }, o);
+      assert.equal(r.agent, null, event);
+      assert.match(r.warn, /reaches nobody/, event);
+    }
+  }
+  const denied = h.hook('UserPromptSubmit', { context: 'x', block: 'no' });
+  assert.equal(denied.agent, null);
+  assert.match(denied.warn, /never sees it/);
+  assert.match(h.hook('PostToolUse', { block: 'no' }).warn, /`block` is ignored/);
   const asyncOut = h.hook('PostToolUse', { context: 'x' }, { async: true });
   assert.equal(asyncOut.async, false);
   assert.match(asyncOut.warn, /do not describe async/);
@@ -388,7 +408,8 @@ for (const [name, path] of [['mail', MAIL_SIM], ['mini-mail', MINI_MAIL_SIM]]) {
     const exp = S.exportSpec(def, { harness: 'antigravity', surface: 'ide' });
     assert.equal(exp.harnessSelection.surface, 'ide');
     assert.equal(exp.harnessSupport.find((r) => r.feature === 'APPS').status, 'no');
-    assert.equal(exp.harnessSupport.filter((r) => r.status === 'unknown').length, AGY_UNKNOWN.length + 1);
+    // plus hooks.async, and PROGRESS, which is documented for the CLI only.
+    assert.equal(exp.harnessSupport.filter((r) => r.status === 'unknown').length, AGY_UNKNOWN.length + 2);
   });
 }
 

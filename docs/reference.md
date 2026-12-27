@@ -448,6 +448,13 @@ leaves open (no version pinned) becomes a caveat on the step, shown as an amber 
 exported as `caveats`. The export also carries `harnessSelection` and the resolved
 `harnessSupport` matrix.
 
+The Antigravity adapter was checked on 2026-12-26 against antigravity.google/docs (hooks, MCP, MCP Apps, build MCP
+servers, build plugins) and the CLI [changelog](https://github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md)
+(1.6.4); none of it was tested against a running `agy` session. A hook's `context` under `PostToolUse` or
+`UserPromptSubmit` is modelled as a portable (Agent Plugins 1.1.0) plugin hook, in the App and the CLI only. Not
+modelled: a native `PostToolUse` hook replacing the tool output (`overwriteResult`), and the
+`NotificationTimeoutSeconds` wake of a command that is still running.
+
 The Codex adapter was checked on 2026-12-26 against the [MCP](https://developers.openai.com/codex/mcp),
 [hooks](https://developers.openai.com/codex/hooks) and [changelog](https://learn.chatgpt.com/docs/changelog) pages and
 OpenAI's [source](https://github.com/openai/codex/tree/rust-v0.180.0/codex-rs) at 0.180.0. An entry read from the source
@@ -575,9 +582,8 @@ push('mail.arrived', { from: 'OPS' }),   // the watcher finishes; the idle sessi
 - The next `push()` of that event completes the watcher. It is one-shot: after it, start another
   `backgroundWatch` to hear the next event. A completion wakes an idle session; mid-turn it is queued and does not
   wake. The event log and any open `eventsStream` see the push as usual.
-- Sourced (antigravity.google/docs: hooks, mcp, changelog, schedule): the `run_command` and `manage_task`
-  arguments, the per-tool `background` setting, that a finished background task wakes the agent, that
-  completions arrive as queued messages, and that a "background task finished" notice appears in the turn.
+- Sourced (antigravity.google/docs: hooks, mcp, schedule; the CLI changelog): the `run_command` and `manage_task`
+  arguments, the per-tool `background` setting, and that a finished background task wakes the agent.
   **Unknown, so not modelled:** the completion message text (the notice wording is display-only), whether it carries
   the task's stdout, so the event payload is not injected and the replay says so; when a mid-turn completion is read;
   whether `IsDaemon` or `WaitMsBeforeAsync` tasks wake differently; whether an MCP tool's background call wakes

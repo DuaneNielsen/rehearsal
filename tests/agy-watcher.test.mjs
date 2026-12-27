@@ -34,11 +34,11 @@ AgentSim.define({ name: 'x', server: 'x', requirements: { A: 'a' },
   return { S, def, r, watches: of('watch'), pushes: of('push'), says: of('say') };
 }
 
-test('antigravity watcher is sourced: only documented argument names, all sources are antigravity.google docs', () => {
+test('antigravity watcher is sourced: only documented argument names, all sources are the vendor\'s', () => {
   const { S } = sim('stop()');
   const w = S.harnesses.antigravity.watcher;
   assert.deepEqual(plain(w.via), ['run_command', 'tool']);
-  for (const s of w.sources) assert.match(s, /^https:\/\/antigravity\.google\/docs\//);
+  for (const s of w.sources) assert.match(s, /^https:\/\/(antigravity\.google\/docs\/|raw\.githubusercontent\.com\/google-antigravity\/)/);
   assert.deepEqual(plain(w.runCommand('curl -N x')), { tool: 'run_command', args: { CommandLine: 'curl -N x' } });
   assert.deepEqual(plain(w.runCommand('c', { waitMs: 500 }).args), { CommandLine: 'c', WaitMsBeforeAsync: 500 });
   assert.deepEqual(plain(w.toolConfig('t')), { tools: { t: { background: 'always' } } });
