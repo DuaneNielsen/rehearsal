@@ -1,0 +1,64 @@
+# agent-team
+
+One agent, several unrelated topics. The agent the user talks to is the **lead**: it starts one **worker** for each topic,
+each in a context of its own, and stays free to talk. Topics can be added while others are under way. The example plans
+museum exhibits; put your own topics in their place.
+
+```
+rehearsal serve agent-team.sim.js           # switch the harness on the page to see the calls each one makes
+claude --plugin-dir examples/agent-team     # the real thing, from the root of this repository
+```
+
+## Files
+
+| file | what it is |
+| --- | --- |
+| `server.mjs` | a small MCP server that holds the state of every exhibit |
+| `skills/lead/SKILL.md` | makes the main agent the lead |
+| `.claude-plugin/`, `.mcp.json` | the two together as a Claude Code plugin |
+| `agent-team.sim.js` | the same behaviour as a simulation |
+
+## Why it works
+
+- **The topic exists on the server first.** The lead creates it, gets an id, and gives the worker a short brief with that id.
+- **The server hands out one task at a time**, in the answer to `take_exhibit` and `finish_step`. A worker needs only the id.
+- **One worker holds a topic.** A second one is refused unless it says `replace: true`.
+- **A worker stops at a question for the owner** and reports it. The lead asks the user, records the answer on the server,
+  and messages the same worker.
+- **Nothing that matters is only in a worker.** When one dies, or the session is closed, a new worker takes the same id
+  and carries on at the step where the last one stopped.
+
+## What was observed
+
+Real agents on Linux, 2026-12-29, with this server and this skill. "Yes" means it happened in a run.
+
+| | Claude Code 2.1.358 | Antigravity 1.6.5 | Codex CLI 0.180.0 |
+| --- | --- | --- | --- |
+| one worker for each topic | yes | yes | yes |
+| topic added while workers run | yes | not shown | yes |
+| a report wakes the idle lead | yes | yes | **no** |
+| the answer goes to the same worker | yes | yes | yes |
+| a new session carries on | yes | yes | yes |
+| starts a worker with | `Agent` | `invoke_subagent` | `spawn_agent` |
+| messages it with | `SendMessage` | `send_message` | `send_input` |
+
+- **Claude Code**: three headless runs, one of them with the server alone and no skill; it still started one worker for
+  each exhibit.
+- **Antigravity**: one headless run, then a second session that finished the rest. A message sent while the lead was busy waited for the end of its turn, so adding a
+  topic beside running workers was not seen.
+- **Codex**: one interactive run on a local open model, because the account was at its usage limit. How an OpenAI model behaves
+  is not known. When every worker had stopped with a question the lead sat idle until the user asked how it was going; to
+  have it speak up by itself, add the relay from [wake](../wake/README.md). Codex starts subagents only when the user or a
+  skill asks for them, so the skill is needed here.
+- **Gemini CLI and Copilot** were not run. The simulation shows what they document and marks the rest as unknown.
+
+## Installing it elsewhere
+
+Antigravity reads the skill from `.agents/skills/lead/SKILL.md` and the server from `.agents/mcp_config.json`. Codex reads
+the skill from the same place and the server from `config.toml`:
+
+```toml
+[mcp_servers.exhibits]
+command = "node"
+args = ["/path/to/agent-team/server.mjs", "--state", "/path/to/exhibits.jsonl"]
+```
