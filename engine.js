@@ -161,7 +161,7 @@
     // The message arrives as the user's, so it never carries the event text: the agent reads the event from a file.
     codex: {
       tool: 'exec_command', relay: true,
-      args: (command) => ({ cmd: `./codex-relay.sh '${command.replace(/'/g, "'\\''")}'`, sandbox_permissions: 'require_escalated' }),
+      args: (command) => ({ cmd: `./codex-relay.sh ${command}`, sandbox_permissions: 'require_escalated' }),
       done: () => 'A watched event arrived. Read the newest lines in .wake/default.events.',
     },
   };

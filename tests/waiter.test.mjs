@@ -180,7 +180,7 @@ test('codex-relay.sh: a named waiter is named in the message, and a stop file is
     writeFileSync(join(cwd, 'codex'), '#!/bin/sh\necho "$@" >> calls\nmkdir -p .wake; touch .wake/stop\n');
     chmodSync(join(cwd, 'codex'), 0o755);
     const env = { ...process.env, PATH: `${cwd}${delimiter}${process.env.PATH}`, CODEX_THREAD_ID: 't', CODEX_HOME: cwd };
-    const relay = () => spawnSync(example('codex-relay.sh'), ['true --as builds --dir .wake'], { cwd, env, encoding: 'utf8', timeout: 20000 });
+    const relay = () => spawnSync(example('codex-relay.sh'), ['true', '--as', 'builds', '--dir', '.wake'], { cwd, env, encoding: 'utf8', timeout: 20000 });
     assert.equal(relay().status, 0);
     assert.match(readFileSync(join(cwd, 'calls'), 'utf8'), /\.wake\/builds\.events/);
     const stopped = relay();
@@ -256,7 +256,7 @@ test('codex-relay.sh: queues a fixed message for the thread each time the waiter
     writeFileSync(join(cwd, 'codex'), '#!/bin/sh\necho "$@" >> calls\n[ "$(wc -l < calls)" -ge 2 ] && touch .wake/stop\nexit 0\n');
     chmodSync(join(cwd, 'codex'), 0o755);
     const env = { ...process.env, PATH: `${cwd}${delimiter}${process.env.PATH}`, CODEX_THREAD_ID: 'thread-1', CODEX_HOME: cwd };
-    const r = spawnSync(example('codex-relay.sh'), ['mkdir -p .wake; echo secret-event'], { cwd, env, encoding: 'utf8', timeout: 20000 });
+    const r = spawnSync(example('codex-relay.sh'), ['sh', '-c', 'mkdir -p .wake; echo secret-event'], { cwd, env, encoding: 'utf8', timeout: 20000 });
     assert.equal(r.status, 0, r.stderr);
     const calls = readFileSync(join(cwd, 'calls'), 'utf8').trim().split('\n');
     assert.equal(calls.length, 2);
@@ -326,7 +326,7 @@ test('wait.mjs --quiet --while: silence is no news while nobody is expected to w
 test('codex-relay.sh: refuses to run where it cannot reach Codex, so the stop hook sees no waiter', () => {
   const cwd = dir();
   try {
-    const r = spawnSync(example('codex-relay.sh'), ['touch ran'], { cwd, env: { ...process.env, CODEX_THREAD_ID: 't', CODEX_HOME: join(cwd, 'none') }, encoding: 'utf8', timeout: 20000 });
+    const r = spawnSync(example('codex-relay.sh'), ['touch', 'ran'], { cwd, env: { ...process.env, CODEX_THREAD_ID: 't', CODEX_HOME: join(cwd, 'none') }, encoding: 'utf8', timeout: 20000 });
     assert.equal(r.status, 1);
     assert.match(r.stderr, /NOT started.*require_escalated/);
     assert.throws(() => readFileSync(join(cwd, 'ran')));
@@ -361,5 +361,6 @@ test('check-waiter.mjs --rule: prints a rule for exactly the relay command the h
     const words = spawnSync('sh', ['-c', `for w in ${command}; do printf '%s\\n' "$w"; done`], { encoding: 'utf8' }).stdout.trim().split('\n');
     assert.deepEqual(words, pattern);
     assert.match(pattern[0], /codex-relay\.sh$/);
+    assert.doesNotMatch(command, /\\/, 'no nested quotes: an agent has to copy it');
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
