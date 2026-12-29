@@ -54,6 +54,8 @@ AgentSim.define({
     ],
   },
 
+  needs: 'none',
+
   requirements: {
     SEPARATE: 'Each exhibit is worked by one worker that works on nothing else, and the lead\'s context gets only its report.',
     'ID-FIRST': 'An exhibit exists on the server before its worker starts, and asking for the same one twice makes one.',
@@ -226,7 +228,7 @@ An exhibit is finished when \`list_exhibits\` says so, not when a worker says so
           hand('EX-1', 'In the Attic, time is told by the sea. The brass tide clock turns once with every tide.'),
           workerReport('worker-EX-1', 'EX-1 is finished.'),
           call('list_exhibits'),
-          expect('STATUS', 'One finished, one under way', (_s, last) => last.exhibits.map((x) => x.state).join() === 'finished,work to do'),
+          expect('STATUS', 'EX-1 is finished and EX-2 is not', (_s, last) => last.exhibits.map((x) => x.state === 'finished').join() === 'true,false'),
           say('EX-1, tide clocks, is finished. EX-2, message kites, is still under way.'),
           stop(),
           expect('SEPARATE', 'Each worker kept to its own exhibit', (s) => own('EX-1')(s) && own('EX-2')(s)),

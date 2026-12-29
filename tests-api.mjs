@@ -1,11 +1,12 @@
 // The live page's Test tab: what can run, what the last runs did, and starting and stopping them.
 import { join } from 'node:path';
-import { findScene, flowOf, placesOf, promptCases, readJournal, scriptOf } from './agent.mjs';
+import { findScene, flowOf, placesOf, promptCases, pathReport, readJournal, scriptOf } from './agent.mjs';
 import { loadSim } from './build.mjs';
 import { checkAccount } from './check.mjs';
 import { account, accountFile, clearAccount, readAccount, setAccount } from './key.mjs';
 import { claude, currentRuns, DEFAULT_MODEL, loadSettings, readiness, readRuns, runsDir, runTests, sceneKey, worst } from './runner.mjs';
 import { trackOf } from './results.mjs';
+import { workersText } from './team.mjs';
 import { removeAll, vmVersion } from './vm.mjs';
 
 const refuse = (status, message) => Object.assign(new Error(message), { status });
@@ -13,7 +14,7 @@ const brief = ({ scene, id, model, agentVersion, started, ms, result, error, fin
   id, model, agentVersion, started, ms, result, error, finding,
   costUsd: [...messages, debrief || {}, (debrief && debrief.then) || {}].reduce((n, m) => n + (m.costUsd || 0), 0),
   distance: report && report.distance, places: placesOf({ flow, report, result }).map(({ kind, cause, turn, expected }) => ({ kind, cause, turn, expected, ...(cause === 'check' ? { checks: failedAt(loaded, { scene, report }).filter((c) => c.turn === turn).length } : {}) })), track: flow && trackOf(flow),
-  failedChecks: report && !report.unplayed ? (report.checks || []).filter((c) => c.status === 'fail').map((c) => c.label) : [],
+  workers: workersText(report && report.workers), failedChecks: report && !report.unplayed ? (report.checks || []).filter((c) => c.status === 'fail').map((c) => c.label) : [],
 });
 
 // A run still under way, as far as its journal goes. A scripted call it has not come to yet is still to come, not missed,
@@ -31,20 +32,24 @@ function underWay(flow) {
 
 // Its calls so far, as the drawing takes them.
 const soFar = (flow) => trackOf(flow).filter(([kind]) => kind !== 'left');
-const liveFlow = (simPath, loaded, node, scene, id) => underWay(flowOf(loaded, node, readJournal(join(runsDir(simPath), sceneKey(scene), id, 'journal.jsonl'))));
+const journalOf = (simPath, scene, id) => readJournal(join(runsDir(simPath), sceneKey(scene), id, 'journal.jsonl'));
+// What its workers did so far: a step none has come to yet is still to come.
+const liveWorkers = (loaded, node, entries) => (pathReport(loaded, node, scriptOf(loaded, node), entries, { results: true }).workers || []).map((w) => ({ ...w, rows: w.rows.map((r) => (r.kind === 'missed' ? { ...r, kind: 'not reached' } : r)) }));
+const liveFlow = (simPath, loaded, node, scene, id) => underWay(flowOf(loaded, node, journalOf(simPath, scene, id)));
 
 // Each check a run failed, with the message and the scripted call it follows in the script; with neither when the script has
 // it nowhere (an invariant, or a sim changed since).
 function failedAt(loaded, { scene, report }) {
   if (!report || report.unplayed) return [];
-  let turns = [];
-  try { turns = scriptOf(loaded, findScene(loaded, scene)).turns; } catch { /* the scene is gone */ }
+  let [turns, team] = [[], []];
+  try { ({ turns, team } = scriptOf(loaded, findScene(loaded, scene))); } catch { /* the scene is gone */ }
   return (report.checks || []).filter((c) => c.status === 'fail').map(({ label }) => {
     for (const [turn, t] of turns.entries()) {
       const i = t.items.findIndex((x) => x.kind === 'check' && x.label === label);
       if (i >= 0) return { label, turn, step: t.items.slice(0, i).findLast((x) => x.kind === 'call')?.at ?? null };
     }
-    return { label, turn: 0, step: null };
+    const worker = team.find((x) => x.checks.some((c) => c.label === label));
+    return { label, turn: worker ? worker.turn : 0, step: null };
   });
 }
 
@@ -120,11 +125,11 @@ export function createTests({ simPath, onChange = () => {}, runner = runTests })
     const going = c && active.get(c.scene)?.live.find((r) => r.id === id);
     if (going) {
       const flow = liveFlow(simPath, loaded, c.node, c.scene, id);
-      return { ...going, live: true, flow, track: soFar(flow), messages: [], places: [] };
+      return { ...going, live: true, flow, track: soFar(flow), messages: [], places: [], workers: liveWorkers(loaded, c.node, journalOf(simPath, c.scene, id)) };
     }
     const hit = Object.values(readRuns(simPath, loaded.sha256, loaded)).flat().find((r) => r.id === id && sceneKey(r.scene) === scene);
     if (!hit) throw refuse(404, 'no such run');
-    return { ...hit, places: placesOf(hit), failed: failedAt(loaded, hit) };
+    return { ...hit, places: placesOf(hit), failed: failedAt(loaded, hit), workers: (hit.report && hit.report.workers) || [], shell: (hit.report && hit.report.shell) || [] };
   }
 
   async function start({ scenes, runs = 1, model } = {}) {

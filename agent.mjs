@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { loadSim, readReview } from './build.mjs';
 import { addFinding, findingsFilePath, findingText } from './findings.mjs';
 import { summarizeReview } from './serve.mjs';
+import { crewOf, lostSteps, workerRows, workersDetail, workersText } from './team.mjs';
 
 // What happens around the agent (others acting, sign-in, launch); replayed for it. The rest of what a scene may
 // script (skills, elicitation, watchers...) is the harness's own doing, which a tools-only server cannot stand in for.
@@ -40,13 +41,17 @@ export function scriptOf(loaded, node) {
   const events = S.run(def, node.id).events;
   const turns = [];
   const unplayed = [];
+  const team = []; // what the workers do, and how the lead reaches them: beside its own calls, in no fixed order to them
+  const skills = []; // the plugin skills it loads
   let before = [];
   let turn = null;
   let stopped = false;
+  let worked = null; // the worker step just before, which the checks after it are about
   let at = 0;
   for (const n of node.chain) {
     at += 1; // the scene's own title step
     const title = { kind: 'world', step: { kind: 'scene', node: n } };
+    worked = null;
     if (turn && !stopped) turn.items.push(title);
     else before.push(title);
     for (const step of n.own) {
@@ -58,6 +63,18 @@ export function scriptOf(loaded, node) {
         stopped = false;
         continue;
       }
+      if (step.kind === 'worker' && step.what !== 'lost') {
+        const ev = events.find((e) => e.type === 'worker' && e.step === index) || {};
+        worked = { ...step, args: ev.args, result: ev.resultText, error: ev.error || null, at: index, scene: n.pathKey, turn: Math.max(0, turns.length - 1), checks: [] };
+        team.push(worked);
+        continue;
+      }
+      if (worked && step.kind === 'expect') {
+        worked.checks.push({ kind: 'check', step, req: step.req, label: step.label, at: index, scene: n.pathKey, worked });
+        continue;
+      }
+      worked = null;
+      if (step.kind === 'load-skill' && ((def.skills || {})[step.skill] || {}).delivery === 'plugin') { skills.push(step.skill); continue; }
       if (step.kind === 'stop') stopped = true;
       let item;
       if (step.kind === 'call') {
@@ -68,7 +85,7 @@ export function scriptOf(loaded, node) {
         if (since.length && since[0].step.tool === step.tool && since.some((x) => x.step.kind === 'authorize')) item = { kind: 'retry', step };
       } else if (step.kind === 'expect') item = { kind: 'check', step, req: step.req, label: step.label };
       else if (isWorld(step) || PACE.has(step.kind)) item = { kind: 'world', step };
-      else { unplayed.push(step.kind); continue; }
+      else { unplayed.push(step.kind === 'worker' ? 'losing a worker' : step.kind); continue; }
       Object.assign(item, { at: index, scene: n.pathKey });
       // Calls before any message belong to no turn: they are part of the starting state.
       if (!turn && item.kind === 'call') item = { kind: 'world', step };
@@ -79,7 +96,14 @@ export function scriptOf(loaded, node) {
   if (turn) turn.after = before; // after the last message is done
   // What these tell the agent reaches a played one only when its harness runs them (hookAnswer).
   const hooks = events.filter((e) => e.type === 'hook' && (e.parts || []).length).map((e) => e.event);
-  return { turns, unplayed: [...new Set(unplayed)], hooks: [...new Set(hooks)] };
+  return { turns, team, skills, unplayed: [...new Set(unplayed)], hooks: [...new Set(hooks)] };
+}
+
+// The kinds of step a run could not play: always some of them, and workers and plugin skills too unless the run followed the
+// workers and gave the agent the skills, as "rehearsal test" does.
+function notPlayed(script, entries = []) {
+  const given = entries.filter((e) => e.type === 'skills').flatMap((e) => e.given);
+  return [...script.unplayed, ...(script.skills.some((s) => !given.includes(s)) ? ['load-skill'] : []), ...(script.team.length && !entries.some((e) => e.type === 'tracked') ? ['worker'] : [])];
 }
 
 export function promptCases(loaded, { scene, approved } = {}) {
@@ -87,7 +111,9 @@ export function promptCases(loaded, { scene, approved } = {}) {
   const status = new Map(summarizeReview(loaded, loaded.review || { paths: {} }).items.map((x) => [x.id, x.reviewStatus]));
   const targets = scene ? [findScene(loaded, scene)] : S.nodes(def).filter((n) => n.leaf);
   return targets.map((n) => {
-    const { turns, unplayed } = scriptOf(loaded, n);
+    const script = scriptOf(loaded, n);
+    const { turns } = script;
+    const unplayed = notPlayed(script);
     return {
       scene: n.pathKey,
       title: n.title,
@@ -102,7 +128,7 @@ export function readJournal(file) {
   if (!existsSync(file)) return [];
   return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 }
-function record(loaded, node, file, entry) {
+export function record(loaded, node, file, entry) {
   const entries = readJournal(file);
   const open = entries[0];
   if (open && (open.scene !== node.pathKey || open.sim_sha256 !== loaded.sha256)) {
@@ -113,12 +139,13 @@ function record(loaded, node, file, entry) {
 }
 const startedTurns = (entries) => entries.filter((e) => e.type === 'turn').length;
 
-// The turns that ran, each with the calls the agent made. A call before any turn was started opens the first.
+// The turns that ran, each with the calls the agent made, and those among what its workers did (did). A call before any turn was started opens the first.
 function turnsRun(script, entries) {
   const ran = [];
   for (const e of entries) {
-    if (e.type === 'turn' || (e.type === 'call' && !ran.length)) ran.push({ turn: script.turns[ran.length], calls: [] });
+    if (e.type === 'turn' || (e.type === 'call' && !ran.length)) ran.push({ turn: script.turns[ran.length], calls: [], did: [] });
     if (e.type === 'call') ran[ran.length - 1].calls.push(e);
+    if (ran.length && (e.type === 'call' || (e.type === 'worker' && e.what !== 'prompt'))) ran[ran.length - 1].did.push(e);
   }
   return ran;
 }
@@ -176,8 +203,9 @@ function movedCalls({ S, def }, node, ran, pairs) {
 // came after, once the agent has made it; the ones it never got to run when the turn is over.
 function replaySteps(loaded, node, script, entries, { checks = false, alike } = {}) {
   const steps = [];
-  const marks = []; // what each step is: { call } or { check }
+  const marks = []; // what each step is: { call }, { check } or { team }, a step of a worker
   const ran = turnsRun(script, entries);
+  const team = crewOf(script.team, entries, pair);
   const put = (item) => {
     if (item.kind === 'call') return;
     steps.push(item.step);
@@ -199,7 +227,7 @@ function replaySteps(loaded, node, script, entries, { checks = false, alike } = 
     const to = turn.items.findIndex((x, k) => k >= from && x.kind === 'call');
     return turn.items.slice(from, to < 0 ? undefined : to);
   };
-  ran.forEach(({ turn, calls }, t) => {
+  ran.forEach(({ turn, did }, t) => {
     const last = t === ran.length - 1;
     if (!turn) return;
     turn.before.forEach(put);
@@ -208,7 +236,10 @@ function replaySteps(loaded, node, script, entries, { checks = false, alike } = 
     const scripted = callsOf(turn);
     const of = pairs[t];
     after(turn, null).forEach(put);
-    calls.forEach((c, j) => {
+    let j = -1;
+    did.forEach((c) => {
+      if (c.type === 'worker') { for (const [step, mark] of team.play(loaded.S, c, checks)) { steps.push(step); marks.push(mark); } return; }
+      j += 1;
       steps.push(loaded.S.steps.call(c.tool, c.args));
       const from = moved.get(c);
       marks.push({ call: c, turn: t, scripted: of[j] < 0 ? null : scripted[of[j]], moved: from || null });
@@ -225,7 +256,8 @@ function replaySteps(loaded, node, script, entries, { checks = false, alike } = 
     });
     if (last && checks && ran.length === script.turns.length) turn.after.forEach(put);
   });
-  return { steps, marks, ran, notReached, elsewhere };
+  if (checks) for (const x of script.team) if (!team.crew.some((w) => [...w.of.values()].includes(x))) notReached.push(...x.checks);
+  return { steps, marks, ran, notReached, elsewhere, crew: team.crew };
 }
 
 // What the script's hook tells the agent when its harness runs the hook, or null. The words are the script's own, and
@@ -266,25 +298,27 @@ export function hookAnswer(loaded, node, file, event) {
   return text;
 }
 
-// Runs one tool call for the agent: the MCP result the sim returns for it, given everything before.
-export function callTool(loaded, node, script, entries, tool, args) {
+// Runs one tool call for the agent, or for its worker: the MCP result the sim returns for it, given everything before.
+export function callTool(loaded, node, script, entries, tool, args, worker) {
   const { S, def } = loaded;
-  const { steps, marks } = replaySteps(loaded, node, script, [...entries, { type: 'call', tool, args }]);
-  const called = marks.findLastIndex((m) => m.call);
-  const index = Math.max(called, marks.findLastIndex((m) => m.retry));
+  const { steps, marks } = replaySteps(loaded, node, script, [...entries, callEntry(tool, args, worker)]);
+  const called = marks.findLastIndex((m) => (worker ? m.team : m.call));
+  const index = worker ? called : Math.max(called, marks.findLastIndex((m) => m.retry));
   const run = S.run(def, node.id, 0, steps.slice(0, index + 1));
   // An async tool answers with a task: that event carries the tool result instead.
   const at = run.events.filter((e) => e.step === index);
-  const ev = at.findLast((e) => e.type === 'tool') || at.findLast((e) => (e.parts || []).some((p) => /tool_result/.test(p.role)));
+  const ev = at.findLast((e) => e.type === 'tool' || e.type === 'worker') || at.findLast((e) => (e.parts || []).some((p) => /tool_result/.test(p.role)));
   if (!ev) throw new Error(`the sim gave no result for ${tool}`);
   const wired = ev.wire && ev.wire.findLast((w) => w.msg && w.msg.result && w.msg.result.content);
   if (wired) {
     const { content, isError, structuredContent } = wired.msg.result;
     return { content, ...(structuredContent !== undefined ? { structuredContent } : {}), ...(isError ? { isError } : {}) };
   }
-  const text = ev.resultText !== undefined ? ev.resultText : ev.parts.findLast((p) => /tool_result/.test(p.role)).text;
+  const text = ev.resultText ?? (ev.type === 'worker' ? ev.error : ev.parts.findLast((p) => /tool_result/.test(p.role)).text);
   return { content: [{ type: 'text', text: ev.error ? text.replace(/^Error: /, '') : text }], ...(ev.error ? { isError: true } : {}) };
 }
+
+const callEntry = (tool, args, worker) => (worker ? { type: 'worker', what: 'call', agent: worker, tool, args } : { type: 'call', tool, args });
 
 const differs = (a, b) => [...new Set([...Object.keys(a || {}), ...Object.keys(b || {})])].filter((k) => JSON.stringify((a || {})[k]) !== JSON.stringify((b || {})[k]));
 
@@ -311,6 +345,7 @@ const DIVERGED = {
   extra: 'More calls than the script needs',
   failed: 'A scripted call was refused',
   check: 'A check of the script failed',
+  worker: 'A worker did not do its part',
 };
 
 // The first point where the run leaves the script, or null: the first scripted call missed or refused. Without one, the first
@@ -352,9 +387,24 @@ function firstDivergence({ ran, made, elsewhere, failedChecks, allowExtra }) {
   }
   const c = failedChecks[0];
   if (!c || (mild && mild.kind === 'moved')) return mild;
-  const turn = ran.map((x) => x.turn).find((x) => x && x.items.includes(c)) || ran.findLast((x) => x.turn).turn;
+  const turn = (c.worked && ran[c.worked.turn] && ran[c.worked.turn].turn) || ran.map((x) => x.turn).find((x) => x && x.items.includes(c)) || ran.findLast((x) => x.turn).turn;
   const at = turn.items.slice(0, Math.max(0, turn.items.indexOf(c))).findLast((x) => x.kind === 'call') || turn;
   return { kind: 'check', title: DIVERGED.check, turn: ran.findIndex((x) => x.turn === turn) + 1, scene: at.scene, step: at.at, type: at === turn ? 'user' : 'tool', expected: `${c.req}: ${c.label}`, actual: 'Made the scripted calls, but this does not hold.' };
+}
+
+// The first step of the script the run cannot do without and no worker did, as a place the run left the script.
+function lostWorker(workers, shell) {
+  const [lost] = lostSteps(workers);
+  if (!lost) return null;
+  const { worker, row } = lost;
+  const others = workers.filter((w) => w.extra).length;
+  const instead = shell.length ? ` It started another agent in the shell: ${clip(shell[0], 200)}` : others ? ` It started ${others} worker${others === 1 ? '' : 's'} the script does not have.` : '';
+  const [expected, actual] = {
+    start: [`Starts ${worker}: ${clip(row.script.text || '', 200)}`, 'Never started it.'],
+    message: [`Sends ${worker} a message: ${clip(row.script.text || '', 200)}`, 'Never sent it one.'],
+    call: [`${worker} calls ${row.what === 'call' ? shown(row.script.tool, row.script.args) : ''}`, row.kind === 'failed' ? `It was refused: ${clip(row.agent.result.split('\n')[0], 300)}` : 'It never did.'],
+  }[row.what];
+  return { kind: 'worker', title: DIVERGED.worker, turn: row.turn + 1, scene: row.scene, step: row.step, type: 'worker', expected, actual: `${actual}${row.kind === 'failed' ? '' : instead}` };
 }
 
 export const distanceText = (d) => {
@@ -388,8 +438,16 @@ function answersAlike(loaded, node, script, entries) {
 // results adds to each call what the sim answered and the scripted step it stands for.
 export function pathReport(loaded, node, script, entries, { allowExtra = ALLOW_EXTRA, results = false } = {}) {
   const { S, def } = loaded;
-  const { steps, marks, ran, notReached, elsewhere } = replaySteps(loaded, node, script, entries, { checks: true, alike: answersAlike(loaded, node, script, entries) });
+  const { steps, marks, ran, notReached, elsewhere, crew } = replaySteps(loaded, node, script, entries, { checks: true, alike: answersAlike(loaded, node, script, entries) });
   const run = S.run(def, node.id, 0, steps);
+  const unplayed = notPlayed(script, entries);
+  const shell = entries.filter((e) => e.type === 'shell').map((e) => e.command);
+  const at = new Map(marks.map((m, i) => [m.team, i]));
+  const stateAt = (n) => JSON.stringify(S.run(def, node.id, n).state);
+  const workers = unplayed.includes('worker') || !(script.team.length || crew.length) ? null : workerRows(script.team, crew, {
+    ran: ran.length, differs, changes: (x) => stateAt(x.at) !== stateAt(x.at + 1),
+    eventOf: (e) => run.events.find((x) => x.type === 'worker' && x.step === at.get(e)),
+  });
   const notRun = script.hooks.filter((h) => !entries.some((e) => e.type === 'hook' && e.event === h));
   const errorAt = (i) => (run.events.findLast((e) => e.step === i && e.type === 'tool') || {}).error || null;
   const checks = marks.map((m, i) => ({ m, i })).filter(({ m }) => m.check).map(({ m, i }) => {
@@ -420,7 +478,7 @@ export function pathReport(loaded, node, script, entries, { allowExtra = ALLOW_E
   const later = script.turns.slice(ran.length).flatMap((t) => [...t.before, ...t.items]).filter((x) => x.kind === 'check');
   const all = [...checks, ...broken, ...[...notReached, ...later].map((c) => ({ req: c.req, label: c.label, status: 'not reached' }))];
   const off = turns.findIndex((t) => !t.ran || t.missing.length || t.calls.some((c) => (c.scripted || c.scriptedInTurn) && c.error && !c.errorScripted));
-  const onPath = off < 0 && all.every((c) => c.status === 'pass');
+  const onPath = off < 0 && !lostSteps(workers || []).length && all.every((c) => c.status === 'pass');
   const known = new Set(script.turns.flatMap(callsOf).map((x) => x.tool));
   const extra = made.filter((m) => !m.scripted && !m.moved);
   const missed = turns.reduce((n, t) => n + (t.ran ? t.missing.length : 0), 0);
@@ -428,13 +486,17 @@ export function pathReport(loaded, node, script, entries, { allowExtra = ALLOW_E
   const repeats = extra.filter((m) => known.has(m.call.tool)).length;
   const distance = { scripted, made: scripted - missed, moved: elsewhere.size, missed, extra: extra.length, repeats, unscripted: extra.length - repeats };
   // With steps nobody could play, a failed check says nothing about the agent.
-  const failedChecks = script.unplayed.length ? [] : marks.filter((m, i) => m.check && !run.checks.some((x) => x.step === i && x.label === m.check.label && x.pass)).map((m) => m.check);
-  const diverged = firstDivergence({ ran, made, elsewhere, failedChecks, allowExtra });
+  const failedChecks = unplayed.length ? [] : marks.filter((m, i) => m.check && !run.checks.some((x) => x.step === i && x.label === m.check.label && x.pass)).map((m) => m.check);
+  let diverged = firstDivergence({ ran, made, elsewhere, failedChecks, allowExtra });
+  if (!diverged || ['moved', 'extra', 'check'].includes(diverged.kind)) diverged = lostWorker(workers || [], shell) || diverged;
   return {
     scene: node.pathKey, onPath, ...(off < 0 ? {} : { leftInTurn: off + 1 }), distance, ...(diverged ? { firstDivergence: diverged } : {}), turns, checks: all,
-    ...(script.unplayed.length ? { unplayed: script.unplayed } : {}), ...(notRun.length ? { hooksNotRun: notRun } : {}),
+    ...(workers ? { workers } : {}), ...(shell.length ? { shell } : {}), ...(unplayed.length ? { unplayed } : {}), ...(notRun.length ? { hooksNotRun: notRun } : {}),
   };
 }
+
+// A worker's step in words that tell it from the scene's others; ui.js says the same to find it again.
+const workerStep = (e) => `${e.worker} ${e.what}${e.what === 'call' ? ` ${e.tool}(${JSON.stringify(e.args)})` : ''}`;
 
 // The finding a run leaves on the review page: where it first left the script, on the scene and step that own it.
 export function findingOf(loaded, report, entries, { model = null, author = 'agent', reply = null } = {}) {
@@ -444,7 +506,7 @@ export function findingOf(loaded, report, entries, { model = null, author = 'age
   const owner = S.nodes(def).find((n) => n.pathKey === d.scene);
   // What that step is, and which of the scene's equal ones, so the page still finds it when the script has changed around it.
   const { events } = S.run(def, S.nodes(def).find((n) => n.pathKey === report.scene).id);
-  const what = (e) => (e.type === 'tool' ? `${e.tool}(${JSON.stringify(e.args)})` : e.text);
+  const what = (e) => (e.type === 'tool' ? `${e.tool}(${JSON.stringify(e.args)})` : e.type === 'worker' ? workerStep(e) : e.text);
   const here = events.find((e) => e.step === d.step && e.type === d.type && !e.actor);
   const from = here ? events.findLastIndex((e) => e.type === 'scene' && e.step <= d.step) : -1;
   const at = here && { what: what(here), nth: events.slice(from + 1, events.indexOf(here)).filter((e) => e.type === d.type && !e.actor && what(e) === what(here)).length };
@@ -626,12 +688,14 @@ Answer in a few plain sentences each:
 }
 
 export function reportText(r) {
-  const out = [r.onPath ? 'On the path.' : r.leftInTurn ? `Left the path in turn ${r.leftInTurn}.` : 'Every scripted call was made, but a check failed.', ''];
+  const out = [r.onPath ? 'On the path.' : r.leftInTurn ? `Left the path in turn ${r.leftInTurn}.` : lostSteps(r.workers).length ? 'Left the path: a worker did not do its part.' : 'Every scripted call was made, but a check failed.', ''];
   r.turns.forEach((t, i) => {
     out.push(`Turn ${i + 1}${t.ran ? '' : ' (not run)'}: ${t.prompt}`);
     for (const c of t.calls) out.push(`  ${c.error && !c.errorScripted ? '✗' : c.scripted ? '✓' : c.scriptedInTurn ? '~' : '+'} ${c.tool}${c.scriptedInTurn ? `  (${c.scriptedInTurn === i + 1 ? 'in another order' : `scripted in message ${c.scriptedInTurn}`})` : ''}${c.argsDiffer ? `  (other ${c.argsDiffer.join(', ')})` : ''}${c.error ? `  ${c.error.split('\n')[0].slice(0, 160)}` : ''}`);
     for (const m of t.missing) out.push(`  - ${m}  (scripted, not called)`);
   });
+  if (r.workers) out.push('', `Workers: ${workersText(r.workers)}`, ...workersDetail(r.workers).map((l) => `  ${l}`));
+  if (r.shell) out.push('', `Agents started in the shell, which nothing here can follow: ${r.shell.map((c) => clip(c, 200)).join('; ')}`);
   const n = (s) => r.checks.filter((c) => c.status === s).length;
   out.push('', `Checks: ${n('pass')} passed, ${n('fail')} failed, ${n('not reached')} not reached`);
   for (const c of r.checks) if (c.status !== 'pass') out.push(`  ${c.status}: ${c.req}: ${c.label}`);
@@ -643,8 +707,9 @@ export function reportText(r) {
   return out.join('\n');
 }
 
-// The sim's tools behind MCP: initialize, tools/list, tools/call.
-export function createPlayer(loaded, node, journal) {
+// The sim's tools behind MCP: initialize, tools/list, tools/call. by(id) names the worker that made a tool call, when the
+// harness's hooks have told (createTeam); without it every call is the agent's own.
+export function createPlayer(loaded, node, journal, { by = () => undefined } = {}) {
   const { S, def } = loaded;
   const script = scriptOf(loaded, node);
   const tools = S.apiSpec(def).tools.filter((t) => !t.unlisted).map((t) => ({
@@ -661,14 +726,15 @@ export function createPlayer(loaded, node, journal) {
     if (msg.method === 'ping') return reply({});
     if (msg.method === 'tools/list') return reply({ tools });
     if (msg.method === 'tools/call') {
-      const { name, arguments: args = {} } = msg.params || {};
+      const { name, arguments: args = {}, _meta: meta = {} } = msg.params || {};
+      const worker = by(meta['claudecode/toolUseId']);
       if (!Object.hasOwn(def.tools || {}, name)) {
-        record(loaded, node, journal, { type: 'call', tool: name, args });
+        record(loaded, node, journal, callEntry(name, args, worker));
         return fail(-32602, `Unknown tool: ${name}`);
       }
       try {
-        const result = callTool(loaded, node, script, readJournal(journal), name, args);
-        record(loaded, node, journal, { type: 'call', tool: name, args });
+        const result = callTool(loaded, node, script, readJournal(journal), name, args, worker);
+        record(loaded, node, journal, callEntry(name, args, worker));
         return reply(result);
       } catch (err) {
         return fail(-32603, String((err && err.message) || err));

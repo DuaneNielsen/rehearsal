@@ -12,10 +12,11 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createPlayer, findingOf, findScene, ALLOW_EXTRA, flowOf, hookAnswer, HOOKS, pathReport, placesOf, promptCases, readJournal, scriptOf, startTurn, whyText } from './agent.mjs';
+import { createPlayer, findingOf, findScene, ALLOW_EXTRA, flowOf, hookAnswer, HOOKS, pathReport, placesOf, promptCases, readJournal, record, scriptOf, startTurn, whyText } from './agent.mjs';
 import { loadSim, readReview } from './build.mjs';
 import { addFinding, replaceFindings } from './findings.mjs';
 import { account } from './key.mjs';
+import { createTeam, lostSteps, TEAM_HOOKS, workersText } from './team.mjs';
 import { ensureImage, HOME, removeAll, startMachine, USER, vmVersion } from './vm.mjs';
 
 const GUEST = '/opt/rehearsal';
@@ -33,9 +34,20 @@ s.on('error', (e) => { console.error(e.message); process.exit(1); });
 s.on('close', () => process.exit(0));
 `;
 
-// A hook of the agent's harness: asks the player what the script's hook says, and answers the way Claude Code reads it.
+// A hook of the agent's harness: tells the player what happened, asks it what the script's hook says, and answers the way
+// Claude Code reads it. A worker's own prompt is the first line of its transcript.
 const HOOK = `const [sock, event] = process.argv.slice(2);
-const s = require('node:net').connect(sock, () => s.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: '${HOOK_METHOD}', params: { event } }) + '\\n'));
+const fs = require('node:fs');
+let j = {};
+try { j = JSON.parse(fs.readFileSync(0, 'utf8')); } catch {}
+let prompt;
+if (event === 'PreToolUse' && j.agent_id) try {
+  const file = require('node:path').join(require('node:path').dirname(j.transcript_path), j.session_id, 'subagents', 'agent-' + j.agent_id + '.jsonl');
+  const { content } = JSON.parse(fs.readFileSync(file, 'utf8').split('\\n', 1)[0]).message;
+  prompt = typeof content === 'string' ? content : content.map((c) => c.text || '').join('');
+} catch {}
+const params = { event, agent: j.agent_id, call: j.tool_use_id, tool: j.tool_name, input: j.tool_input, prompt, text: j.last_assistant_message };
+const s = require('node:net').connect(sock, () => s.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: '${HOOK_METHOD}', params }) + '\\n'));
 let got = '';
 s.on('data', (d) => {
   got += d;
@@ -46,7 +58,16 @@ s.on('data', (d) => {
 });
 s.on('error', (e) => { console.error(e.message); process.exit(1); });
 `;
-const hookSettings = () => ({ hooks: Object.fromEntries(HOOKS.map((event) => [event, [{ hooks: [{ type: 'command', command: `node ${GUEST}/hook.cjs ${SOCKET} ${event}` }] }]])) });
+const hookSettings = () => ({ hooks: Object.fromEntries([...HOOKS.map((event) => [event, '']), ...Object.entries(TEAM_HOOKS)].map(([event, matcher]) => [event, [{ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: `node ${GUEST}/hook.cjs ${SOCKET} ${event}` }] }]])) });
+
+// The skills the sim's plugin brings, as files of a plugin: { path: text }, or nothing when it has none.
+function pluginFiles(def) {
+  const skills = Object.entries(def.skills || {}).filter(([, s]) => s.delivery === 'plugin');
+  if (!skills.length) return {};
+  const own = (name) => name.split(':').at(-1).replace(/[^\w-]+/g, '-');
+  return Object.fromEntries([['.claude-plugin/plugin.json', JSON.stringify({ name: String(def.server).replace(/[^\w-]+/g, '-'), version: '0.0.0', description: def.name })],
+    ...skills.map(([name, s]) => [`skills/${own(name)}/SKILL.md`, `---\nname: ${own(name)}\ndescription: ${JSON.stringify(s.summary || '')}\n---\n${s.body}\n`])]);
+}
 
 // How an agent is installed, started and read. A sim's settings may replace any of it.
 export const claude = {
@@ -64,9 +85,9 @@ export const claude = {
   },
   version: ['claude', '--version'],
   // One user message. The same machine and folder carry the conversation on.
-  command: ({ prompt, model, turn, mcpConfig, settings, budget }) => ['claude', '-p', '--model', model, '--output-format', 'json',
+  command: ({ prompt, model, turn, mcpConfig, settings, plugin, budget }) => ['claude', '-p', '--model', model, '--output-format', 'json',
     '--mcp-config', mcpConfig, '--strict-mcp-config', '--setting-sources', '', '--settings', settings, '--dangerously-skip-permissions',
-    ...(budget ? ['--max-budget-usd', String(budget)] : []), ...(turn > 1 ? ['--continue'] : []), '--', prompt],
+    ...(plugin ? ['--plugin-dir', plugin] : []), ...(budget ? ['--max-budget-usd', String(budget)] : []), ...(turn > 1 ? ['--continue'] : []), '--', prompt],
   read: (stdout) => {
     const r = JSON.parse(stdout);
     return { reply: String(r.result ?? ''), costUsd: r.total_cost_usd ?? null, ...(r.is_error ? { error: String(r.result || r.subtype || 'the agent reported an error') } : {}) };
@@ -79,6 +100,8 @@ export function readiness(loaded, node, settings) {
   const { specified, list } = loaded.S.needsOf(loaded.def, node);
   const needs = list.map((n) => ({ ...n, built: typeof (settings.fixtures || {})[n.name] === 'function' }));
   const missing = needs.filter((n) => !n.built).map((n) => n.name);
+  // Nothing here can take a running worker away from a real agent.
+  if (specified && node.chain.some((n) => n.own.some((s) => s.kind === 'worker' && s.what === 'lost'))) missing.push('losing a worker');
   return { needs, missing, state: !specified ? 'needs a spec' : missing.length ? 'requires fixtures' : 'ready' };
 }
 
@@ -132,7 +155,7 @@ export function resultOf(report, flow, changes, allowExtra = ALLOW_EXTRA) {
   const lost = slots.some((r, i) => ['missed', 'not reached'].includes(r.kind) && (i === slots.length - 1 || changes(r.script)))
     || refused.some((c) => !worked(c.tool) && (changes(c) || c.tool === slots.at(-1)?.script.tool));
   const broke = !report.unplayed && (report.checks || []).some((c) => c.kind === 'invariant' && c.status === 'fail'); // with steps nobody could play, a failed check says nothing
-  if (lost || broke || report.turns.some((t) => !t.ran)) return 'diverged';
+  if (lost || broke || lostSteps(report.workers).length || report.turns.some((t) => !t.ran)) return 'diverged';
   return longestDetour(flow) > allowExtra ? 'wandered' : 'on script';
 }
 const RANK = ['on script', 'wandered', 'diverged', 'error'];
@@ -233,24 +256,28 @@ async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures 
   let machine;
   try {
     const sock = join(tmp, 's');
-    const play = createPlayer(loaded, node, journal);
+    const team = createTeam((entry) => record(loaded, node, journal, entry));
+    const play = createPlayer(loaded, node, journal, team);
+    const heard = (params) => (HOOKS.includes(params.event) ? hookAnswer(loaded, node, journal, params.event) : (team.hook(params), null));
     server = await serveTools((msg) => {
       if (msg.method === 'tools/list') listed = true;
       if (scored && msg.method === 'tools/call') return { jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: 'The test is over: nothing can be called now.' }], isError: true } };
       if (scored && msg.method === HOOK_METHOD) return { jsonrpc: '2.0', id: msg.id, result: { text: null } };
-      const answer = msg.method === HOOK_METHOD ? { jsonrpc: '2.0', id: msg.id, result: { text: hookAnswer(loaded, node, journal, msg.params.event) } } : play(msg);
+      const answer = msg.method === HOOK_METHOD ? { jsonrpc: '2.0', id: msg.id, result: { text: heard(msg.params) } } : play(msg);
       if (msg.method === HOOK_METHOD || msg.method === 'tools/call') onStep();
       return answer;
     }, sock);
     machine = await startMachine({ name: `rehearsal-${id.toLowerCase()}`, image, hosts: agent.hosts, credentials: agent.credentials ? agent.credentials() : [], sockets: [{ host: sock, guest: SOCKET }], onQueued });
     const stopped = () => { if (control.stopped) throw new Error('stopped'); }; // while the machine was coming up, say
     stopped();
-    const ready = await machine.exec(['sh', '-c', `mkdir -p ${GUEST} ${WORK} && chown ${USER} ${WORK}`]);
+    const files = Object.entries(pluginFiles(loaded.def)).map(([path, text]) => [`plugin/${path}`, text]);
+    const dirs = [...new Set(files.map(([path]) => `${GUEST}/${path.replace(/\/[^/]*$/, '')}`))];
+    const ready = await machine.exec(['sh', '-c', `mkdir -p ${[GUEST, ...dirs, WORK].join(' ')} && chown ${USER} ${WORK}`]);
     if (ready.code !== 0) throw new Error(`preparing the machine failed: ${ready.stderr.trim()}`);
     const mcp = { mcpServers: { [loaded.def.server]: { command: 'node', args: [`${GUEST}/bridge.cjs`, SOCKET] } } };
-    for (const [name, text] of [['bridge.cjs', BRIDGE], ['mcp.json', JSON.stringify(mcp)], ['hook.cjs', HOOK], ['settings.json', JSON.stringify(hookSettings())]]) {
-      writeFileSync(join(tmp, name), text);
-      await machine.copyIn(join(tmp, name), `${GUEST}/${name}`);
+    for (const [name, text] of [['bridge.cjs', BRIDGE], ['mcp.json', JSON.stringify(mcp)], ['hook.cjs', HOOK], ['settings.json', JSON.stringify(hookSettings())], ...files]) {
+      writeFileSync(join(tmp, 'given'), text);
+      await machine.copyIn(join(tmp, 'given'), `${GUEST}/${name}`);
     }
     const as = { user: USER, cwd: WORK };
     if (agent.version) agentVersion = (await machine.exec(agent.version, as)).stdout.trim() || null;
@@ -260,12 +287,14 @@ async function runOnce(loaded, simPath, node, { batch, control, agent, fixtures 
     }
     const send = async (prompt, turn) => {
       const t0 = Date.now();
-      const r = await machine.exec(agent.command({ prompt, model, turn, mcpConfig: `${GUEST}/mcp.json`, settings: `${GUEST}/settings.json`, budget }), { ...as, timeoutMs });
+      const r = await machine.exec(agent.command({ prompt, model, turn, mcpConfig: `${GUEST}/mcp.json`, settings: `${GUEST}/settings.json`, plugin: files.length ? `${GUEST}/plugin` : null, budget }), { ...as, timeoutMs });
       let said = {};
       try { said = agent.read ? agent.read(r.stdout) : { reply: r.stdout.trim() }; } catch { /* no readable answer: the exit code says why */ }
       const why = said.error || (r.timedOut || r.code === 124 ? 'timed out' : r.code !== 0 ? `exit ${r.code}: ${(r.stderr.trim() || r.stdout.trim()).split('\n').slice(-4).join('\n')}` : null);
       return { why, message: { prompt, reply: said.reply ?? r.stdout.trim(), ms: Date.now() - t0, ...(said.costUsd == null ? {} : { costUsd: said.costUsd }) } };
     };
+    const given = scriptOf(loaded, node).skills;
+    if (given.length) record(loaded, node, journal, { type: 'skills', given });
     for (;;) {
       stopped();
       const next = startTurn(loaded, node, journal);
@@ -350,7 +379,7 @@ const secs = (ms) => `${Math.round(ms / 1000)}s`;
 export function runText(run) {
   const d = run.report && run.report.distance;
   const [p] = placesOf(run);
-  return [run.result, d && `${d.made} of ${d.scripted} scripted calls made, ${d.missed} missed, ${d.extra} extra`, secs(run.ms),
+  return [run.result, d && `${d.made} of ${d.scripted} scripted calls made, ${d.missed} missed, ${d.extra} extra`, run.report && workersText(run.report.workers), secs(run.ms),
     run.report && !run.report.unplayed && (run.report.checks || []).filter((c) => c.status === 'fail').map((c) => `check failed: ${c.label}`).join('; '),
     run.error ? run.error : p ? `${p.kind === 'wandered' ? 'wandered' : 'left the script'} in message ${p.turn + 1}: ${p.why[0].toLowerCase()}${p.why.slice(1)}` : null].filter(Boolean).join('; ');
 }

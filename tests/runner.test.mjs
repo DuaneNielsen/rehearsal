@@ -124,6 +124,22 @@ test('a machine that does not go away at once is deleted again, and named when i
   assert.match(never.err, new RegExp(`could not delete the machine ${left()[0]} \\(Error: database is locked\\)`));
 }));
 
+test('a subagent is followed through the hooks: its calls are its own, not extra ones of the agent', () => bench(agent({ [FIRST]: [
+  ...scripted,
+  ['event', { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { prompt: 'Look around.' } }],
+  ['event', { hook_event_name: 'SubagentStart', agent_id: 'a1' }],
+  ['event', { hook_event_name: 'PreToolUse', agent_id: 'a1', tool_use_id: 'T1', tool_name: 'mcp__mail__export_notes' }],
+  ['export_notes', {}, 'T1'],
+  ['event', { hook_event_name: 'SubagentStop', agent_id: 'a1', last_assistant_message: 'Nothing new.' }],
+] }, '{ hooks: true }'), async ({ run }) => {
+  const [r] = (await run(['--scene', FINISH, '--format', 'json'])).json();
+  assert.equal(r.result, 'on script');
+  assert.equal(r.report.distance.extra, 0);
+  const [w] = r.report.workers;
+  assert.deepEqual([w.agent, w.extra], ['a1', true]);
+  assert.deepEqual(w.rows.map((x) => [x.kind, x.what, x.agent.tool || x.agent.text]), [['extra', 'start', 'Look around.'], ['extra', 'call', 'export_notes'], ['extra', 'report', 'Nothing new.']]);
+}));
+
 test('without --scene or --all nothing runs', () => bench(agent({}), async ({ run, calls }) => {
   const r = await run([]);
   assert.equal(r.code, 0);
