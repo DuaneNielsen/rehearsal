@@ -172,6 +172,21 @@ test('check-waiter.mjs: tells a session to start a waiter only when none runs, a
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 
+test('codex-relay.sh: a named waiter is named in the message, and a stop file is said out loud', () => {
+  const cwd = dir();
+  try {
+    writeFileSync(join(cwd, 'codex'), '#!/bin/sh\necho "$@" >> calls\nmkdir -p .wake; touch .wake/stop\n');
+    chmodSync(join(cwd, 'codex'), 0o755);
+    const env = { ...process.env, PATH: `${cwd}${delimiter}${process.env.PATH}`, CODEX_THREAD_ID: 't' };
+    const relay = () => spawnSync(example('codex-relay.sh'), ['true --as builds --dir .wake'], { cwd, env, encoding: 'utf8', timeout: 20000 });
+    assert.equal(relay().status, 0);
+    assert.match(readFileSync(join(cwd, 'calls'), 'utf8'), /\.wake\/builds\.events/);
+    const stopped = relay();
+    assert.equal(stopped.status, 1);
+    assert.match(stopped.stderr, /stop exists/);
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+});
+
 test('check-waiter.mjs answers in each harness\'s shape, and .wake/stop switches it off', () => {
   const cwd = dir();
   const check = (input, extra = [], env = {}) => spawnSync(process.execPath, [example('check-waiter.mjs'), '--source', 'events.log', ...extra], { cwd, env: { ...process.env, ...env }, input: JSON.stringify(input), encoding: 'utf8' }).stdout;

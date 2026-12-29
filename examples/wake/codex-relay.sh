@@ -4,7 +4,8 @@
 #
 #   ./codex-relay.sh 'node wait.mjs --source events.log'
 #
-# Start it from inside Codex (it needs CODEX_THREAD_ID) and outside the sandbox. It keeps running after you quit
+# Start it from inside Codex (it needs CODEX_THREAD_ID), outside the sandbox, as one of Codex's own background
+# terminals: detached with nohup or setsid, /stop cannot reach it. It keeps running after you quit
 # Codex, and each event then runs a turn you do not see: create .wake/stop to end it. It also ends by itself after
 # RELAY_MAX_HOURS (default 8), at the first event past that.
 #
@@ -12,7 +13,9 @@
 thread=${CODEX_THREAD_ID:?not running inside a Codex shell}
 command=${1:?usage: codex-relay.sh '<waiter command>'}
 dir=${WAKE_DIR:-.wake}
-message="A watched event arrived. Read the newest lines in $dir/default.events."
+name=$(printf '%s\n' "$command" | sed -n 's/.*--as \([A-Za-z0-9_.-][A-Za-z0-9_.-]*\).*/\1/p')
+message="A watched event arrived. Read the newest lines in $dir/${name:-default}.events."
+[ ! -e "$dir/stop" ] || { echo "relay: $dir/stop exists, so nothing is watched; remove it to start" >&2; exit 1; }
 ends=$(( $(date +%s) + ${RELAY_MAX_HOURS:-8} * 3600 ))
 while [ ! -e "$dir/stop" ] && [ "$(date +%s)" -lt "$ends" ]; do
   sh -c "$command" >/dev/null || exit $?

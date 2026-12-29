@@ -53,6 +53,7 @@ makes a loop that does not depend on the agent remembering: it cannot end a turn
 | Copilot CLI | `Stop` (session start needs `--copilot`) | `.github/hooks/wake.json` |
 | Gemini CLI | `AfterAgent` | `.gemini/settings.json` |
 | Antigravity CLI | `Stop` | `.agents/hooks.json` |
+| Codex CLI | `Stop` or `SessionStart`, with `--relay` | `.codex/hooks.json` |
 
 ```json
 // .claude/settings.json, and .gemini/settings.json with "AfterAgent" for "Stop"
@@ -61,6 +62,9 @@ makes a loop that does not depend on the agent remembering: it cannot end a turn
 // .github/hooks/wake.json
 { "version": 1, "hooks": { "Stop": [ { "type": "command", "bash": "node check-waiter.mjs --source events.log" } ] } }
 
+// .codex/hooks.json (Codex asks you to trust the project and the hook once, and to approve each relay start)
+{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "node check-waiter.mjs --source events.log --relay", "timeout": 15 } ] } ] } }
+
 // .agents/hooks.json (the hook runs in .agents/, hence ../)
 { "wake-waiter": { "Stop": [ { "type": "command", "command": "node ../check-waiter.mjs --source events.log", "timeout": 20 } ] } }
 ```
@@ -68,7 +72,7 @@ makes a loop that does not depend on the agent remembering: it cannot end a turn
 Give the script by its full path if the hook may run elsewhere (`"$CLAUDE_PROJECT_DIR"/check-waiter.mjs`). A user who
 asks the agent to stop watching will see the hook restart it: `touch .wake/stop` switches the hook off (stop the
 running waiter too). On Antigravity a session-start hook worked in one trial of two, so prefer the stop hook there.
-Codex's hooks were not run.
+
 
 A prompt alone is the weakest of the three: in one trial each, Claude Code, Antigravity and Copilot woke once and did
 not start the waiter again until asked. Saying "every time" fixed it on Claude Code.
