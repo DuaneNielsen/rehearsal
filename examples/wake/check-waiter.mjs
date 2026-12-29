@@ -73,10 +73,11 @@ if (ask && stop && asked() >= tries) {
   console.error(text);
 } else if (ask) {
   if (stop) { mkdirSync(dir, { recursive: true }); writeFileSync(askedFile, String(asked() + 1)); }
-  const more = [...['--all', '--batch'].filter((flag) => args.includes(flag)), ...(opt('--quiet') ? ['--quiet', quote(opt('--quiet'))] : [])].map((x) => ` ${x}`).join('');
+  const more = [...['--all', '--batch'].filter((flag) => args.includes(flag)), ...(opt('--quiet') ? ['--quiet', quote(opt('--quiet'))] : []),
+    ...(opt('--quiet') && opt('--while') ? ['--while', quote(`cd ${quote(root)} && ${opt('--while')}`)] : [])].map((x) => ` ${x}`).join('');
   const wait = `node ${quote(here('./wait.mjs'))} --source ${quote(from)} --as ${quote(name)} --dir ${quote(dir)}${more}`;
   const how = args.includes('--relay')
-    ? `Start this as a background terminal (not detached: no nohup, no setsid), outside the sandbox, then end your turn without polling it: WAKE_DIR=${quote(dir)} ${quote(here('./codex-relay.sh'))} ${quote(wait)}`
+    ? `Start this as a background terminal (not detached: no nohup, no setsid), outside the sandbox (sandbox_permissions "require_escalated"), then end your turn without polling it: WAKE_DIR=${quote(dir)} ${quote(here('./codex-relay.sh'))} ${quote(wait)}`
     : `Start this in the background, by itself (no loop, not detached), then end your turn: ${wait}\nWhen it exits, handle the event it printed, then start it again the same way, every time, without asking.`;
   const text = `No waiter is running, so nothing will wake you when an event arrives. ${how}`;
   const context = { hookSpecificOutput: { hookEventName: event, additionalContext: text } };

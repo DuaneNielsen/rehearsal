@@ -15,6 +15,12 @@
 thread=${CODEX_THREAD_ID:?not running inside a Codex shell}
 command=${1:?usage: codex-relay.sh '<waiter command>'}
 dir=${WAKE_DIR:-.wake}
+# Inside the sandbox it could hear events and never deliver one. Better to end now: then no waiter runs, and the stop hook says so.
+if [ ! -w "${CODEX_HOME:-$HOME/.codex}" ]; then
+  echo 'relay: NOT started. It is inside the sandbox and cannot reach Codex. Start it again with sandbox_permissions "require_escalated".' >&2
+  exit 1
+fi
+export WAKE_PARENT=$$ # the waiter ends when this relay does: alone it would look like a waiter, and wake nobody
 name=$(printf '%s\n' "$command" | sed -n 's/.*--as \([A-Za-z0-9_.-][A-Za-z0-9_.-]*\).*/\1/p')
 message="A watched event arrived. Read the newest lines in $dir/${name:-default}.events."
 [ ! -e "$dir/stop" ] || { echo "relay: $dir/stop exists, so nothing is watched; remove it to start" >&2; exit 1; }

@@ -14,11 +14,13 @@
 //   --all         the first wait also reports what is in the source already (else only what comes from then on)
 //   --batch       report every event there is, not one at a time: fewer wake-ups
 //   --quiet <s>   after this many seconds without an event, say so and exit: whoever should have written one may be gone
+//   --while '<command>'   but keep quiet about it when this command exits 1: nobody is expected to write one now
 //
 // A running waiter touches its pid file every second, so "running" holds even where process ids cannot be checked (a
 // sandbox with its own process namespace).
 //
 // Exit: 0 an event was printed, 3 a waiter with this name is already running (do not start another), 2 bad usage.
+import { spawnSync } from 'node:child_process';
 import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, readSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -62,7 +64,9 @@ for (;;) {
 const release = () => { if (Number(read(pidFile)) === process.pid) unlinkSync(pidFile); };
 process.on('exit', release);
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(128));
-setInterval(() => { try { utimesSync(pidFile, new Date(), new Date()); } catch { /* removed: nothing to keep fresh */ } }, BEAT_MS).unref();
+// Started by a relay that has gone since: nobody would hear this one.
+const orphaned = () => { try { return !!process.env.WAKE_PARENT && !process.kill(Number(process.env.WAKE_PARENT), 0); } catch (e) { return e.code === 'ESRCH'; } };
+setInterval(() => { if (orphaned()) process.exit(1); try { utimesSync(pidFile, new Date(), new Date()); } catch { /* removed: nothing to keep fresh */ } }, BEAT_MS).unref();
 
 // Each source answers with the events after the cursor and the cursor that follows them, or null when there is none.
 function fromFile(path) {
@@ -99,7 +103,8 @@ function fromUrl(url) {
 const next = /^https?:/.test(source) ? fromUrl(source) : fromFile(source);
 let cursor = read(cursorFile);
 let lastError = null;
-const began = Date.now();
+let began = Date.now();
+const expected = () => !opt('--while') || spawnSync(opt('--while'), { shell: true, stdio: 'ignore', timeout: 10000 }).status !== 1;
 for (;;) {
   let got = null;
   // A server that is down is not an event: stay quiet and try again.
@@ -109,7 +114,8 @@ for (;;) {
     lastError = e.message;
   }
   if (!(got && got.events.length) && quiet && Date.now() - began >= quiet) {
-    got = { events: [`Nothing has happened for ${Math.round(quiet / 60000) || '< 1'} min. Check whether everyone is still at work.`], cursor: got ? got.cursor : cursor };
+    began = Date.now();
+    if (expected()) got = { events: [`Nothing has happened for ${Math.round(quiet / 60000) || '< 1'} min. Check whether everyone is still at work.`], cursor: got ? got.cursor : cursor };
   }
   if (got && got.events.length) {
     const out = got.events.join('\n');
