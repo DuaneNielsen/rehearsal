@@ -2,7 +2,7 @@
 # Codex does not wake when a background command ends. This runs the waiter over and over and, each time it returns,
 # queues a message with "codex queue", which does wake an idle session.
 #
-#   ./codex-relay.sh 'node wait.mjs --source events.log'
+#   ./codex-relay.sh 'node wait.mjs --source events.log' [<directory of the waiter's files, default $WAKE_DIR or .wake>]
 #
 # Start it from inside Codex (it needs CODEX_THREAD_ID), outside the sandbox, as one of Codex's own background
 # terminals: detached with nohup or setsid, /stop cannot reach it. It keeps running after you quit
@@ -14,7 +14,7 @@
 # shared server alone.
 thread=${CODEX_THREAD_ID:?not running inside a Codex shell}
 command=${1:?usage: codex-relay.sh '<waiter command>'}
-dir=${WAKE_DIR:-.wake}
+dir=${2:-${WAKE_DIR:-.wake}}
 # Inside the sandbox it could hear events and never deliver one. Better to end now: then no waiter runs, and the stop hook says so.
 if [ ! -w "${CODEX_HOME:-$HOME/.codex}" ]; then
   echo 'relay: NOT started. It is inside the sandbox and cannot reach Codex. Start it again with sandbox_permissions "require_escalated".' >&2

@@ -8,6 +8,8 @@
 //   --tries <n>           how often in a row a Stop hook sends the agent back (default 5). Then the turn may end, and the
 //                         user is told that nothing will wake the agent
 //   --all --batch --quiet <seconds>   passed on to wait.mjs
+//   --else '<text>'       what to do when the agent is not allowed to start it
+//   --rule                with --relay, run by you: print the Codex rule that allows this one relay command, word for word
 //
 // On Stop this is what makes the loop certain: the turn does not end until a waiter runs, whatever the agent thinks.
 //
@@ -26,7 +28,7 @@ const name = opt('--as', 'default');
 if (!source) { console.error('usage: node check-waiter.mjs --source <file|url> [--as <name>] [--relay] [--copilot]'); process.exit(2); }
 
 let input = {};
-if (!process.stdin.isTTY) {
+if (!process.stdin.isTTY && !args.includes('--rule')) {
   let raw = '';
   for await (const chunk of process.stdin) raw += chunk;
   try { input = JSON.parse(raw); } catch { input = {}; }
@@ -65,6 +67,14 @@ const needed = () => {
 const askedFile = resolve(dir, `${name}.asked`);
 const asked = () => { try { return again ? Number(readFileSync(askedFile, 'utf8')) || 0 : 0; } catch { return 0; } };
 const tries = Number(opt('--tries', 5));
+const more = [...['--all', '--batch'].filter((flag) => args.includes(flag)), ...(opt('--quiet') ? ['--quiet', quote(opt('--quiet'))] : []),
+  ...(opt('--quiet') && opt('--while') ? ['--while', quote(`cd ${quote(root)} && ${opt('--while')}`)] : [])].map((x) => ` ${x}`).join('');
+const wait = `node ${quote(here('./wait.mjs'))} --source ${quote(from)} --as ${quote(name)} --dir ${quote(dir)}${more}`;
+const relay = [here('./codex-relay.sh'), wait, dir];
+if (args.includes('--rule')) {
+  console.log(`prefix_rule(\n    pattern = ${JSON.stringify(relay)},\n    decision = "allow",\n)`);
+  process.exit(0);
+}
 const ask = needed() && !waits();
 if (!ask) try { unlinkSync(askedFile); } catch { /* nobody was asked */ }
 if (ask && stop && asked() >= tries) {
@@ -73,13 +83,10 @@ if (ask && stop && asked() >= tries) {
   console.error(text);
 } else if (ask) {
   if (stop) { mkdirSync(dir, { recursive: true }); writeFileSync(askedFile, String(asked() + 1)); }
-  const more = [...['--all', '--batch'].filter((flag) => args.includes(flag)), ...(opt('--quiet') ? ['--quiet', quote(opt('--quiet'))] : []),
-    ...(opt('--quiet') && opt('--while') ? ['--while', quote(`cd ${quote(root)} && ${opt('--while')}`)] : [])].map((x) => ` ${x}`).join('');
-  const wait = `node ${quote(here('./wait.mjs'))} --source ${quote(from)} --as ${quote(name)} --dir ${quote(dir)}${more}`;
   const how = args.includes('--relay')
-    ? `Start this as a background terminal (not detached: no nohup, no setsid), outside the sandbox (sandbox_permissions "require_escalated"), then end your turn without polling it: WAKE_DIR=${quote(dir)} ${quote(here('./codex-relay.sh'))} ${quote(wait)}`
+    ? `Start this as a background terminal (not detached: no nohup, no setsid), outside the sandbox (sandbox_permissions "require_escalated"), then end your turn without polling it: ${relay.map(quote).join(' ')}`
     : `Start this in the background, by itself (no loop, not detached), then end your turn: ${wait}\nWhen it exits, handle the event it printed, then start it again the same way, every time, without asking.`;
-  const text = `No waiter is running, so nothing will wake you when an event arrives. ${how}`;
+  const text = `No waiter is running, so nothing will wake you when an event arrives. ${how}${opt('--else') ? `\nIf you are not allowed to start it: ${opt('--else')}` : ''}`;
   const context = { hookSpecificOutput: { hookEventName: event, additionalContext: text } };
   let out;
   if (agy) out = stop ? { decision: 'continue', reason: text } : { injectSteps: [{ systemMessage: { systemMessage: text } }] };

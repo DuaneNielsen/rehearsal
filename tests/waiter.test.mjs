@@ -347,3 +347,19 @@ test('wait.mjs: ends when the relay that started it is gone', async () => {
     assert.equal(spawnSync(process.execPath, [example('wait.mjs'), '--status'], { cwd }).status, 1);
   } finally { relay.kill('SIGKILL'); rmSync(cwd, { recursive: true, force: true }); }
 });
+
+test('check-waiter.mjs --rule: prints a rule for exactly the relay command the hook asks for', () => {
+  const cwd = dir();
+  const args = [example('check-waiter.mjs'), '--source', 'events.log', '--relay', '--batch', '--while', 'exit 0', '--quiet', '600', '--else', 'stay and wait.'];
+  const run = (extra) => spawnSync(process.execPath, [...args, ...extra], { cwd, env: { ...process.env, WAKE_GRACE_TRIES: '0' }, input: JSON.stringify({ hook_event_name: 'Stop' }), encoding: 'utf8' }).stdout;
+  try {
+    const pattern = JSON.parse(run(['--rule']).match(/pattern = (.*),/)[1]);
+    const { reason } = JSON.parse(run([]));
+    assert.match(reason, /If you are not allowed to start it: stay and wait\.$/);
+    // What a shell makes of the hook's command is the rule's pattern, word for word.
+    const command = reason.split('\n')[0].split('without polling it: ')[1];
+    const words = spawnSync('sh', ['-c', `for w in ${command}; do printf '%s\\n' "$w"; done`], { encoding: 'utf8' }).stdout.trim().split('\n');
+    assert.deepEqual(words, pattern);
+    assert.match(pattern[0], /codex-relay\.sh$/);
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+});
