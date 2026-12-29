@@ -131,6 +131,10 @@ function stepLines(s, toolFile) {
     } else if (e.type === 'expect') lines.push('Check: ' + oneLine(e.label) + ' (' + e.req + ')' + (e.pass ? '' : ' FAILS'));
     else if (e.type === 'say') lines.push('Agent: ' + oneLine(e.text));
     else if (e.type === 'world') lines.push('Meanwhile: ' + oneLine(e.label));
+    else if (e.type === 'worker') {
+      const did = { start: 'starts', message: 'gets a message', report: 'reports: ' + oneLine(e.text || ''), lost: 'is gone', call: 'calls ' + e.tool + (e.error ? ', refused: ' + oneLine(e.error) : '') };
+      lines.push('Worker ' + e.worker + ': ' + did[e.what]);
+    }
     else if (e.type === 'rest') lines.push('REST: ' + e.endpoint + ' returns ' + e.status);
     else if (e.type === 'auth') lines.push('Sign-in: ' + (e.status || 'done'));
     else if (e.type === 'skill') lines.push('Skill: ' + e.skill);

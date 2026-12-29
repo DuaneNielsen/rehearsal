@@ -598,6 +598,35 @@ push('mail.arrived', { urgent: true }),   // the waiter exits; the idle session 
 
 The real scripts, and what was observed on which version, are in [examples/wake](../examples/wake/README.md).
 
+## An agent team: one lead, one worker for each topic
+
+The user talks to one agent, the lead. It starts a worker for each topic; a worker has a context of its own and reports
+when it stops. The same steps play under all five harnesses, each with its own calls:
+
+```js
+startWorker('worker-1', 'You are worker-1. Your one job is topic 1. ...'),
+stop(),
+workerCall('worker-1', 'take_topic', { id: '1' }),          // a real call to the modelled server, as the worker
+workerReport('worker-1', 'Topic 1 needs an answer: ...'),   // ends its turn; wakes an idle lead where that is known
+messageWorker('worker-1', 'The answer is recorded. Carry on.'),
+loseWorker('worker-1'),                                     // it dies; the lead is not told
+```
+
+- A worker's calls cost the lead no context: the page draws them on a band and says who sees them. Tools read the worker's
+  name as `ctx.agent`. The arguments can be a function of the worker's last result and the state.
+- Workers run beside the lead, so `workerCall` is allowed while the lead is idle and does not wake it.
+- After a report the worker is idle until `messageWorker`. A new `start()` loses every worker: they belong to the
+  session that started them, so what must last belongs on the server.
+- A step that could not happen (a call by a lost worker, a second start under one name) changes nothing and has an `error`.
+- An `expect` reads the latest worker step as `all.worker` (7th argument): `what`, `worker`, `result`, `error`, `parts`.
+- Under `codex` a report does not wake an idle lead: it sees the report at the next message from the user.
+- What a harness does not document is a caveat on the step: for `gemini-cli` and `copilot`, whether a report wakes an idle
+  lead and a second message to a worker; for `copilot`, the names of the calls.
+
+`rehearsal test` does not play worker steps: a run lists them as not played.
+
+A server, a skill and what was observed with real agents are in [examples/agent-team](../examples/agent-team/README.md).
+
 ## Antigravity: background watcher wake-up
 
 Antigravity (`agy`) documents no MCP event channel, so a sim whose events come from an outside stream

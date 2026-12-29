@@ -1715,3 +1715,24 @@ test('a card counts the checks that failed where the run left the script (#84)',
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a team shows each worker beside the lead, and marks its calls as outside the context of the lead', { skip, timeout: 60000 }, async () => {
+  const built = spawnSync(process.execPath, ['bin/rehearsal.mjs', 'build', 'examples/agent-team/agent-team.sim.js'], { cwd: ROOT, encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr);
+  const page = join(ROOT, 'out/agent-team.html');
+  const { send, evaluate, errors, close } = await openChrome();
+  try {
+    for (const [harness, call] of [['claude-code', /SendMessage/], ['codex', /send_input/], ['antigravity', /send_message/]]) {
+      await send('Page.navigate', { url: `${pathToFileURL(page).href}?harness=${harness}` });
+      await waitFor(() => evaluate("document.querySelectorAll('#tree .node').length > 0"), 'scenario tree');
+      await evaluate("(() => { const n = [...document.querySelectorAll('#tree .node:not(.goto-stub)')].find((x) => x.textContent.includes('The answer goes to the worker that asked')); n.click(); })()");
+      const rows = await waitFor(() => evaluate("(() => { const t = document.getElementById('rows').textContent; return t.includes('EX-1 is finished.') ? t : null; })()"), 'the worker rows');
+      assert.match(rows, call, harness);
+      assert.match(rows, /Only worker-EX-1 sees this/, harness);
+    }
+    assert.deepEqual(errors, [], `console errors:\n${errors.join('\n')}`);
+  } finally {
+    await close();
+    rmSync(page, { force: true });
+  }
+});

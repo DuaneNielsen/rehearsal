@@ -165,6 +165,46 @@
       done: () => 'A watched event arrived. Read the newest lines in .wake/default.events.',
     },
   };
+  // An agent team (startWorker and the steps after it): the lead starts workers, each in a context of its own. start and
+  // message are the lead's calls in the harness's own words, or null where no name is documented; wakes: true when a
+  // worker's report starts the idle lead's next turn, null when nobody has seen or documented it. unknown lists what is
+  // not known, and the replay shows it beside the step it is about. examples/agent-team/README.md has the real runs.
+  const WORKERS = {
+    'claude-code': {
+      source: 'https://code.claude.com/docs/en/sub-agents', wakes: true, unknown: {},
+      start: (w) => ({ tool: 'Agent', args: { description: w.name, subagent_type: 'general-purpose', prompt: w.prompt } }),
+      message: (w, text) => ({ tool: 'SendMessage', args: { to: w.id, message: text } }),
+    },
+    antigravity: {
+      source: 'https://antigravity.google/docs/subagents/', wakes: true, unknown: {},
+      start: (w) => ({ tool: 'invoke_subagent', args: { type_name: 'worker', role: w.name, initial_prompt: w.prompt } }),
+      message: (w, text) => ({ tool: 'send_message', args: { Recipient: w.id, Message: text } }),
+    },
+    // The names are those of Codex CLI 0.180.0 (multi_agent_v1); later versions may use others.
+    codex: {
+      source: 'https://developers.openai.com/codex/subagents', wakes: false,
+      start: (w) => ({ tool: 'spawn_agent', args: { message: w.prompt } }),
+      message: (w, text) => ({ tool: 'send_input', args: { target: w.id, message: text } }),
+      unknown: { report: 'A report did not wake an idle lead when this was tried (Codex CLI 0.180.0 on a local open model); Codex documents only that the main thread collects the results. The lead sees it at the next message from the user.' },
+    },
+    'gemini-cli': {
+      source: 'https://geminicli.com/docs/core/subagents/', wakes: null, message: null,
+      start: (w) => ({ tool: 'generalist', args: { request: w.prompt } }),
+      unknown: {
+        start: 'Gemini CLI documents a subagent as a tool the main agent calls, not that it runs in the background; the argument name is illustrative.',
+        report: 'Gemini CLI documents that a subagent reports back when its task is complete, not that a report wakes an idle session.',
+        message: 'Gemini CLI documents no way to send a subagent a second message. Start a new one: the server has the state.',
+      },
+    },
+    copilot: {
+      source: 'https://docs.github.com/en/copilot/concepts/agents/copilot-cli/fleet', wakes: null, start: null, message: null,
+      unknown: {
+        start: 'Copilot documents subagents with a context window each (/fleet), not the names of the calls.',
+        report: 'Copilot does not document whether a subagent\'s report wakes an idle session.',
+        message: 'Copilot does not document sending a subagent a second message. Start a new one: the server has the state.',
+      },
+    },
+  };
   const CC_TOOLS = 'https://code.claude.com/docs/en/tools-reference';
   const CC_HEADLESS = 'https://code.claude.com/docs/en/headless';
   const CC_CHANGELOG = 'https://code.claude.com/docs/en/changelog';
@@ -382,6 +422,7 @@
   const harnesses = {
     'claude-code': {
       label: 'Claude Code',
+      workers: WORKERS['claude-code'],
       launch: { interactive: 'claude', headless: 'claude -p' },
       banner: { glyph: '✻', title: 'Claude Code' },
       modes: ['interactive', 'headless'],
@@ -500,6 +541,7 @@
     },
     codex: {
       label: 'Codex CLI',
+      workers: WORKERS.codex,
       watcher: { via: ['command'], command: WAITERS.codex, sources: [WAKE_TESTED] },
       launch: { interactive: 'codex', headless: 'codex exec' },
       banner: { glyph: '>_', title: 'OpenAI Codex' },
@@ -648,6 +690,7 @@
       const asyncHooks = { status: 'no', source: HOOKS, note: 'hooks run synchronously: the CLI waits for all matching hooks before continuing (PreCompress alone is fired asynchronously)' };
       return {
         label: 'Gemini CLI',
+        workers: WORKERS['gemini-cli'],
         watcher: { via: ['command'], command: WAITERS['gemini-cli'], sources: [WAKE_TESTED] },
         launch: { interactive: 'gemini', headless: 'gemini -p' },
         banner: { glyph: '✦', title: 'Gemini CLI' },
@@ -710,6 +753,7 @@
     // CLI (agy, the default), the IDE, and the desktop App (the only surface that renders MCP Apps).
     antigravity: {
       label: 'Antigravity',
+      workers: WORKERS.antigravity,
       launch: { interactive: 'agy', headless: 'agy -p' },
       banner: { glyph: '✦', title: 'Antigravity CLI' },
       modes: ['interactive', 'headless'],
@@ -868,6 +912,7 @@
     },
     copilot: {
       label: 'GitHub Copilot',
+      workers: WORKERS.copilot,
       watcher: { via: ['command'], command: WAITERS.copilot, sources: [WAKE_TESTED] },
       launch: { interactive: 'copilot', headless: 'copilot -p' },
       banner: { glyph: '◆', title: 'GitHub Copilot' }, // display-only; wording unverified
@@ -2569,6 +2614,15 @@
     stop: () => ({ kind: 'stop' }),
     // meanwhile(label, (w) => ...): the outside world acts; w.call(tool, args, agent, { session? }) calls a tool as that agent, session defaulting to the agent
     meanwhile: (label, fn) => ({ kind: 'meanwhile', label, fn }),
+    // An agent team: the lead (this session's agent) starts workers, each with a context of its own. A worker's calls
+    // go to the same server and stay out of the lead's context; only its report enters it. workerCall's args may be a
+    // function (the worker's last result, state) => args. A worker that has reported is idle until messageWorker.
+    startWorker: (worker, prompt) => ({ kind: 'worker', what: 'start', worker, text: prompt }),
+    workerCall: (worker, tool, args = {}) => ({ kind: 'worker', what: 'call', worker, tool, args }),
+    workerReport: (worker, text) => ({ kind: 'worker', what: 'report', worker, text }),
+    messageWorker: (worker, text) => ({ kind: 'worker', what: 'message', worker, text }),
+    // The worker is gone without a report. A new session (start) loses all of them too.
+    loseWorker: (worker) => ({ kind: 'worker', what: 'lost', worker }),
     note: (text) => ({ kind: 'note', text }),
     // fn(state, lastResult, lastToolEvent, lastHookEvent, lastPushEvent, lastConnectEvent, last) -> true when the requirement holds here.
     // last = { listTools, listPrompts, subscription, resource, prompt, completion, transport, auth, task, skill,
@@ -2576,6 +2630,7 @@
     // each of those MCP step families (null until one runs); last.auth is the latest authorize step's auth
     // event, last.task the latest task step's event (taskProgress/taskInput/taskComplete/taskFail/taskCancel),
     // last.skill the latest skills event (loadSkill, skillsList, skillsGet, skillFile, skillDir, skillApprove, skillEdit),
+    // last.worker the latest agent team step (startWorker, workerCall, workerReport, messageWorker, loseWorker),
     // last.listPrompts the latest prompts/list, last.completion the latest complete step, last.removed the latest removed step.
     expect: (req, label, fn) => ({ kind: 'expect', req, label, fn }),
     // MCP Events / Channels (SEP-3415)
@@ -4326,7 +4381,7 @@
 
   // The 7th argument of an expect callback: the latest event of each MCP step family, and the latest
   // meanwhile (world) event, whose log entries carry each w.call's reply as `result`.
-  const lastOf = (R) => ({ listTools: R.lastList, listPrompts: R.lastPromptList, subscription: R.lastSub, resource: R.lastResource, prompt: R.lastPrompt, completion: R.lastCompletion, transport: R.lastTransport, auth: R.lastAuth, task: R.lastTask, skill: R.lastSkill, removed: R.lastRemoved, world: R.lastWorld, rest: R.lastRest, watch: R.lastWatch });
+  const lastOf = (R) => ({ listTools: R.lastList, listPrompts: R.lastPromptList, subscription: R.lastSub, resource: R.lastResource, prompt: R.lastPrompt, completion: R.lastCompletion, transport: R.lastTransport, auth: R.lastAuth, task: R.lastTask, skill: R.lastSkill, removed: R.lastRemoved, world: R.lastWorld, rest: R.lastRest, watch: R.lastWatch, worker: R.lastWorker });
 
   // A background watcher finishing because its event arrived (the push step). The harness adapter says what a
   // completion does (R.h.watcher); a finished task wakes an idle session, and a mid-turn one is queued.
@@ -4387,9 +4442,56 @@
     };
   }
 
+  // One step of an agent team. A step the harness could not do (a second message to a lost worker, say) changes nothing
+  // and carries the reason as its error.
+  function execWorker(R, st) {
+    const team = R.h.workers;
+    const name = st.worker;
+    const w = R.workers[name];
+    const base = { type: 'worker', what: st.what, worker: name, user: null, parts: [] };
+    const refuse = (why) => emit(R, { ...base, error: why, warn: why });
+    const unknown = team.unknown[st.what];
+    const said = (extra) => emit(R, { ...base, ...extra, ...(unknown ? { caveats: [unknown] } : {}) });
+    // What the lead did to reach a worker, as it stands in the lead's own context.
+    const lead = (call) => ({ ...(call ? { call } : {}), parts: [{ role: call ? 'assistant · tool_use' : 'assistant · to a worker', text: call ? pretty({ name: call.tool, input: call.args }) : st.text }] });
+    if (st.what === 'start') {
+      if (w && w.status !== 'lost') return refuse(`${name} was started already; send it a message instead.`);
+      if (w) return refuse(`${name} is gone; give the worker that takes its place a name of its own.`);
+      R.idle = false;
+      const started = (R.workers[name] = { name, id: `agent-${Object.keys(R.workers).length + 1}`, prompt: st.text, status: 'working', last: null });
+      return said({ text: st.text, user: `Worker ${name} started`, ...lead(team.start && team.start(started)) });
+    }
+    if (!w) return refuse(`There is no worker ${name}; startWorker comes first.`);
+    if (w.status === 'lost') return refuse(`${name} is gone; start a new worker.`);
+    if (st.what === 'lost') {
+      w.status = 'lost';
+      return said({ user: `Worker ${name} is gone`, warn: 'It ended without a report. What it handed in is on the server; nothing else of it is left.' });
+    }
+    if (st.what === 'message') {
+      R.idle = false;
+      w.status = 'working';
+      return said({ text: st.text, user: `Message to ${name}`, ...lead(team.message && team.message(w, st.text)) });
+    }
+    if (w.status === 'idle') return refuse(`${name} has reported and is idle; messageWorker comes first.`);
+    if (st.what === 'report') {
+      w.status = 'idle';
+      const wakes = R.idle && team.wakes === true;
+      if (wakes) R.idle = false;
+      return said({ text: st.text, wakes, user: `Worker ${name} reported`, parts: [{ role: `user · worker ${name}`, text: st.text }] });
+    }
+    const args = typeof st.args === 'function' ? st.args(w.last, R.state) : st.args;
+    const r = R.conn && !R.conn.ok ? { error: `No such tool available: ${R.h.toolName(R.def.server, st.tool)}` } : callTool(R, st.tool, args, ctxOf(R, R.session, name));
+    if (!r.error) w.last = r.result;
+    const tdef = R.def.tools[st.tool];
+    return said({
+      tool: st.tool, args, result: r.result, error: r.error || null, resultText: r.error || pretty(r.result === undefined ? null : r.result),
+      reqs: (tdef && tdef.implements) || [],
+    });
+  }
+
   function exec(R, st) {
     R.clock += 60000;
-    if (!R.session && ['user', 'call', 'say', 'stop', 'subscribe', 'push', 'background-watch', 'drop-watcher', 'events-list', 'events-poll', 'events-stream', 'load-skill', 'skills-list', 'skills-get', 'skill-file', 'skill-dir', 'skill-approve', 'skill-edit', 'task-complete', 'elicit', 'connect', 'list-tools', 'list-prompts', 'list-resources', 'read-resource', 'watch-resources', 'resource-notify', 'prompt', 'complete', 'listen', 'list-changed', 'resource-updated', 'end-listen', 'transport', 'mrtr', 'task-progress', 'task-input', 'task-failed', 'task-cancel', 'authorize', 'progress-call', 'log-call', 'removed', 'app'].includes(st.kind)) {
+    if (!R.session && ['user', 'call', 'say', 'worker', 'stop', 'subscribe', 'push', 'background-watch', 'drop-watcher', 'events-list', 'events-poll', 'events-stream', 'load-skill', 'skills-list', 'skills-get', 'skill-file', 'skill-dir', 'skill-approve', 'skill-edit', 'task-complete', 'elicit', 'connect', 'list-tools', 'list-prompts', 'list-resources', 'read-resource', 'watch-resources', 'resource-notify', 'prompt', 'complete', 'listen', 'list-changed', 'resource-updated', 'end-listen', 'transport', 'mrtr', 'task-progress', 'task-input', 'task-failed', 'task-cancel', 'authorize', 'progress-call', 'log-call', 'removed', 'app'].includes(st.kind)) {
       R.session = 'live';
       R.agent = 'live';
     }
@@ -4404,6 +4506,7 @@
         R.agent = st.agent;
         R.env = st.env || {};
         R.idle = false;
+        for (const w of Object.values(R.workers)) w.status = 'lost'; // they belong to the session that started them
         emit(R, {
           type: 'session', session: st.session, agent: st.agent, env: R.env,
           harness: R.harnessId, selection: R.sel,
@@ -5583,6 +5686,9 @@
         R.lastWorld = emit(R, { type: 'world', label: st.label, log, error });
         break;
       }
+      case 'worker':
+        R.lastWorker = execWorker(R, st);
+        break;
       case 'note':
         emit(R, { type: 'note', text: st.text });
         break;
@@ -5654,7 +5760,7 @@
       state: def.worlds[node.world](),
       session: null, agent: null, env: {}, clock: T0,
       last: null, lastTool: null, lastHook: null, lastPush: null, lastConnect: null, auth: { tokens: {}, clients: {} },
-      lastList: null, lastPromptList: null, lastSub: null, lastResource: null, lastPrompt: null, lastCompletion: null, lastTransport: null, lastAuth: null, lastTask: null, lastSkill: null, lastRemoved: null, lastWorld: null, lastRest: null, lastWatch: null, expecting: null, sceneNode: null, violated: {},
+      lastList: null, lastPromptList: null, lastSub: null, lastResource: null, lastPrompt: null, lastCompletion: null, lastTransport: null, lastAuth: null, lastTask: null, lastSkill: null, lastRemoved: null, lastWorld: null, lastRest: null, lastWatch: null, lastWorker: null, workers: {}, expecting: null, sceneNode: null, violated: {},
       conn: null, rpcId: 0,
       skillRetained: {}, skillApproved: {}, skillEdits: {}, skillTamper: null,
       idle: false, subscriptions: {}, listens: [], eventLog: [], tasks: {}, watchers: [], waited: {}, principals: {},
@@ -5723,6 +5829,8 @@
       .map((ev) => ({
       type: ev.type,
       title: ev.title,
+      what: ev.type === 'worker' ? ev.what : undefined,
+      worker: ev.worker,
       tool: ev.tool,
       args: ev.args,
       resultText: ev.resultText,
@@ -5875,7 +5983,8 @@
       (byState[key] = byState[key] || []).push(n);
       if (n.leaf && !validGotoLeaf) {
         if (!n.own.some((s) => s.kind === 'expect')) problems.add(`leaf "${n.title}" checks no requirement`);
-        const acts = n.own.filter((s) => !['expect', 'note'].includes(s.kind));
+        // A worker's own calls go on beside an idle lead.
+        const acts = n.own.filter((s) => !['expect', 'note'].includes(s.kind) && !(s.kind === 'worker' && ['call', 'lost'].includes(s.what)));
         if (!acts.length || acts[acts.length - 1].kind !== 'stop') problems.add(`leaf "${n.title}" does not end with the agent idle`);
       }
     }
@@ -5968,7 +6077,7 @@
       const r = run(def, n.id, undefined, undefined, opts);
       for (const ev of r.events) {
         if (ev.step < r.ownFrom) continue;
-        if (ev.type === 'tool' || ev.type === 'app') {
+        if (ev.type === 'tool' || ev.type === 'app' || (ev.type === 'worker' && ev.tool)) {
           add('tool', ev.tool, n);
           if (!ev.error && ev.result !== undefined && !(ev.tool in sample)) {
             sample[ev.tool] = ev.result;

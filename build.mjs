@@ -228,6 +228,7 @@ function cli() {
           else if (ev.type === 'scene') console.log(`  -- ${ev.title}`);
           else if (ev.type === 'note') console.log(`  # ${ev.text}`);
           else if (ev.type === 'world') console.log(`  ~ ${ev.label}`);
+          else if (ev.type === 'worker') console.log(`  worker ${ev.worker} ${ev.what}${ev.tool ? ` ${ev.tool}` : ''}${ev.error ? ` ERROR ${ev.error}` : ''}\n${agent}`);
           else if (ev.type === 'hook') console.log(`  hook ${ev.event}${ev.async ? ' (async)' : ''}: user sees ${JSON.stringify(ev.user)}\n${agent}`);
           else if (ev.type === 'push') console.log(`  event push ${ev.event} (${ev.wakes ? 'wakes' : 'ignored'}): ${ev.text}\n${agent}`);
           else if (ev.type === 'connect') console.log(`  mcp connect ${ev.ok ? 'ok' : 'FAILED'} (client ${ev.client}, ${ev.era || 'no era'}${ev.protocol ? ` ${ev.protocol}` : ''}): user sees ${JSON.stringify(ev.user)}${ev.wire.map((w) => `\n    ${w.dir} ${JSON.stringify(w.msg)}`).join('')}\n${agent}`);

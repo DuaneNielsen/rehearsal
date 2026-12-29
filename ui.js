@@ -728,6 +728,14 @@
         return `<div class="t-dim">${ev.error ? esc(ev.error) : `${esc(def.server)} ${ev.removed ? 'removed' : 'changed'} ${esc(ev.skill)}/${esc(ev.path)}`}</div>`;
       case 'event-sub':
         return ev.error ? `<div class="t-err">⎿ ${esc(ev.error)}</div>` : `<div class="t-dim">Subscribed to ${esc(def.server)}:${esc(ev.event)}</div>`;
+      case 'worker': {
+        if (ev.error && ev.what !== 'call') return `<div class="t-err">⎿ ${esc(ev.error)}</div>`;
+        if (ev.what === 'start') return `<div><span class="t-dot">●</span> ${esc(ev.call ? ev.call.tool : 'Worker')}(${esc(ev.worker)}) <span class="t-dim">[its own context]</span></div>`;
+        if (ev.what === 'message') return `<div><span class="t-dot">●</span> ${esc(ev.call ? ev.call.tool : 'Message')}(${esc(ev.worker)}) <span class="t-dim">${esc(ev.text)}</span></div>`;
+        if (ev.what === 'report') return `<div class="t-watch-fired">⚡ ${esc(ev.user)}${ev.wakes ? ': the lead wakes' : ''}</div>`;
+        if (ev.what === 'lost') return `<div class="t-watch-fired">✖ ${esc(ev.user)}</div>`;
+        return '';
+      }
       case 'watch-drop':
         return `<div class="t-watch-fired">✖ ${ev.ids.length ? `Waiter ${esc(ev.ids.join(', '))} stopped without an event` : 'No waiter was running'}</div>`;
       case 'watch': {
@@ -1194,6 +1202,10 @@
       const calls = ev.log.map((l) => `${l.agent} → ${l.tool}`).join(', ');
       return `<div class="row band world"><span class="pill">meanwhile</span> ${esc(ev.label)} <span class="t-dimtext">${esc(calls)}</span>${errs.length ? `<div class="warn">${esc(errs.join('; '))}</div>` : ''}<div class="t-dimtext small">Neither the user nor the agent sees this happen.</div></div>`;
     }
+    if (ev.type === 'worker' && ev.what === 'call') {
+      // A worker's call: in the worker's own context, so neither the user's terminal nor the lead's context has it.
+      return `<div class="row band world worker-call" data-step="${ev.step}"><span class="pill">${esc(ev.worker)}</span> ${esc(ev.tool || '')}${ev.args ? ` <span class="t-dimtext">${esc(JSON.stringify(ev.args))}</span>` : ''} ${chips(ev.reqs || [])}<div class="${ev.error ? 'warn' : 't-dimtext small'}">${esc(ev.error || ev.resultText)}</div><div class="t-dimtext small">Only ${esc(ev.worker)} sees this: it is not in the lead's context.</div></div>`;
+    }
     if (ev.actor) {
       // A non-agent actor (a service): its own lane, outside both the user's terminal and the agent's context.
       const what = ev.type === 'auth' ? ev.user : `${ev.method || ''} ${ev.path || ''} ${ev.status} ${ev.error ? ev.error : JSON.stringify(ev.result)}`;
@@ -1201,6 +1213,7 @@
     }
     const kind = ev.type === 'hook' ? `hook · ${ev.event}${ev.async ? ' (async)' : ''}`
       : ev.type === 'turn-end' ? (ev.continues ? 'turn continues' : 'turn ends')
+      : ev.type === 'worker' ? `worker · ${ev.what}`
       : KIND[ev.type] || ev.type;
     const quiet = ev.type === 'hook' && ev.quiet;
     const cls = ev.type === 'hook' ? 'is-hook' : ev.type === 'push' ? 'is-push' : ev.type === 'skill' ? 'is-skill' : '';
@@ -1517,6 +1530,13 @@
         const label = ev.via === 'monitor' ? `Monitor ${ev.id}` : ev.via === 'command' ? `Waiter ${ev.id}` : `asyncRewake hook ${ev.id}`;
         ws.set(ev.id, { id: ev.id, via: ev.via, label, what: ev.via === 'monitor' ? (a.description || ev.event) : ev.via === 'command' ? ev.event : `${Object.keys(hk)[0] || 'SessionStart'}: ${ev.event}`, firedAt: null });
       }
+      if (ev.type === 'worker' && !ev.error) {
+        const id = `worker:${ev.worker}`;
+        if (ev.what === 'start' || ev.what === 'message') ws.set(id, { id, label: ev.worker, what: 'at work', firedAt: null, done: 'reported' });
+        else if (ev.what === 'report' && ws.has(id)) ws.get(id).firedAt = i;
+        else if (ev.what === 'lost') ws.delete(id);
+      }
+      if (ev.type === 'session') for (const id of [...ws.keys()]) if (id.startsWith('worker:')) ws.delete(id);
       if (ev.type === 'watch-drop') for (const id of ev.ids) ws.delete(id);
       if (ev.type === 'push' && ev.watcher && ws.has(ev.watcher.id)) ws.get(ev.watcher.id).firedAt = i;
     });
@@ -1525,7 +1545,7 @@
     if (!shown.length) return '';
     return `<div class="demo-watchers">${shown.map((w) => w.firedAt === null
       ? `<div class="demo-watcher running" data-watcher="${esc(w.id)}"><span class="w-dot">●</span> ${esc(w.label)} running: ${esc(w.what)}</div>`
-      : `<div class="demo-watcher fired" data-watcher="${esc(w.id)}"><span class="w-dot">⚡</span> ${esc(w.label)} fired, finished</div>`).join('')}</div>`;
+      : `<div class="demo-watcher fired" data-watcher="${esc(w.id)}"><span class="w-dot">⚡</span> ${esc(w.label)} ${w.done || 'fired, finished'}</div>`).join('')}</div>`;
   }
 
   function isDemoMode() {
