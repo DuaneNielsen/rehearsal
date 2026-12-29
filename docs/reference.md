@@ -573,6 +573,31 @@ later `push()` of that event carries the occurrence as `notifications/events/eve
 or bad cursor is `-32602`; a server with no events answers `-32601`. `eventsList` and `eventsPoll`
 are unchanged. Webhook delivery is server-to-server and is not modelled. See [MCP coverage](../MCP-MATRIX.md) row 18.
 
+## Waking an idle agent: the waiter
+
+`backgroundWatch(event, opts)` models the agent starting something in the background that hears a server event. The
+default, `via: 'command'`, is the waiter: a command that blocks until the event, prints it and exits. Use it unless a
+scene is about one harness's own mechanism. The same step plays under all five harnesses:
+
+```js
+backgroundWatch('mail.arrived', { command: 'node wait.mjs --source events.log', filter: (mail) => mail.urgent }),
+stop(),
+push('mail.arrived', { urgent: true }),   // the waiter exits; the idle session wakes
+```
+
+- `command` is required. `filter(payload)` is optional: a push it refuses leaves the watcher armed and the agent asleep.
+- One-shot: after it fires, start another. An event pushed in between is reported by the next one at once.
+- `claude-code`, `antigravity`, `copilot`: the command runs in the background and its end wakes the idle agent, which
+  receives the event. `gemini-cli`: only with the opt-ins `tools.shell.backgroundCompletionBehavior=inject` and
+  `experimental.modelSteering`. `codex`: it does not wake when a command ends, so the replay shows a relay that
+  queues a fixed message as the user with `codex queue`; the event text is not in it.
+- `dropWaiter(event)` ends the watcher without an event, as a killed waiter does; the agent is not told. Server code
+  (tools, `rest`, hooks) sees it through `ctx.waiting(event)`, which stands for the waiter's heartbeat: a real server
+  records when it last heard from the waiter and, when that is too long ago, asks the user to tell the agent.
+- An `expect` reads the step as `all.watch` (7th argument); `all.watch.caught` is set when an event was already waiting.
+
+The real scripts, and what was observed on which version, are in [examples/wake](../examples/wake/README.md).
+
 ## Antigravity: background watcher wake-up
 
 Antigravity (`agy`) documents no MCP event channel, so a sim whose events come from an outside stream
@@ -586,7 +611,7 @@ stop(),
 push('mail.arrived', { from: 'OPS' }),   // the watcher finishes; the idle session wakes
 ```
 
-- `via: 'run_command'` (default, needs `command`; optional `waitMs` is `WaitMsBeforeAsync`) starts a
+- `via: 'run_command'` (needs `command`; optional `waitMs` is `WaitMsBeforeAsync`) starts a
   `run_command` background task. `via: 'tool'` (needs `tool`, optional `args`) is an MCP tool configured with
   `tools.<name>.background: "always"`; the step shows that setting. `endpoint` is a label (a declared `rest`
   endpoint adds its requirements); `name` is the watcher id (default `w1`, `w2`, ...).
@@ -599,8 +624,8 @@ push('mail.arrived', { from: 'OPS' }),   // the watcher finishes; the idle sessi
   the task's stdout, so the event payload is not injected and the replay says so; when a mid-turn completion is read;
   whether `IsDaemon` or `WaitMsBeforeAsync` tasks wake differently; whether an MCP tool's background call wakes
   the way a `run_command` task does.
-- Other harnesses (except Claude Code, below) have no watcher model: the step is recorded with a warning and their
-  `push()` is unchanged. A `push()` with no open watcher under antigravity is dropped exactly as before. See
+- Other harnesses have only the waiter above (and Claude Code the two below): any other `via` is recorded with a
+  warning and their `push()` is unchanged. A `push()` with no open watcher under antigravity is dropped exactly as before. See
   [MCP coverage](../MCP-MATRIX.md) row 18.
 
 ## Security

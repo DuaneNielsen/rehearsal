@@ -82,13 +82,13 @@ test('a subscription line is not shown to the agent when the harness would drop 
   assert.equal(noChannels.subs[0].parts.length, 0, 'without --channels no channel is registered');
 });
 
-test('claude-code watcher is sourced and valid; only claude-code and antigravity have one', () => {
+test('claude-code watcher is sourced and valid, and the waiter is its default', () => {
   const { S } = sim('stop()');
   const w = S.harnesses['claude-code'].watcher;
-  assert.deepEqual(plain(w.via), ['monitor', 'hook']);
+  assert.deepEqual(plain(w.via), ['command', 'monitor', 'hook']);
   for (const s of w.sources) assert.match(s, /^https:\/\/code\.claude\.com\/docs\/en\//);
   assert.equal(JSON.stringify(S.validateAdapter('claude-code', S.harnesses['claude-code'])), '[]');
-  for (const other of ['codex', 'gemini-cli', 'copilot']) assert.equal(S.harnesses[other].watcher, undefined, other);
+  for (const other of ['codex', 'gemini-cli', 'copilot']) assert.deepEqual(plain(S.harnesses[other].watcher.via), ['command'], other);
 });
 
 test('a Monitor watcher on the SSE feed starts, and its line wakes the idle session', () => {
@@ -129,7 +129,7 @@ test('an asyncRewake command hook watcher wakes the idle session', () => {
 test('watchers need a command; unknown via is rejected', () => {
   const { watches } = sim("backgroundWatch('e', { via: 'monitor' }), backgroundWatch('e', { via: 'tool', tool: 't' }), stop()");
   assert.match(watches[0].problems[0], /needs a command/);
-  assert.match(watches[1].problems[0], /unknown via "tool" \(monitor or hook\)/);
+  assert.match(watches[1].problems[0], /unknown via "tool" \(command or monitor or hook\)/);
 });
 
 test('without a watcher the unwatched HTTP push is dropped even when the channel opt-in is on', () => {

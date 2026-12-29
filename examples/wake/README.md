@@ -1,0 +1,120 @@
+# wake
+
+An agent asks to be told when a build fails, and does not sit polling for it. It starts a **waiter** in the background,
+ends its turn, and is woken when the waiter exits.
+
+A waiter is a command that blocks until the next event, prints it and exits. The agent starts it again afterwards.
+It is the one pattern that works, or can be made to work, across coding agents, so it is what to build first.
+
+```
+rehearsal serve wake.sim.js      # switch the harness on the page to see what each one does
+node wait.mjs --source events.log
+```
+
+## Files
+
+| file | what it is |
+| --- | --- |
+| `wait.mjs` | the waiter: a file or an events URL, a cursor so nothing is lost, one waiter per name |
+| `check-waiter.mjs` | a session-start or stop hook: if no waiter is running, tells the agent to start one |
+| `codex-relay.sh` | Codex only: runs the waiter and queues a message with `codex queue` |
+| `wake.sim.js` | the same behaviour as a simulation |
+
+## What was observed
+
+Interactive sessions on Linux, 2026-12-28. "Wakes" means an idle agent acted with no key pressed.
+
+| harness | wakes when the command exits | needs |
+| --- | --- | --- |
+| Claude Code 2.1.358 | yes (background Bash) | nothing; approval prompts in default mode |
+| Antigravity CLI 1.6.4 | yes (`run_command`) | nothing seen |
+| Copilot CLI 1.0.129 | yes (`bash`, async) | folder trust, approval of the command |
+| Gemini CLI 0.74.1 | yes (`run_shell_command`, background) | the two settings below |
+| Codex CLI 0.180.0 | **no** | the relay |
+
+Gemini CLI, in `.gemini/settings.json`; both are off by default and the second is experimental:
+
+```json
+{ "tools": { "shell": { "backgroundCompletionBehavior": "inject" } }, "experimental": { "modelSteering": true } }
+```
+
+Codex was run on a local open model (the account was at its usage limit), so how an OpenAI model behaves on the
+same prompt is not known. Idle waits of about 10 to 15 minutes were tried, not longer.
+
+## Keeping it running with a hook
+
+`check-waiter.mjs` checks for a waiter and, if there is none, tells the agent to start one. On a **stop** hook that
+makes a loop that does not depend on the agent remembering: it cannot end a turn without a waiter, once per turn. On a
+**session-start** hook it starts the loop at the first prompt. Both were run with these scripts:
+
+| harness | stop event | hook file |
+| --- | --- | --- |
+| Claude Code | `Stop` | `.claude/settings.json` |
+| Copilot CLI | `Stop` (session start needs `--copilot`) | `.github/hooks/wake.json` |
+| Gemini CLI | `AfterAgent` | `.gemini/settings.json` |
+| Antigravity CLI | `Stop` | `.agents/hooks.json` |
+| Codex CLI | `Stop` or `SessionStart`, with `--relay` | `.codex/hooks.json` |
+
+```json
+// .claude/settings.json, and .gemini/settings.json with "AfterAgent" for "Stop"
+{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "node check-waiter.mjs --source events.log" } ] } ] } }
+
+// .github/hooks/wake.json
+{ "version": 1, "hooks": { "Stop": [ { "type": "command", "bash": "node check-waiter.mjs --source events.log" } ] } }
+
+// .codex/hooks.json (Codex asks you to trust the project and the hook once, and to approve each relay start)
+{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "node check-waiter.mjs --source events.log --relay", "timeout": 15 } ] } ] } }
+
+// .agents/hooks.json (the hook runs in .agents/, hence ../)
+{ "wake-waiter": { "Stop": [ { "type": "command", "command": "node ../check-waiter.mjs --source events.log", "timeout": 20 } ] } }
+```
+
+Give the script by its full path if the hook may run elsewhere (`"$CLAUDE_PROJECT_DIR"/check-waiter.mjs`). A user who
+asks the agent to stop watching will see the hook restart it: `touch .wake/stop` switches the hook off (stop the
+running waiter too). On Antigravity a session-start hook worked in one trial of two, so prefer the stop hook there.
+
+
+A prompt alone is the weakest of the three: in one trial each, Claude Code, Antigravity and Copilot woke once and did
+not start the waiter again until asked. Saying "every time" fixed it on Claude Code.
+
+## When the waiter is gone
+
+Nothing tells the agent that its waiter died. A server can notice. The waiter polls an events URL with
+`?waiter=<name>`, so each poll is a heartbeat. When none has arrived for longer than the agent needs to start the next
+one (a few minutes, since it handles the event first), show the user a line to paste to their agent: "Your waiter
+stopped. Start it again." Nothing is lost meanwhile: the new waiter reads from the cursor.
+
+In a simulation, `dropWaiter(event)` kills it, server code asks `ctx.waiting(event)`, and `user(...)` is the pasted line.
+
+## Telling the agent
+
+Say all of it. Given only "watch this file", some agents wrapped the waiter in a loop (it then never exits, so it never
+wakes them) or blocked on it in the foreground and never started it again.
+
+> Start `node wait.mjs --source events.log` in the background, by itself: no loop, not detached. Then end your turn.
+> When it exits, handle the event it printed, then start it again the same way, every time, without asking.
+
+## Things to get right
+
+- **The agent starts the waiter.** A hook cannot do it for the agent: a process the harness's agent did not start
+  wakes nothing. So the hook checks and asks. (Claude Code alone also has `asyncRewake` hooks that can wait by
+  themselves; their timeout ends the wait without a word, so this example does not use them.)
+- **Events between two waits.** `wait.mjs` keeps a cursor, so the next run reports what came in between.
+- **Codex.** A queued message carries the user's authority: the relay sends a fixed text, never the event. It runs
+  outside the sandbox (approve it), keeps running after you quit Codex, and each event then runs a turn you do not
+  see. Stop it with `touch .wake/stop`.
+- **Antigravity** ran a command outside its sandbox without asking in one probe, though the session asked for review.
+- **Claude Code** also has the `Monitor` tool, which wakes on every line a running command prints. It expires after
+  at most 30 minutes, and no other harness tried has it built in. In a simulation: `backgroundWatch(event, { via: 'monitor' })`.
+
+## In a simulation
+
+```js
+backgroundWatch('build.finished', { command: 'node wait.mjs --source http://localhost:8080/api/v1/events',
+  filter: (build) => build.status === 'failed' }),
+stop(),
+push('build.finished', { id: 43, status: 'failed' }),
+```
+
+The one step plays under every harness. An event the filter refuses leaves the agent asleep, and one that arrives
+while no waiter runs is reported by the next.

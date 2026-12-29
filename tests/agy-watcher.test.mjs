@@ -37,17 +37,17 @@ AgentSim.define({ name: 'x', server: 'x', requirements: { A: 'a' },
 test('antigravity watcher is sourced: only documented argument names, all sources are the vendor\'s', () => {
   const { S } = sim('stop()');
   const w = S.harnesses.antigravity.watcher;
-  assert.deepEqual(plain(w.via), ['run_command', 'tool']);
+  assert.deepEqual(plain(w.via), ['command', 'run_command', 'tool']);
   for (const s of w.sources) assert.match(s, /^https:\/\/(antigravity\.google\/docs\/|raw\.githubusercontent\.com\/google-antigravity\/)/);
   assert.deepEqual(plain(w.runCommand('curl -N x')), { tool: 'run_command', args: { CommandLine: 'curl -N x' } });
   assert.deepEqual(plain(w.runCommand('c', { waitMs: 500 }).args), { CommandLine: 'c', WaitMsBeforeAsync: 500 });
   assert.deepEqual(plain(w.toolConfig('t')), { tools: { t: { background: 'always' } } });
   assert.equal(JSON.stringify(S.validateAdapter('antigravity', S.harnesses.antigravity)), '[]');
-  for (const other of ['codex', 'gemini-cli', 'copilot']) assert.equal(S.harnesses[other].watcher, undefined, other);
+  for (const other of ['codex', 'gemini-cli', 'copilot']) assert.deepEqual(plain(S.harnesses[other].watcher.via), ['command'], other);
 });
 
 test('a run_command watcher starts, and its event completing wakes the idle session', () => {
-  const { watches, pushes, r } = sim(`backgroundWatch('e', { command: "curl -N http://localhost/api/v1/events | head -n 1", endpoint: ${SSE} }), stop(), push('e', 'one'), say('woke')`);
+  const { watches, pushes, r } = sim(`backgroundWatch('e', { via: 'run_command', command: "curl -N http://localhost/api/v1/events | head -n 1", endpoint: ${SSE} }), stop(), push('e', 'one'), say('woke')`);
   assert.equal(watches.length, 1);
   const w = watches[0];
   assert.equal(w.via, 'run_command');
@@ -69,7 +69,7 @@ test('a run_command watcher starts, and its event completing wakes the idle sess
 });
 
 test('what antigravity does not document stays unknown: the notice carries no event payload claim', () => {
-  const { pushes } = sim("backgroundWatch('e', { command: 'c' }), stop(), push('e', { n: 1 })");
+  const { pushes } = sim("backgroundWatch('e', { via: 'run_command', command: 'c' }), stop(), push('e', { n: 1 })");
   assert.match(pushes[0].warn, /documents no payload for the completion notice/);
   assert.match(pushes[0].warn, /x:e event itself reaches the agent is unknown/);
   assert.equal(pushes[0].parts[0].text, 'Background task w1 finished', 'the payload is not injected');
@@ -89,7 +89,7 @@ test('a tools.<name>.background watcher names the setting and the agy tool name'
 });
 
 test('a watcher is one-shot: the second event with no watcher left is dropped and wakes nothing', () => {
-  const { pushes } = sim("backgroundWatch('e', { command: 'c' }), stop(), push('e', 'one'), stop(), push('e', 'two')");
+  const { pushes } = sim("backgroundWatch('e', { via: 'run_command', command: 'c' }), stop(), push('e', 'one'), stop(), push('e', 'two')");
   assert.equal(pushes[0].wakes, true);
   assert.match(pushes[0].warn, /start another backgroundWatch/);
   assert.equal(pushes[1].wakes, false);
@@ -100,21 +100,21 @@ test('a watcher is one-shot: the second event with no watcher left is dropped an
 });
 
 test('a watcher re-armed with a second backgroundWatch hears the next event', () => {
-  const { watches, pushes } = sim("backgroundWatch('e', { command: 'c' }), stop(), push('e', 'one'), backgroundWatch('e', { command: 'c' }), stop(), push('e', 'two')");
+  const { watches, pushes } = sim("backgroundWatch('e', { via: 'run_command', command: 'c' }), stop(), push('e', 'one'), backgroundWatch('e', { via: 'run_command', command: 'c' }), stop(), push('e', 'two')");
   assert.deepEqual(plain(watches.map((w) => w.id)), ['w1', 'w2']);
   assert.deepEqual(plain(pushes.map((p) => p.wakes)), [true, true]);
   assert.deepEqual(plain(pushes.map((p) => p.watcher.id)), ['w1', 'w2']);
 });
 
 test('a watcher on another event is not completed by this one', () => {
-  const { pushes } = sim("backgroundWatch('f', { command: 'c' }), stop(), push('e', 'one'), push('f', 'two')");
+  const { pushes } = sim("backgroundWatch('f', { via: 'run_command', command: 'c' }), stop(), push('e', 'one'), push('f', 'two')");
   assert.equal(pushes[0].wakes, false);
   assert.equal('watcher' in pushes[0], false);
   assert.equal(pushes[1].wakes, true);
 });
 
 test('a completion that arrives mid-turn does not wake; it is queued', () => {
-  const { pushes } = sim("backgroundWatch('e', { command: 'c' }), push('e', 'one')");
+  const { pushes } = sim("backgroundWatch('e', { via: 'run_command', command: 'c' }), push('e', 'one')");
   assert.equal(pushes[0].wakes, false);
   assert.equal(pushes[0].parts.length, 1, 'the notice is still queued for the agent');
   assert.match(pushes[0].warn, /mid-turn, so nothing wakes/);
@@ -122,13 +122,13 @@ test('a completion that arrives mid-turn does not wake; it is queued', () => {
 });
 
 test('the event log and an open events/stream still see the push a watcher completed', () => {
-  const { pushes } = sim("eventsStream('e'), backgroundWatch('e', { command: 'c' }), stop(), push('e', 'one')", { harness: 'antigravity', mode: 'interactive' });
+  const { pushes } = sim("eventsStream('e'), backgroundWatch('e', { via: 'run_command', command: 'c' }), stop(), push('e', 'one')", { harness: 'antigravity', mode: 'interactive' });
   assert.equal(pushes[0].wakes, true);
   assert.equal(pushes[0].wire[0].msg.method, 'notifications/events/event');
 });
 
 test('a bad watcher does not start: unknown via, missing command, unknown tool, duplicate name', () => {
-  const { watches, pushes } = sim(`backgroundWatch('e', { via: 'cron' }), backgroundWatch('e', {}), backgroundWatch('e', { via: 'tool', tool: 'nope' }), backgroundWatch('e', { command: 'c', name: 'a' }), backgroundWatch('e', { command: 'c', name: 'a' }), stop(), push('e', 'one')`);
+  const { watches, pushes } = sim(`backgroundWatch('e', { via: 'cron' }), backgroundWatch('e', {}), backgroundWatch('e', { via: 'tool', tool: 'nope' }), backgroundWatch('e', { via: 'run_command', command: 'c', name: 'a' }), backgroundWatch('e', { via: 'run_command', command: 'c', name: 'a' }), stop(), push('e', 'one')`);
   assert.match(watches[0].problems[0], /unknown via "cron"/);
   assert.match(watches[1].problems[0], /needs a command/);
   assert.match(watches[2].problems[0], /unknown tool "nope"/);
@@ -139,16 +139,16 @@ test('a bad watcher does not start: unknown via, missing command, unknown tool, 
 });
 
 test('an endpoint the sim does not declare is just a label, with no requirement chips', () => {
-  const { watches } = sim("backgroundWatch('e', { command: 'c', endpoint: 'GET /nope' }), stop()");
+  const { watches } = sim("backgroundWatch('e', { via: 'run_command', command: 'c', endpoint: 'GET /nope' }), stop()");
   assert.equal(watches[0].endpoint, 'GET /nope');
   assert.deepEqual(plain(watches[0].reqs), ['A'], 'the event still carries its requirement');
 });
 
 for (const harness of ['codex', 'gemini-cli', 'copilot']) {
-  test(`${harness}: no watcher is modelled, so the step is flagged and the push behaves as before`, () => {
-    const withW = sim("backgroundWatch('e', { command: 'c' }), stop(), push('e', 'one')", { harness });
+  test(`${harness}: it has only the waiter, so another watcher does not start and the push behaves as before`, () => {
+    const withW = sim("backgroundWatch('e', { via: 'run_command', command: 'c' }), stop(), push('e', 'one')", { harness });
     const without = sim("stop(), push('e', 'one')", { harness });
-    assert.match(withW.watches[0].warn, /has no reactive background watcher modelled/);
+    assert.match(withW.watches[0].warn, /unknown via "run_command" \(command\)/);
     assert.equal('watcher' in withW.pushes[0], false);
     assert.equal(withW.pushes[0].wakes, without.pushes[0].wakes);
     assert.equal(withW.pushes[0].warn, without.pushes[0].warn);
@@ -165,7 +165,7 @@ test('without a watcher an antigravity push is unchanged from before the step ex
 });
 
 test('watch steps show up in the exported results and the coverage of events', () => {
-  const { S, def } = sim("backgroundWatch('e', { command: 'c' }), stop(), push('e', 'one')");
+  const { S, def } = sim("backgroundWatch('e', { via: 'run_command', command: 'c' }), stop(), push('e', 'one')");
   const exp = S.exportSpec(def, { harness: 'antigravity' });
   const ev = exp.scenes ? JSON.stringify(exp.scenes) : JSON.stringify(exp);
   assert.match(ev, /"type":"watch"/);

@@ -1,0 +1,114 @@
+#!/usr/bin/env node
+// The waiter: block until the next event, print it, exit. An agent runs it in the background; the harness wakes the
+// idle agent when it exits (README.md says which harnesses do). Copy this file and change the source to suit.
+//
+//   node wait.mjs --source events.log                        one event per line, appended by anything
+//   node wait.mjs --source http://localhost:8080/api/v1/events
+//                                                             GET ?after=<cursor>&waiter=<name> answers
+//                                                             { events: [], nextCursor }. Each poll is also the
+//                                                             heartbeat: a server that stops hearing from a waiter
+//                                                             knows nothing will wake that agent, and can tell the user
+//   node wait.mjs --status                                    is a waiter running? exit 0 yes, 1 no
+//   --as <name>   who is waiting (default "default"): one waiter and one cursor per name
+//   --dir <path>  where they are kept (default $WAKE_DIR, else .wake under the current directory)
+//
+// A running waiter touches its pid file every second, so "running" holds even where process ids cannot be checked (a
+// sandbox with its own process namespace).
+//
+// Exit: 0 an event was printed, 3 a waiter with this name is already running (do not start another), 2 bad usage.
+import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, readSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const args = process.argv.slice(2);
+const opt = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : fallback; };
+const name = opt('--as', 'default');
+const dir = opt('--dir', process.env.WAKE_DIR || '.wake');
+const source = opt('--source');
+const every = Number(process.env.WAKE_POLL_MS || (/^https?:/.test(source || '') ? 2000 : 500));
+const pidFile = join(dir, `${name}.pid`);
+const cursorFile = join(dir, `${name}.cursor`);
+
+const read = (path) => { try { return readFileSync(path, 'utf8').trim(); } catch { return null; } };
+const BEAT_MS = 1000;
+const STALE_MS = 5000;
+const beating = () => { try { return Date.now() - statSync(pidFile).mtimeMs < STALE_MS; } catch { return false; } };
+const running = () => (beating() ? Number(read(pidFile)) || null : null);
+
+if (args.includes('--status')) {
+  const pid = running();
+  console.log(pid ? `A waiter "${name}" is running (pid ${pid}).` : `No waiter "${name}" is running.`);
+  process.exit(pid ? 0 : 1);
+}
+if (!source || !/^[\w.-]+$/.test(name)) {
+  console.error('usage: node wait.mjs --source <file|url> [--as <name>] | --status [--as <name>]');
+  process.exit(2);
+}
+
+mkdirSync(dir, { recursive: true });
+for (;;) {
+  try { writeFileSync(pidFile, String(process.pid), { flag: 'wx' }); break; } catch (e) {
+    if (e.code !== 'EEXIST') throw e;
+    const pid = running();
+    if (pid) { console.log(`A waiter "${name}" is already running (pid ${pid}). Do not start another.`); process.exit(3); }
+    try { unlinkSync(pidFile); } catch { /* another process removed it first */ }
+  }
+}
+const release = () => { if (Number(read(pidFile)) === process.pid) unlinkSync(pidFile); };
+process.on('exit', release);
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(128));
+setInterval(() => { try { utimesSync(pidFile, new Date(), new Date()); } catch { /* removed: nothing to keep fresh */ } }, BEAT_MS).unref();
+
+// Each source answers with the events after the cursor and the cursor that follows them, or null when there is none.
+function fromFile(path) {
+  const size = () => { try { return statSync(path).size; } catch { return 0; } };
+  return async (cursor) => {
+    if (cursor === null) return { events: [], cursor: String(size()) }; // first run: only what comes from now on
+    let at = Number(cursor);
+    const end = size();
+    if (end < at) at = 0; // the file was truncated or replaced
+    if (end === at) return { events: [], cursor: String(at) };
+    const buf = Buffer.alloc(end - at);
+    const fd = openSync(path, 'r');
+    try { readSync(fd, buf, 0, buf.length, at); } finally { closeSync(fd); }
+    const newline = buf.indexOf(10);
+    if (newline < 0) return { events: [], cursor: String(at) }; // a line still being written
+    const line = buf.subarray(0, newline).toString('utf8');
+    return { events: line.trim() ? [line] : [], cursor: String(at + newline + 1) };
+  };
+}
+
+function fromUrl(url) {
+  return async (cursor) => {
+    const u = new URL(url);
+    u.searchParams.set('waiter', name);
+    if (cursor !== null) u.searchParams.set('after', cursor);
+    const res = await fetch(u, { signal: AbortSignal.timeout(30000) });
+    if (!res.ok) throw new Error(`${res.status} from ${u}`);
+    const body = await res.json();
+    const events = cursor === null ? [] : (body.events || []).map((e) => JSON.stringify(e));
+    return { events, cursor: body.nextCursor === undefined ? cursor : String(body.nextCursor) };
+  };
+}
+
+const next = /^https?:/.test(source) ? fromUrl(source) : fromFile(source);
+let cursor = read(cursorFile);
+let lastError = null;
+for (;;) {
+  let got = null;
+  // A server that is down is not an event: stay quiet and try again.
+  // The agent reads this output, so each problem is said once, not on every try.
+  try { got = await next(cursor); lastError = null; } catch (e) {
+    if (e.message !== lastError) console.error(`waiter: ${e.message} (still trying)`);
+    lastError = e.message;
+  }
+  if (got && got.events.length) {
+    const out = got.events.join('\n');
+    appendFileSync(join(dir, `${name}.events`), `${out}\n`);
+    process.stdout.write(`${out}\n`);
+    writeFileSync(cursorFile, got.cursor); // saved after printing: a killed waiter repeats an event, never drops one
+    console.error('(waiter done: to keep waiting, start this same command again)');
+    break;
+  }
+  if (got && got.cursor !== null && got.cursor !== cursor) { cursor = got.cursor; writeFileSync(cursorFile, cursor); }
+  await new Promise((done) => setTimeout(done, every));
+}

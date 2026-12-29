@@ -606,7 +606,7 @@ AgentSim.define({ name: 'agy-watch', server: 'watchy', requirements: { A: 'a' },
   events: { tick: { implements: ['A'], doc: 'a tick' } },
   worlds: { W: () => ({}) },
   tools: { t: { implements: ['A'], doc: 'd', run() { return 1; } } },
-  scenes: { W: [scene('Watcher wakes the idle session', [start('s'), backgroundWatch('tick', { command: 'curl -N http://localhost/api/v1/events | head -n 1' }), stop(), push('tick', 'one'), say('woke'), expect('A', 'ok', () => true)])] } });`, 'utf8');
+  scenes: { W: [scene('Watcher wakes the idle session', [start('s'), backgroundWatch('tick', { via: 'run_command', command: 'curl -N http://localhost/api/v1/events | head -n 1' }), stop(), push('tick', 'one'), say('woke'), expect('A', 'ok', () => true)])] } });`, 'utf8');
   try {
     const built = spawnSync(process.execPath, ['bin/rehearsal.mjs', 'build', simPath], { cwd: ROOT, encoding: 'utf8' });
     assert.equal(built.status, 0, built.stderr);
@@ -627,6 +627,26 @@ AgentSim.define({ name: 'agy-watch', server: 'watchy', requirements: { A: 'a' },
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(join(ROOT, 'out/agy-watch.html'), { force: true });
+  }
+});
+
+test('the waiter is drawn as each harness runs it, and marks the moment it fires', { skip, timeout: 60000 }, async () => {
+  const built = spawnSync(process.execPath, ['bin/rehearsal.mjs', 'build', 'examples/wake/wake.sim.js'], { cwd: ROOT, encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr);
+  const page = join(ROOT, 'out/wake.html');
+  const { send, evaluate, errors, close } = await openChrome();
+  try {
+    for (const [harness, call] of [['claude-code', /Bash\(node wait\.mjs /], ['codex', /exec_command\(\.\/codex-relay\.sh /]]) {
+      await send('Page.navigate', { url: `${pathToFileURL(page).href}?harness=${harness}` });
+      await waitFor(() => evaluate("document.querySelectorAll('#tree .node').length > 0"), 'scenario tree');
+      await evaluate("(() => { const ns = [...document.querySelectorAll('#tree .node:not(.goto-stub)')]; ns[0].click(); })()");
+      const rows = await waitFor(() => evaluate("(() => { const t = document.getElementById('rows').textContent; return t.includes('Waiter w1 fired') ? t : null; })()"), 'the waiter rows');
+      assert.match(rows, call);
+    }
+    assert.deepEqual(errors, [], `console errors:\n${errors.join('\n')}`);
+  } finally {
+    await close();
+    rmSync(page, { force: true });
   }
 });
 

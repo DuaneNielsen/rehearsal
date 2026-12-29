@@ -16,6 +16,10 @@ Work with it through the CLI; nothing needs installing or configuring.
 | check it | `rehearsal check <sim.js>` |
 | open the page | `rehearsal serve <sim.js>` |
 
+**An agent that must wake on an event gets a waiter**: a command that blocks until the event, prints it and exits,
+run in the background and started again afterwards. Model it with `backgroundWatch(event, { command })`; build it
+from `examples/wake`, which has the scripts and what was observed in each harness. Do not rely on channels.
+
 **Classify each scene as you write it: positive or negative test.** A positive (happy path) test is the user wanting
 something done and the agent doing it. A negative test proves something that must not happen is refused (no permission, not
 the owner, a taken id). Mark it `scene(title, steps, [], { kind: 'negative' })`: it is a deterministic test, proved by

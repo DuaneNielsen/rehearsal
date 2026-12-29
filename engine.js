@@ -145,6 +145,26 @@
   const CC_MCP = 'https://code.claude.com/docs/en/mcp';
   const CC_CHANNELS = 'https://code.claude.com/docs/en/channels';
   const CC_HOOKS = 'https://code.claude.com/docs/en/hooks';
+  // backgroundWatch via 'command', the waiter: a command that blocks until the event, prints it and exits. It is the
+  // portable way to wake an idle agent, so it is every adapter's default. What each harness did with it was observed
+  // on real runs; examples/wake/README.md records the versions, the dates and what was not tried.
+  const WAKE_TESTED = 'https://github.com/DuaneNielsen/rehearsal/blob/main/examples/wake/README.md';
+  const WAITERS = {
+    'claude-code': { tool: 'Bash', args: (command) => ({ command, run_in_background: true }), done: (id) => `Background command ${id} completed (exit code 0)` },
+    antigravity: { tool: 'run_command', args: (command) => ({ CommandLine: command }), done: (id) => `Background task ${id} finished` },
+    copilot: { tool: 'bash', args: (command) => ({ command, mode: 'async' }), done: (id) => `Shell command ${id} has completed successfully` },
+    'gemini-cli': {
+      tool: 'run_shell_command', args: (command) => ({ command, is_background: true }), done: (id) => `Background command ${id} exited`,
+      needs: ['tools.shell.backgroundCompletionBehavior=inject', 'experimental.modelSteering'],
+    },
+    // Codex does not wake when a command ends. A relay runs the waiter and queues a fixed message with `codex queue`.
+    // The message arrives as the user's, so it never carries the event text: the agent reads the event from a file.
+    codex: {
+      tool: 'exec_command', relay: true,
+      args: (command) => ({ cmd: `./codex-relay.sh '${command.replace(/'/g, "'\\''")}'`, sandbox_permissions: 'require_escalated' }),
+      done: () => 'A watched event arrived. Read the newest lines in .wake/default.events.',
+    },
+  };
   const CC_TOOLS = 'https://code.claude.com/docs/en/tools-reference';
   const CC_HEADLESS = 'https://code.claude.com/docs/en/headless';
   const CC_CHANGELOG = 'https://code.claude.com/docs/en/changelog';
@@ -454,7 +474,8 @@
       // Not modelled: the Monitor deadline (5 min default, 30 max, 10 with -p), its expiry notice, a watch
       // staying armed after a line, and the command's output as the agent's message.
       watcher: {
-        via: ['monitor', 'hook'],
+        via: ['command', 'monitor', 'hook'],
+        command: WAITERS['claude-code'],
         wakesIdle: { monitor: true, hook: true },
         sources: [CC_TOOLS, CC_HEADLESS, CC_HOOKS],
         notes: (via, id, event) => (via === 'hook'
@@ -479,6 +500,7 @@
     },
     codex: {
       label: 'Codex CLI',
+      watcher: { via: ['command'], command: WAITERS.codex, sources: [WAKE_TESTED] },
       launch: { interactive: 'codex', headless: 'codex exec' },
       banner: { glyph: '>_', title: 'OpenAI Codex' },
       modes: ['interactive', 'headless'],
@@ -626,6 +648,7 @@
       const asyncHooks = { status: 'no', source: HOOKS, note: 'hooks run synchronously: the CLI waits for all matching hooks before continuing (PreCompress alone is fired asynchronously)' };
       return {
         label: 'Gemini CLI',
+        watcher: { via: ['command'], command: WAITERS['gemini-cli'], sources: [WAKE_TESTED] },
         launch: { interactive: 'gemini', headless: 'gemini -p' },
         banner: { glyph: '✦', title: 'Gemini CLI' },
         modes: ['interactive', 'headless'],
@@ -830,7 +853,8 @@
       // when a mid-turn completion is read, whether a WaitMsBeforeAsync or IsDaemon task wakes differently, and
       // whether an MCP tool's background call wakes the way a run_command task does.
       watcher: {
-        via: ['run_command', 'tool'],
+        via: ['command', 'run_command', 'tool'],
+        command: WAITERS.antigravity,
         wakesIdle: true,
         sources: [AGY_HOOKS, AGY_MCP, AGY_CHANGELOG, AGY_SCHEDULE, AGY_CLI_LOG],
         // The tool call that starts a run_command watcher (only documented argument names).
@@ -844,6 +868,7 @@
     },
     copilot: {
       label: 'GitHub Copilot',
+      watcher: { via: ['command'], command: WAITERS.copilot, sources: [WAKE_TESTED] },
       launch: { interactive: 'copilot', headless: 'copilot -p' },
       banner: { glyph: '◆', title: 'GitHub Copilot' }, // display-only; wording unverified
       // Three surfaces share the name: the Copilot CLI ('cli'), VS Code agent mode ('ide') and the
@@ -2567,11 +2592,15 @@
     resourceUpdated: (uri, opts = {}) => ({ kind: 'resource-updated', uri, opts }),
     endListen: (key, how = 'cancel') => ({ kind: 'end-listen', key, how }),
     push: (event, payload = {}) => ({ kind: 'push', event, payload }),
-    // The agent starts a background watcher on an outside event stream (such as GET /api/v1/events SSE), the way
-    // Antigravity (no MCP event channel) learns of server events: the watcher's completion wakes an idle session.
-    // opts: { via: 'run_command' (default) | 'tool', command (run_command), tool (via 'tool'), args?, endpoint?, name?, waitMs? }.
+    // The agent starts something in the background that hears a server event and wakes its idle session.
+    // The default, via 'command', is the waiter: a command that blocks until the event, prints it and exits. The same
+    // step plays under every harness (examples/wake). Others: 'monitor' | 'hook' (claude-code), 'run_command' | 'tool'
+    // (antigravity). opts: { via?, command, filter?: (payload) => boolean, tool?, args?, endpoint?, name?, waitMs? }.
     // A later push() of the same event completes the watcher (one-shot; start another to keep watching).
     backgroundWatch: (event, opts = {}) => ({ kind: 'background-watch', event, opts }),
+    // The watcher for an event dies without hearing anything (killed, its session closed, a harness limit). Nobody
+    // tells the agent; the server can tell by the missing heartbeat (ctx.waiting(event) turns false).
+    dropWaiter: (event) => ({ kind: 'drop-watcher', event }),
     // Skills over MCP (io.modelcontextprotocol/skills)
     loadSkill: (skill, opts = {}) => ({ kind: 'load-skill', skill, ...opts }),
     skillsList: () => ({ kind: 'skills-list' }),
@@ -2735,7 +2764,9 @@
   }
 
   function ctxOf(R, session, agent) {
-    return { session, agent, principal: principalOf(R, session), env: (session === R.session && R.env) || {}, now: new Date(R.clock).toISOString(), inputRequired, log: () => false };
+    return { session, agent, principal: principalOf(R, session), env: (session === R.session && R.env) || {}, now: new Date(R.clock).toISOString(), inputRequired, log: () => false,
+      // What a server learns from a waiter's heartbeat: is anything waiting for this event (or for any)?
+      waiting: (event) => R.watchers.some((w) => w.open && (!event || w.event === event)) };
   }
 
   // ---- caller principal (#11269) --------------------------------------------------------------
@@ -4295,7 +4326,7 @@
 
   // The 7th argument of an expect callback: the latest event of each MCP step family, and the latest
   // meanwhile (world) event, whose log entries carry each w.call's reply as `result`.
-  const lastOf = (R) => ({ listTools: R.lastList, listPrompts: R.lastPromptList, subscription: R.lastSub, resource: R.lastResource, prompt: R.lastPrompt, completion: R.lastCompletion, transport: R.lastTransport, auth: R.lastAuth, task: R.lastTask, skill: R.lastSkill, removed: R.lastRemoved, world: R.lastWorld, rest: R.lastRest });
+  const lastOf = (R) => ({ listTools: R.lastList, listPrompts: R.lastPromptList, subscription: R.lastSub, resource: R.lastResource, prompt: R.lastPrompt, completion: R.lastCompletion, transport: R.lastTransport, auth: R.lastAuth, task: R.lastTask, skill: R.lastSkill, removed: R.lastRemoved, world: R.lastWorld, rest: R.lastRest, watch: R.lastWatch });
 
   // A background watcher finishing because its event arrived (the push step). The harness adapter says what a
   // completion does (R.h.watcher); a finished task wakes an idle session, and a mid-turn one is queued.
@@ -4307,7 +4338,29 @@
     if (t.stdio && !t.http) return { drop: false, warn: null };
     if (t.stdio) return { drop: false, warn: `Channels need ${R.def.server} started as a local stdio subprocess; over its Streamable HTTP endpoint (${t.http.endpoint}) ${event} is not delivered. Set mcp.transports.stdio: false to model the remote deployment.` };
     const why = `channels are for local stdio servers; ${R.def.server} is remote HTTP only`;
-    return { drop: true, why, warn: `${R.h.label}: ${why}, so ${R.def.server}:${event} is dropped and the idle session stays asleep. Claude Code's MCP events (public beta, opt-in) can reach a remote HTTP server, but this replay does not model them; it models a background watcher (backgroundWatch with via 'monitor' or 'hook').` };
+    return { drop: true, why, warn: `${R.h.label}: ${why}, so ${R.def.server}:${event} is dropped and the idle session stays asleep. Claude Code's MCP events (public beta, opt-in) can reach a remote HTTP server, but this replay does not model them; it models a background watcher (backgroundWatch, via 'command', 'monitor' or 'hook').` };
+  }
+
+  const passes = (w, payload) => !w.filter || !!w.filter(payload);
+
+  // A waiter's command ended with the event (via 'command'). The harness's spec says whether that wakes an idle
+  // session and what reaches the agent. A relay (codex) stays running, so it is not finished by one event.
+  function waiterDone(R, w, text) {
+    const spec = R.h.watcher.command;
+    w.open = !!spec.relay;
+    const line = spec.done(w.id);
+    const missing = (spec.needs || []).filter((n) => !(R.sel.optIns || []).includes(n));
+    const woke = !missing.length && R.idle;
+    const warn = missing.length
+      ? `${R.h.label} does not tell the agent the waiter ended without ${missing.join(' and ')} (opt-ins), so the idle session stays asleep.`
+      : joinWarn(
+        R.idle ? null : `The session is mid-turn, so nothing wakes: the result of waiter ${w.id} is queued for the agent.`,
+        spec.relay
+          ? `${R.h.label} does not wake when a command ends, so this models a relay: it queues a fixed message as the user with codex queue and keeps running. It needs approval to run outside the sandbox, and it outlives the session until stopped.`
+          : `Waiter ${w.id} is finished; start another backgroundWatch to hear the next ${w.event}.`,
+      );
+    const agent = missing.length ? null : spec.relay ? line : `${line}\n${text}`;
+    return { wakes: woke, user: missing.length ? null : line, agent, warn };
   }
 
   function watcherDone(R, w) {
@@ -4336,7 +4389,7 @@
 
   function exec(R, st) {
     R.clock += 60000;
-    if (!R.session && ['user', 'call', 'say', 'stop', 'subscribe', 'push', 'background-watch', 'events-list', 'events-poll', 'events-stream', 'load-skill', 'skills-list', 'skills-get', 'skill-file', 'skill-dir', 'skill-approve', 'skill-edit', 'task-complete', 'elicit', 'connect', 'list-tools', 'list-prompts', 'list-resources', 'read-resource', 'watch-resources', 'resource-notify', 'prompt', 'complete', 'listen', 'list-changed', 'resource-updated', 'end-listen', 'transport', 'mrtr', 'task-progress', 'task-input', 'task-failed', 'task-cancel', 'authorize', 'progress-call', 'log-call', 'removed', 'app'].includes(st.kind)) {
+    if (!R.session && ['user', 'call', 'say', 'stop', 'subscribe', 'push', 'background-watch', 'drop-watcher', 'events-list', 'events-poll', 'events-stream', 'load-skill', 'skills-list', 'skills-get', 'skill-file', 'skill-dir', 'skill-approve', 'skill-edit', 'task-complete', 'elicit', 'connect', 'list-tools', 'list-prompts', 'list-resources', 'read-resource', 'watch-resources', 'resource-notify', 'prompt', 'complete', 'listen', 'list-changed', 'resource-updated', 'end-listen', 'transport', 'mrtr', 'task-progress', 'task-input', 'task-failed', 'task-cancel', 'authorize', 'progress-call', 'log-call', 'removed', 'app'].includes(st.kind)) {
       R.session = 'live';
       R.agent = 'live';
     }
@@ -5365,6 +5418,15 @@
         R.lastSub = emit(R, { type: 'listen-end', id: l.id, name: l.name, how, user: null, wire: wire.length ? wire : undefined, reqs: (R.def.mcp && R.def.mcp.implements) || [], parts: [], ...(warn ? { warn } : {}) });
         break;
       }
+      case 'drop-watcher': {
+        const gone = R.watchers.filter((w) => w.open && w.event === st.event);
+        for (const w of gone) w.open = false;
+        emit(R, { type: 'watch-drop', event: st.event, ids: gone.map((w) => w.id), user: null, parts: [],
+          warn: gone.length
+            ? `Watcher ${gone.map((w) => w.id).join(', ')} stopped without an event. The agent is not told; a server sees only that the heartbeat stopped.`
+            : `No watcher for ${st.event} was running.` });
+        break;
+      }
       case 'background-watch': {
         // The agent starts the watcher mid-turn, so the session is busy again.
         R.idle = false;
@@ -5377,11 +5439,19 @@
         const id = o.name || `w${R.watchers.length + 1}`;
         const problems = [];
         if (!vias.includes(via)) problems.push(`unknown via "${via}" (${vias.join(' or ')})`);
-        if ((via === 'run_command' || via === 'monitor' || via === 'hook') && !o.command) problems.push(`a ${via} watcher needs a command`);
+        if ((via === 'command' || via === 'run_command' || via === 'monitor' || via === 'hook') && !o.command) problems.push(`a ${via} watcher needs a command`);
         if (via === 'tool' && !(R.def.tools || {})[o.tool]) problems.push(`unknown tool "${o.tool}"`);
         if (R.watchers.some((x) => x.id === id)) problems.push(`watcher "${id}" already exists`);
         const ev = { type: 'watch', id, via, event: st.event, endpoint: found ? found.parsed.endpoint : o.endpoint || null, user: null, problems, reqs: [...new Set([...((evDef && evDef.implements) || []), ...((found && found.ep.implements) || [])])], parts: [] };
-        if (via === 'run_command') {
+        const spec = via === 'command' && wd ? wd.command : null;
+        const relaying = spec && spec.relay ? R.watchers.find((x) => x.open && x.via === 'command' && x.event === st.event && x.command === o.command) : null;
+        if (via === 'command') {
+          ev.command = o.command || null;
+          if (spec && o.command && !relaying) {
+            ev.call = { tool: spec.tool, args: spec.args(o.command) };
+            ev.parts = [{ role: `assistant · ${spec.tool} (background)`, text: JSON.stringify(ev.call.args) }];
+          }
+        } else if (via === 'run_command') {
           ev.command = o.command || null;
           if (wd && wd.runCommand && o.command) {
             const rc = wd.runCommand(o.command, o);
@@ -5408,8 +5478,24 @@
         }
         if (!wd) ev.warn = `${R.h.label} has no reactive background watcher modelled, so ${R.def.server}:${st.event} is not heard by a watcher and nothing wakes an idle session.`;
         else if (problems.length) ev.warn = `The watcher did not start: ${problems.join('; ')}.`;
-        else R.watchers.push({ id, via, event: st.event, open: true });
-        emit(R, ev);
+        else if (relaying) ev.warn = `Relay ${relaying.id} is already running for ${st.event}, so nothing new starts.`;
+        else {
+          const w = { id, via, event: st.event, command: o.command || null, filter: typeof o.filter === 'function' ? o.filter : null, open: true };
+          R.watchers.push(w);
+          if (via === 'command') {
+            // The waiter keeps a cursor, so an event that arrived after the last waiter ended is not lost.
+            const after = R.waited[st.event];
+            const missed = after === undefined ? null : R.eventLog.find((e) => e.event === st.event && e.seq > after && passes(w, e.payload));
+            R.waited[st.event] = missed ? missed.seq : R.eventLog.length;
+            if (missed) {
+              const m = waiterDone(R, w, missed.text);
+              ev.caught = { seq: missed.seq, text: missed.text };
+              if (m.agent) ev.parts.push({ role: spec.relay ? 'user · codex queue (relay)' : `user · background task (${id})`, text: m.agent });
+              ev.warn = joinWarn(`${st.event} arrived while no waiter was running; the waiter's cursor finds it and it reports at once.`, m.warn);
+            }
+          }
+        }
+        R.lastWatch = emit(R, ev);
         break;
       }
       case 'push': {
@@ -5431,8 +5517,13 @@
           m = { ...m, warn: joinWarn(m.warn, tr.warn) };
         }
         // A running background watcher for this event is how an agy session hears of it: its completion is the wake.
-        const watcher = R.h.watcher ? R.watchers.find((x) => x.open && x.event === st.event) : null;
-        if (watcher) m = watcherDone(R, watcher);
+        const open = R.h.watcher ? R.watchers.filter((x) => x.open && x.event === st.event) : [];
+        const watcher = open.find((x) => passes(x, payload)) || null;
+        if (watcher && watcher.via === 'command') {
+          R.waited[st.event] = R.eventLog.length + 1;
+          m = waiterDone(R, watcher, text);
+        } else if (watcher) m = watcherDone(R, watcher);
+        else if (open.length) m = { wakes: false, user: null, agent: null, warn: `${st.event} does not pass the filter of watcher ${open.map((x) => x.id).join(', ')}, which stays armed: the agent stays asleep.` };
         if (m.wakes) R.idle = false;
         // The one event log: poll reads what push delivered, by cursor (an opaque string; here "c<seq>").
         if (evDef) R.eventLog.push({ seq: R.eventLog.length + 1, event: st.event, payload, text, ts: new Date(R.clock).toISOString() });
@@ -5449,9 +5540,9 @@
           user: m.user,
           warn: m.warn,
           reqs: (evDef && evDef.implements) || [],
-          parts: m.agent ? [{ role: watcher ? `user · background task (${watcher.id})` : 'user · mcp/event channel', text: m.agent }] : [],
-          ...(watcher ? { watcher: { id: watcher.id, via: watcher.via } } : {}),
-        }, watcher ? { caveats: [] } : s));
+          parts: m.agent ? [{ role: !watcher ? 'user · mcp/event channel' : watcher.via === 'command' && R.h.watcher.command.relay ? 'user · codex queue (relay)' : `user · background task (${watcher.id})`, text: m.agent }] : [],
+          ...(watcher ? { watcher: { id: watcher.id, via: watcher.via, ...(watcher.open ? { stays: true } : {}) } } : {}),
+        }, open.length ? { caveats: [] } : s));
         break;
       }
       case 'task-complete':
@@ -5563,10 +5654,10 @@
       state: def.worlds[node.world](),
       session: null, agent: null, env: {}, clock: T0,
       last: null, lastTool: null, lastHook: null, lastPush: null, lastConnect: null, auth: { tokens: {}, clients: {} },
-      lastList: null, lastPromptList: null, lastSub: null, lastResource: null, lastPrompt: null, lastCompletion: null, lastTransport: null, lastAuth: null, lastTask: null, lastSkill: null, lastRemoved: null, lastWorld: null, lastRest: null, expecting: null, sceneNode: null, violated: {},
+      lastList: null, lastPromptList: null, lastSub: null, lastResource: null, lastPrompt: null, lastCompletion: null, lastTransport: null, lastAuth: null, lastTask: null, lastSkill: null, lastRemoved: null, lastWorld: null, lastRest: null, lastWatch: null, expecting: null, sceneNode: null, violated: {},
       conn: null, rpcId: 0,
       skillRetained: {}, skillApproved: {}, skillEdits: {}, skillTamper: null,
-      idle: false, subscriptions: {}, listens: [], eventLog: [], tasks: {}, watchers: [], principals: {},
+      idle: false, subscriptions: {}, listens: [], eventLog: [], tasks: {}, watchers: [], waited: {}, principals: {},
       events: [], checks: [], step: 0, live: false,
     };
     const flat = [];
