@@ -298,7 +298,7 @@ At the first audit (`c7e6c6487`) it was missing 11, partial 7, supported 0.
   arguments, and `events/subscribe` webhook delivery (server-to-server, out of scope).
   **Antigravity (#11179):** agy has no MCP event channel (`SUBSCRIPTIONS.listen` stays `unknown`); the documented route
   for an outside event stream such as `GET /api/v1/events` SSE is a background task (`run_command`, or an MCP tool with
-  `tools.<name>.background: "always"`) whose completion wakes the agent. `backgroundWatch(event, opts)` models it:
+  `tools.<name>.background: "always"`) whose completion wakes the agent. `backgroundWatch(event, { via: 'run_command' })` models it (the default, `via: 'command'`, is the waiter of `examples/wake`):
   a later `push` of that event completes the one-shot watcher, wakes an idle session and queues mid-turn. Sources:
   antigravity.google/docs hooks, mcp, changelog, schedule, and the CLI changelog. Not modelled: the
   `NotificationTimeoutSeconds` wake while the command is still running. Unknown and not modelled: the completion message text, whether

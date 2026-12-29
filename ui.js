@@ -731,6 +731,12 @@
       case 'watch': {
         if (ev.problems && ev.problems.length) return `<div class="t-err">⎿ ${esc(ev.warn)}</div>`;
         const tail = `<span class="t-dim">[background task ${esc(ev.id)}]</span>`;
+        if (ev.via === 'command') {
+          if (!ev.call) return `<div class="t-dim">⎿ ${esc(ev.warn || '')}</div>`;
+          const a = ev.call.args;
+          const caught = ev.caught ? `<div class="t-watch-fired" data-watch-fired="${esc(ev.id)}">⚡ Waiter ${esc(ev.id)} found an event already waiting</div>` : '';
+          return `<div><span class="t-dot">●</span> ${esc(ev.call.tool)}(${esc(a.command || a.cmd || a.CommandLine)}) ${tail}</div>${caught}`;
+        }
         if (ev.via === 'monitor') {
           const a = (ev.call && ev.call.args) || {};
           return `<div><span class="t-dot">●</span> Monitor(${esc(a.description || 'watch')}) ${tail}</div><div class="t-dim">⎿ ${esc(a.command || ev.command)}</div>`;
@@ -745,7 +751,7 @@
       }
       case 'push': {
         // A watcher that hears this event fires here (#11274): mark the moment in the transcript.
-        const fired = ev.watcher ? `<div class="t-watch-fired" data-watch-fired="${esc(ev.watcher.id)}">⚡ ${ev.watcher.via === 'hook' ? 'asyncRewake hook' : ev.watcher.via === 'monitor' ? 'Monitor' : 'Background task'} ${esc(ev.watcher.id)} fired, finished</div>` : '';
+        const fired = ev.watcher ? `<div class="t-watch-fired" data-watch-fired="${esc(ev.watcher.id)}">⚡ ${ev.watcher.via === 'hook' ? 'asyncRewake hook' : ev.watcher.via === 'monitor' ? 'Monitor' : ev.watcher.via === 'command' ? 'Waiter' : 'Background task'} ${esc(ev.watcher.id)} fired${ev.watcher.stays ? '' : ', finished'}</div>` : '';
         return fired + (ev.user ? `<div class="t-hook">${esc(ev.user)}</div>` : '');
       }
       case 'elicit': {
@@ -1503,10 +1509,11 @@
   function watcherIndicators(events) {
     const ws = new Map();
     events.forEach((ev, i) => {
-      if (ev.type === 'watch' && !(ev.problems && ev.problems.length) && (ev.via === 'monitor' || ev.via === 'hook')) {
+      if (ev.type === 'watch' && !(ev.problems && ev.problems.length) && (ev.via === 'monitor' || ev.via === 'hook' || (ev.via === 'command' && ev.call && !ev.caught))) {
         const a = (ev.call && ev.call.args) || {};
         const hk = (ev.config && ev.config.hooks) || {};
-        ws.set(ev.id, { id: ev.id, via: ev.via, label: ev.via === 'monitor' ? `Monitor ${ev.id}` : `asyncRewake hook ${ev.id}`, what: ev.via === 'monitor' ? (a.description || ev.event) : `${Object.keys(hk)[0] || 'SessionStart'}: ${ev.event}`, firedAt: null });
+        const label = ev.via === 'monitor' ? `Monitor ${ev.id}` : ev.via === 'command' ? `Waiter ${ev.id}` : `asyncRewake hook ${ev.id}`;
+        ws.set(ev.id, { id: ev.id, via: ev.via, label, what: ev.via === 'monitor' ? (a.description || ev.event) : ev.via === 'command' ? ev.event : `${Object.keys(hk)[0] || 'SessionStart'}: ${ev.event}`, firedAt: null });
       }
       if (ev.type === 'push' && ev.watcher && ws.has(ev.watcher.id)) ws.get(ev.watcher.id).firedAt = i;
     });
