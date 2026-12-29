@@ -732,7 +732,7 @@
         if (ev.error && ev.what !== 'call') return `<div class="t-err">⎿ ${esc(ev.error)}</div>`;
         if (ev.what === 'start') return `<div><span class="t-dot">●</span> ${esc(ev.call ? ev.call.tool : 'Worker')}(${esc(ev.worker)}) <span class="t-dim">[its own context]</span></div>`;
         if (ev.what === 'message') return `<div><span class="t-dot">●</span> ${esc(ev.call ? ev.call.tool : 'Message')}(${esc(ev.worker)}) <span class="t-dim">${esc(ev.text)}</span></div>`;
-        if (ev.what === 'report') return `<div class="t-watch-fired">⚡ ${esc(ev.user)}${ev.wakes ? ': the lead wakes' : ''}</div>`;
+        if (ev.what === 'report') return `<div class="t-watch-fired">⚡ ${esc(ev.user)}${ev.wakes ? ': the coordinator wakes' : ''}</div>`;
         if (ev.what === 'lost') return `<div class="t-watch-fired">✖ ${esc(ev.user)}</div>`;
         return '';
       }
@@ -1203,8 +1203,8 @@
       return `<div class="row band world"><span class="pill">meanwhile</span> ${esc(ev.label)} <span class="t-dimtext">${esc(calls)}</span>${errs.length ? `<div class="warn">${esc(errs.join('; '))}</div>` : ''}<div class="t-dimtext small">Neither the user nor the agent sees this happen.</div></div>`;
     }
     if (ev.type === 'worker' && ev.what === 'call') {
-      // A worker's call: in the worker's own context, so neither the user's terminal nor the lead's context has it.
-      return `<div class="row band world worker-call" data-step="${ev.step}"><span class="pill">${esc(ev.worker)}</span> ${esc(ev.tool || '')}${ev.args ? ` <span class="t-dimtext">${esc(JSON.stringify(ev.args))}</span>` : ''} ${chips(ev.reqs || [])}<div class="${ev.error ? 'warn' : 't-dimtext small'}">${esc(ev.error || ev.resultText)}</div><div class="t-dimtext small">Only ${esc(ev.worker)} sees this: it is not in the lead's context.</div></div>`;
+      // A worker's call: in the worker's own context, so neither the user's terminal nor the coordinator's context has it.
+      return `<div class="row band world worker-call" data-step="${ev.step}"><span class="pill">${esc(ev.worker)}</span> ${esc(ev.tool || '')}${ev.args ? ` <span class="t-dimtext">${esc(JSON.stringify(ev.args))}</span>` : ''} ${chips(ev.reqs || [])}<div class="${ev.error ? 'warn' : 't-dimtext small'}">${esc(ev.error || ev.resultText)}</div><div class="t-dimtext small">Only ${esc(ev.worker)} sees this: it is not in the coordinator's context.</div></div>`;
     }
     if (ev.actor) {
       // A non-agent actor (a service): its own lane, outside both the user's terminal and the agent's context.

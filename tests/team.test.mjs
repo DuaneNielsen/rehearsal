@@ -1,13 +1,13 @@
-// An agent team in the engine (startWorker, workerCall, workerReport, messageWorker, loseWorker) and the example that uses it.
+// A coordinator and its workers in the engine (startWorker, workerCall, workerReport, messageWorker, loseWorker) and the example that uses it.
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { loadSim } from '../build.mjs';
-import { createExhibits, STEPS, TOOLS } from '../examples/agent-team/server.mjs';
+import { createExhibits, STEPS, TOOLS } from '../examples/coordinator/server.mjs';
 
-const EXAMPLE = new URL('../examples/agent-team/', import.meta.url).pathname;
+const EXAMPLE = new URL('../examples/coordinator/', import.meta.url).pathname;
 // Values from a sim belong to another realm, so they are compared as plain copies.
 const same = (actual, expected, message) => assert.deepEqual(JSON.parse(JSON.stringify(actual)), expected, message);
 const HARNESSES = ['claude-code', 'codex', 'gemini-cli', 'antigravity', 'copilot'];
@@ -27,17 +27,17 @@ AgentSim.define({ name: 'T', server: 'srv', harness: '${harness}', requirements:
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-test('a worker calls the server as itself and stays out of the context of the lead until it reports', () => {
+test('a worker calls the server as itself and stays out of the context of the coordinator until it reports', () => {
   const { r, workers } = sim("startWorker('w', 'do it'), stop(), workerCall('w', 't', { n: 1 }), workerCall('w', 't', (last) => ({ n: last.n })), workerReport('w', 'done')");
   same(r.state.by, [['w', 1], ['w', 2]]);
   const [started, one, , report] = workers;
   assert.deepEqual(JSON.parse(started.parts[0].text), { name: 'Agent', input: { description: 'w', subagent_type: 'general-purpose', prompt: 'do it' } });
   same([one.parts, one.tokens, one.result, one.reqs], [[], 0, { n: 2 }, ['A']]);
   same([report.wakes, report.parts[0].text], [true, 'done']);
-  assert.equal(r.idle, false, 'the report woke the idle lead');
+  assert.equal(r.idle, false, 'the report woke the idle coordinator');
 });
 
-test('a report while the lead is mid-turn wakes nothing', () => {
+test('a report while the coordinator is mid-turn wakes nothing', () => {
   assert.equal(sim("startWorker('w', 'p'), workerReport('w', 'done')").workers[1].wakes, false);
 });
 
@@ -70,14 +70,14 @@ test('every harness plays the same steps, and says what is not known about it', 
     hashes.add(hash);
     same(r.state.by, [['w', 1]], harness);
     assert.ok(workers.every((e) => !e.error), harness);
-    assert.equal(workers[1].wakes || Boolean((workers[1].caveats || []).length), true, `${harness}: a report that does not wake the lead says why`);
+    assert.equal(workers[1].wakes || Boolean((workers[1].caveats || []).length), true, `${harness}: a report that does not wake the coordinator says why`);
     for (const e of [workers[0], workers[2]]) assert.ok(e.call || (e.caveats || []).length, `${harness}: ${e.what} names the call or says it is unknown`);
   }
   assert.equal(hashes.size, HARNESSES.length);
 });
 
 test('the example replays without gaps under every harness', () => {
-  const { S, def } = loadSim(join(EXAMPLE, 'agent-team.sim.js'));
+  const { S, def } = loadSim(join(EXAMPLE, 'coordinator.sim.js'));
   const a = S.analyze(def);
   same(a.problems, []);
   assert.ok(Object.values(a.rows).every((row) => row.state === 'holds'), JSON.stringify(a.rows.map((x) => [x.id, x.state])));
@@ -85,7 +85,7 @@ test('the example replays without gaps under every harness', () => {
 });
 
 test('the example answers as the real server does, with the same skill and the same tool texts', () => {
-  const { def } = loadSim(join(EXAMPLE, 'agent-team.sim.js'));
+  const { def } = loadSim(join(EXAMPLE, 'coordinator.sim.js'));
   const dir = mkdtempSync(join(tmpdir(), 'team-real-'));
   try {
     const real = createExhibits(join(dir, 'x.jsonl'));
@@ -117,7 +117,7 @@ test('the example answers as the real server does, with the same skill and the s
   } finally { rmSync(dir, { recursive: true, force: true }); }
   same(Object.entries(def.tools).map(([name, t]) => [name, t.doc]), TOOLS.map((t) => [t.name, t.description]));
   assert.equal(STEPS.length, 4);
-  const [, head, body] = readFileSync(join(EXAMPLE, 'skills/lead/SKILL.md'), 'utf8').split(/^---$/m);
-  assert.equal(def.skills.lead.body, body.trim());
-  assert.ok(head.includes(def.skills.lead.summary));
+  const [, head, body] = readFileSync(join(EXAMPLE, 'skills/coordinator/SKILL.md'), 'utf8').split(/^---$/m);
+  assert.equal(def.skills.coordinator.body, body.trim());
+  assert.ok(head.includes(def.skills.coordinator.summary));
 });

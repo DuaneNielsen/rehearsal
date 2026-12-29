@@ -1,17 +1,17 @@
 #!/usr/bin/env node
-// A small MCP server to run an agent team against: a museum plans exhibits, and each exhibit is one worker's topic.
+// A small MCP server to run a coordinator and its workers against: a museum plans exhibits, and each exhibit is one worker's topic.
 //
 //   node server.mjs --state exhibits.jsonl        (stdio)
 //   node server.mjs --state exhibits.jsonl --under-way     is a worker expected to be at work? exit 0 yes, 1 no
 //
-// Beside the state it keeps exhibits.jsonl.events, one line for each thing the lead has to hear: a question for the
-// owner, or a finished exhibit. A lead that nothing else wakes waits on that file; --under-way says when it has to.
+// Beside the state it keeps exhibits.jsonl.events, one line for each thing the coordinator has to hear: a question for the
+// owner, or a finished exhibit. A coordinator that nothing else wakes waits on that file; --under-way says when it has to.
 //
 // What makes the pattern work is here, not in the agents:
 //   - the state is on the server, so a worker can be lost and another carry on from the same id;
 //   - take_exhibit and finish_step answer with one task, so a worker needs only an id to start;
 //   - an exhibit is held by one named worker, so two never work on the same one;
-//   - one step is the owner's: the worker stops there, and the answer comes back through the lead.
+//   - one step is the owner's: the worker stops there, and the answer comes back through the coordinator.
 //
 // The state is a log of what happened, one JSON line each. Some harnesses start a server process for every worker, so
 // every call reads the log again, under a lock.
@@ -125,7 +125,7 @@ export const TOOLS = [
   tool('finish_step', 'For the worker: hand in the result of the task and get the next one.', { exhibit_id: id, worker, result: str('What the task asked for.') }),
   tool('answer_question', "Record the owner's answer to the question an exhibit is waiting on. Only with an answer the owner gave.", { exhibit_id: id, answer: str("The owner's answer.") }),
 ];
-export const INSTRUCTIONS = 'Exhibits are planned one step at a time. For more than one exhibit, use the lead skill: one worker for each, so that they do not share a context.';
+export const INSTRUCTIONS = 'Exhibits are planned one step at a time. For more than one exhibit, use the coordinator skill: one worker for each, so that they do not share a context.';
 
 export function answer(call, msg) {
   const reply = (result) => ({ jsonrpc: '2.0', id: msg.id, result });

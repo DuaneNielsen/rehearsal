@@ -1,4 +1,4 @@
-// The workers of an agent team in a run with a real agent: which real subagent is which scripted worker, what each did, and
+// The workers of a coordinator and its workers in a run with a real agent: which real subagent is which scripted worker, what each did, and
 // how that compares with the script. The runner's hooks say who started, messaged and stopped a worker and who made a call;
 // they go in the journal as { type: 'worker', what: 'start' | 'prompt' | 'call' | 'message' | 'report', agent, ... }.
 
@@ -8,7 +8,7 @@ const STARTS = ['Agent', 'Task'];
 // Another agent started as a program of its own, which no hook here can follow.
 const SHELL = /(?:^|[\s;&|(/])(?:claude\b[^;&|\n]*\s(?:-p|--print)\b|codex\s+exec\b|(?:agy|gemini|copilot)\b[^;&|\n]*\s(?:-p|--prompt|--print)\b)/;
 
-// Turns what the hooks report into journal entries. by(id): the worker that made a tool call, or undefined for the lead.
+// Turns what the hooks report into journal entries. by(id): the worker that made a tool call, or undefined for the coordinator.
 export function createTeam(put) {
   const callers = new Map(); // tool call id -> worker
   const briefs = new Map(); // worker -> the prompt it was started with, as far as known
