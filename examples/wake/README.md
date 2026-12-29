@@ -16,7 +16,7 @@ node wait.mjs --source events.log
 | file | what it is |
 | --- | --- |
 | `wait.mjs` | the waiter: a file or an events URL, a cursor so nothing is lost, one waiter per name |
-| `check-waiter.mjs` | a session-start or stop hook: if no waiter is running, tells the agent to start one |
+| `check-waiter.mjs` | a session-start or stop hook: if no waiter is running, tells the agent to start one, or in Codex starts it |
 | `codex-relay.sh` | Codex only: runs the waiter and queues a message with `codex queue` |
 | `wake.sim.js` | the same behaviour as a simulation |
 
@@ -38,8 +38,7 @@ Gemini CLI, in `.gemini/settings.json`; both are off by default and the second i
 { "tools": { "shell": { "backgroundCompletionBehavior": "inject" } }, "experimental": { "modelSteering": true } }
 ```
 
-Codex was run on a local open model (the account was at its usage limit), so how an OpenAI model behaves on the
-same prompt is not known. Idle waits of about 10 to 15 minutes were tried, not longer.
+These Codex runs used a local open model; [agent-team](../agent-team/README.md) has runs on gpt-6-luna. Idle waits of about 10 to 15 minutes were tried, not longer.
 
 ## Three patterns
 
@@ -58,8 +57,13 @@ only once a new waiter has started, so a run that ends on script has been round 
 ## Keeping it running with a hook
 
 `check-waiter.mjs` checks for a waiter and, if there is none, tells the agent to start one. On a **stop** hook that
-makes a loop that does not depend on the agent remembering: it cannot end a turn without a waiter, once per turn. On a
-**session-start** hook it starts the loop at the first prompt. Both were run with these scripts:
+makes a loop that does not depend on the agent: its turn does not end until a waiter runs. After five refusals in a row
+(`--tries`) the turn may end, and the user is told that nothing will wake the agent. On a **session-start** hook it starts
+the loop at the first prompt. Both were run with these scripts:
+
+In **Codex** the hook does not have to ask. A queued message wakes the session whoever sends it, and the hook gets the
+session's id, so with `--relay` it starts the relay itself. The agent does nothing, so there is nothing for it to refuse, get
+wrong or have approved. Asking is what is left when the relay cannot start.
 
 | harness | stop event | hook file |
 | --- | --- | --- |
@@ -76,7 +80,7 @@ makes a loop that does not depend on the agent remembering: it cannot end a turn
 // .github/hooks/wake.json
 { "version": 1, "hooks": { "Stop": [ { "type": "command", "bash": "node check-waiter.mjs --source events.log" } ] } }
 
-// .codex/hooks.json (Codex asks you to trust the project and the hook once, and to approve each relay start)
+// .codex/hooks.json (Codex asks you to trust the project and the hook, once)
 { "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "node check-waiter.mjs --source events.log --relay", "timeout": 15 } ] } ] } }
 
 // .agents/hooks.json (the hook runs in .agents/, hence ../)
@@ -87,6 +91,14 @@ Give the script by its full path if the hook may run elsewhere (`"$CLAUDE_PROJEC
 asks the agent to stop watching will see the hook restart it: `touch .wake/stop` switches the hook off (stop the
 running waiter too). On Antigravity a session-start hook worked in one trial of two, so prefer the stop hook there.
 
+
+More options, for the hook:
+
+- `--while '<command>'`: ask only while this command says a waiter is needed (exit 1: it is not). Without it the agent
+  is kept waiting for ever, also when nothing can happen any more.
+- `--batch`: one wake-up for events that come within a few seconds of each other.
+- `--quiet <seconds>`: a long silence is reported too, since whoever should have written the event may be gone.
+- `--all`: the first wait also reports what is in the source already, so nothing is lost before it starts.
 
 A prompt alone is the weakest of the three: in one trial each, Claude Code, Antigravity and Copilot woke once and did
 not start the waiter again until asked. Saying "every time" fixed it on Claude Code.
@@ -110,13 +122,17 @@ wakes them) or blocked on it in the foreground and never started it again.
 
 ## Things to get right
 
-- **The agent starts the waiter.** A hook cannot do it for the agent: a process the harness's agent did not start
-  wakes nothing. So the hook checks and asks. (Claude Code alone also has `asyncRewake` hooks that can wait by
+- **The agent starts the waiter**, except in Codex. A hook cannot do it for the agent: a process the harness's agent did
+  not start wakes nothing. So the hook checks and asks. (Claude Code alone also has `asyncRewake` hooks that can wait by
   themselves; their timeout ends the wait without a word, so this example does not use them.)
 - **Events between two waits.** `wait.mjs` keeps a cursor, so the next run reports what came in between.
-- **Codex.** A queued message carries the user's authority: the relay sends a fixed text, never the event. It runs
-  outside the sandbox (approve it), keeps running after you quit Codex, and each event then runs a turn you do not
-  see. Stop it with `touch .wake/stop`.
+- **Codex.** A queued message carries the user's authority: the relay sends a fixed text, never the event. It runs outside
+  the sandbox, as a trusted hook does, so keep these scripts where the agent cannot write. Started by the hook it ends
+  when that Codex does. With the shared background server that is when the server stops, which was not tried; until then
+  each event runs a turn you do not see. `touch .wake/stop` ends it at the next event.
+- **When the agent is asked to start the relay** (tried before the hook did it): one was started inside the sandbox, where it
+  hears events and delivers none, one with an extra `&` that ended it at once, and one was turned down by Codex's automatic review.
+  The relay now refuses to run in the sandbox, and the hook catches the rest.
 - **Antigravity** ran a command outside its sandbox without asking in one probe, though the session asked for review.
 - **Claude Code** also has the `Monitor` tool, which wakes on every line a running command prints. It expires after
   at most 30 minutes, and no other harness tried has it built in. In a simulation: `backgroundWatch(event, { via: 'monitor' })`.

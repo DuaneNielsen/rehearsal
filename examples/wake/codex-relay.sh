@@ -4,9 +4,9 @@
 #
 #   ./codex-relay.sh node wait.mjs --source events.log [--as <name>] [--dir <path>]
 #
-# Start it from inside Codex (it needs CODEX_THREAD_ID), outside the sandbox, as one of Codex's own background
-# terminals: detached with nohup or setsid, /stop cannot reach it. It keeps running after you quit
-# Codex, and each event then runs a turn you do not see: create .wake/stop to end it. It also ends by itself after
+# A stop hook starts it for you: check-waiter.mjs --relay. By hand, start it from inside Codex (it needs CODEX_THREAD_ID),
+# outside the sandbox, as one of Codex's own background terminals. Started by the hook it ends with Codex; by hand it
+# goes on, and each event then runs a turn you do not see. .wake/stop ends either at the next event. It also ends after
 # RELAY_MAX_HOURS (default 8), at the first event past that.
 #
 # The queued message arrives with the user's authority, so it never carries the event text.

@@ -36,11 +36,11 @@ Real agents on Linux, 2026-12-29, with this server and this skill. "Yes" means i
 | --- | --- | --- | --- |
 | one worker for each topic | yes | yes | yes |
 | topic added while workers run | yes | not shown | yes |
-| a report wakes the idle lead | yes | yes | **no** |
+| a report wakes the idle lead | yes | yes | **no**; with the hook, yes |
 | the answer goes to the same worker | yes | yes | yes |
 | a new session carries on | yes | yes | yes |
 | starts a worker with | `Agent` | `invoke_subagent` | `spawn_agent` |
-| messages it with | `SendMessage` | `send_message` | `send_input` |
+| messages it with | `SendMessage` | `send_message` | `followup_task` |
 
 - **Claude Code**: three headless runs, one of them with the server alone and no skill; it still started one worker for
   each exhibit.
@@ -50,11 +50,28 @@ Real agents on Linux, 2026-12-29, with this server and this skill. "Yes" means i
   runs, three of each scene, were all on script. `rehearsal test agent-team.sim.js --all` repeats them.
 - **Antigravity**: one headless run, then a second session that finished the rest. A message sent while the lead was busy waited for the end of its turn, so adding a
   topic beside running workers was not seen.
-- **Codex**: one interactive run on a local open model, because the account was at its usage limit. How an OpenAI model behaves
-  is not known. When every worker had stopped with a question the lead sat idle until the user asked how it was going; to
-  have it speak up by itself, add the relay from [wake](../wake/README.md). Codex starts subagents only when the user or a
-  skill asks for them, so the skill is needed here.
+- **Codex** on gpt-6-luna, interactive. A worker's report never woke the idle lead. Told in the skill to wait inside its turn,
+  most leads did and one left twice with a worker running, so this is not left to the lead: see below. Codex's own
+  `send_message` does not restart a worker that has stopped; `followup_task` does. A local open model had `send_input` for that.
+  Codex starts subagents only when the user or a skill asks for them, so the skill is needed here.
 - **Gemini CLI and Copilot** were not run. The simulation shows what they document and marks the rest as unknown.
+
+## Codex: a lead that cannot miss a report
+
+The server writes a line to `exhibits.jsonl.events` when a worker stops with a question or finishes, and
+`server.mjs --under-way` says whether a worker is expected to be at work. With [check-waiter.mjs](../wake/README.md) as a stop
+hook, a lead that ends its turn while workers run gets a waiter on that file, started by the hook and not by the lead, and
+the waiter wakes it:
+
+```json
+{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "timeout": 30, "command": "node /path/to/wake/check-waiter.mjs --relay --source exhibits.jsonl.events --all --batch --quiet 600 --while 'node /path/to/agent-team/server.mjs --state exhibits.jsonl --under-way'" } ] } ] } }
+```
+
+That is `.codex/hooks.json`; Codex asks you to trust it once. In three runs on gpt-6-luna, with workers slowed down to take
+minutes and the user saying "end your turn right away", every idle lead was woken for the questions and again for the
+finished exhibits, and nothing was left running after Codex was closed. When only the owner's answer is missing, or all is
+finished, no waiter is asked for. A worker silent for ten minutes counts as gone, and the waiter reports the silence first.
+The scene "The lead cannot leave without a waiter" plays the version for apps where the agent has to start it.
 
 ## Installing it elsewhere
 

@@ -12,7 +12,7 @@
 //   --as <name>   who is waiting (default "default"): one waiter and one cursor per name
 //   --dir <path>  where they are kept (default $WAKE_DIR, else .wake under the current directory)
 //   --all         the first wait also reports what is in the source already (else only what comes from then on)
-//   --batch       report every event there is, not one at a time: fewer wake-ups
+//   --batch       report every event there is, and those of the next few seconds, not one at a time: fewer wake-ups
 //   --quiet <s>   after this many seconds without an event, say so and exit: whoever should have written one may be gone
 //   --while '<command>'   but keep quiet about it when this command exits 1: nobody is expected to write one now
 //
@@ -64,8 +64,9 @@ for (;;) {
 const release = () => { if (Number(read(pidFile)) === process.pid) unlinkSync(pidFile); };
 process.on('exit', release);
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(128));
-// Started by a relay that has gone since: nobody would hear this one.
-const orphaned = () => { try { return !!process.env.WAKE_PARENT && !process.kill(Number(process.env.WAKE_PARENT), 0); } catch (e) { return e.code === 'ESRCH'; } };
+// Its relay, or the Codex it is for, has gone since: nobody would hear this one.
+const gone = (pid) => { try { process.kill(Number(pid), 0); return false; } catch (e) { return e.code === 'ESRCH'; } };
+const orphaned = () => [process.env.WAKE_PARENT, process.env.WAKE_OWNER].some((pid) => pid && gone(pid));
 setInterval(() => { if (orphaned()) process.exit(1); try { utimesSync(pidFile, new Date(), new Date()); } catch { /* removed: nothing to keep fresh */ } }, BEAT_MS).unref();
 
 // Each source answers with the events after the cursor and the cursor that follows them, or null when there is none.
@@ -112,6 +113,10 @@ for (;;) {
   try { got = await next(cursor); lastError = null; } catch (e) {
     if (e.message !== lastError) console.error(`waiter: ${e.message} (still trying)`);
     lastError = e.message;
+  }
+  if (batch && got && got.events.length) {
+    await new Promise((done) => setTimeout(done, Number(process.env.WAKE_SETTLE_MS || 5000)));
+    try { const more = await next(got.cursor); got = { events: [...got.events, ...more.events], cursor: more.cursor }; } catch { /* the next run reports them */ }
   }
   if (!(got && got.events.length) && quiet && Date.now() - began >= quiet) {
     began = Date.now();
