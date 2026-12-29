@@ -41,6 +41,20 @@ Gemini CLI, in `.gemini/settings.json`; both are off by default and the second i
 Codex was run on a local open model (the account was at its usage limit), so how an OpenAI model behaves on the
 same prompt is not known. Idle waits of about 10 to 15 minutes were tried, not longer.
 
+## Three patterns
+
+[`patterns.sim.js`](patterns.sim.js) has one scene for each way of getting the loop going:
+
+| pattern | who starts it | strength |
+| --- | --- | --- |
+| 1. prompt | the user asks, and says "every time" | weak: lasts as long as the agent remembers |
+| 2. session-start nudge | a SessionStart hook | medium: nobody has to ask, once a session |
+| 3. stop-hook loop | a Stop hook | strong: a turn cannot end without a waiter |
+
+`rehearsal check patterns.sim.js` replays them. `rehearsal test patterns.sim.js --all` runs a real agent against the
+real scripts: [`patterns.tests.mjs`](patterns.tests.mjs) puts them in the run's sandbox and writes the second failure
+only once a new waiter has started, so a run that ends on script has been round the loop.
+
 ## Keeping it running with a hook
 
 `check-waiter.mjs` checks for a waiter and, if there is none, tells the agent to start one. On a **stop** hook that
