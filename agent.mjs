@@ -488,7 +488,8 @@ export function pathReport(loaded, node, script, entries, { allowExtra = ALLOW_E
   // With steps nobody could play, a failed check says nothing about the agent.
   const failedChecks = unplayed.length ? [] : marks.filter((m, i) => m.check && !run.checks.some((x) => x.step === i && x.label === m.check.label && x.pass)).map((m) => m.check);
   let diverged = firstDivergence({ ran, made, elsewhere, failedChecks, allowExtra });
-  if (!diverged || ['moved', 'extra', 'check'].includes(diverged.kind)) diverged = lostWorker(workers || [], shell) || diverged;
+  const lost = lostWorker(workers || [], shell);
+  if (lost && (!diverged || ['moved', 'extra', 'check'].includes(diverged.kind) || lost.step < diverged.step)) diverged = lost;
   return {
     scene: node.pathKey, onPath, ...(off < 0 ? {} : { leftInTurn: off + 1 }), distance, ...(diverged ? { firstDivergence: diverged } : {}), turns, checks: all,
     ...(workers ? { workers } : {}), ...(shell.length ? { shell } : {}), ...(unplayed.length ? { unplayed } : {}), ...(notRun.length ? { hooksNotRun: notRun } : {}),
@@ -619,6 +620,9 @@ export function placesOf({ flow, report, result }) {
     return { kind, u, turn: t, last: before ? { ...before.row.agent, turn: before.t } : null, ...more };
   };
   const left = leftAt(flow);
+  // What a worker did not do is about the message, not about one of the agent's own calls.
+  const worker = d.kind === 'worker' ? [place('left', null, d.turn - 1, { cause: 'worker', why: d.title, expected: d.expected, actual: d.actual })] : [];
+  if (!left.length && worker.length) return worker;
   if (!left.length) {
     const at = units.findIndex((x) => x.row.diverged);
     return [place(d.kind === 'extra' ? 'wandered' : 'left', at < 0 ? null : at, at < 0 ? d.turn - 1 : units[at].t, { cause: d.kind, why: d.title, expected: d.expected, actual: d.actual })];
@@ -644,7 +648,7 @@ export function placesOf({ flow, report, result }) {
     });
   });
   // A run that got there all the same only wandered at those places.
-  return result === 'wandered' ? places.map((p) => ({ ...p, kind: 'wandered' })) : places;
+  return result === 'wandered' ? places.map((p) => ({ ...p, kind: 'wandered' })) : [...worker, ...places];
 }
 
 // What a run that left the script is shown when it is asked why: the script up to the last place it went another way, with
@@ -662,7 +666,7 @@ export function whyText({ flow, report, result }) {
   for (const [t, turn] of flow.entries()) {
     if (past >= PAST || t > end.turn + 1) break;
     out.push(`Prompt: "${turn.prompt}"`);
-    for (const p of places) if (p.u === null && p.turn === t) mark(p);
+    for (const p of places) if (p.u === null && p.turn === t && p.cause !== 'worker') mark(p);
     for (const { row } of units.filter((x) => x.t === t)) {
       const here = places.filter((p) => p.u === u);
       const beyond = end.u !== null && u >= end.u;
@@ -675,6 +679,7 @@ export function whyText({ flow, report, result }) {
       n += 1;
       out.push(`  ${n}. ${row.script.tool}${beyond && row.kind !== 'made' ? '   (expected next)' : note ? `   (${note})` : ''}`);
     }
+    for (const p of places) if (p.cause === 'worker' && p.turn === t) mark(p);
     flush();
   }
   return `This is the script you were tested against, up to where you went another way and a little past it. The test is still over: do not call any tools.

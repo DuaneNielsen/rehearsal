@@ -129,7 +129,11 @@ export function workerRows(team, crew, { ran, eventOf, changes, differs }) {
       upTo(w.items.indexOf(item));
       next += 1;
       const other = e.what === 'call' ? differs(item.args, e.args) : [];
-      rows.push({ kind: ev.error && !item.error ? 'failed' : 'made', ...about(item), agent, ...(other.length ? { argsDiffer: other } : {}) });
+      const failed = Boolean(ev.error && !item.error);
+      const { needed, ...rest } = about(item);
+      // A refusal it got past with the same tool costs nothing, as for the agent itself.
+      const past = failed && w.did.slice(w.did.indexOf(e) + 1).some((x) => x.what === 'call' && x.tool === e.tool && !(eventOf(x) || {}).error);
+      rows.push({ kind: failed ? 'failed' : 'made', ...rest, ...(needed && !past ? { needed } : {}), agent, ...(other.length ? { argsDiffer: other } : {}) });
     }
     upTo(w.items.length);
     return { name: w.name, agent: w.agent || null, ...(w.extra ? { extra: true } : {}), rows };

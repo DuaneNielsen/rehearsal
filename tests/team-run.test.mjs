@@ -6,11 +6,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSim } from '../build.mjs';
-import { createPlayer, findScene, findingOf, flowOf, pathReport, placesOf, promptCases, readJournal, record, reportText, scriptOf, startTurn } from '../agent.mjs';
+import { createPlayer, findScene, findingOf, flowOf, pathReport, placesOf, promptCases, readJournal, record, reportText, scriptOf, startTurn, whyText } from '../agent.mjs';
 import { changesOf, readiness, resultOf } from '../runner.mjs';
+import { TOOLS } from '../examples/agent-team/server.mjs';
 import { createTeam, nameWorkers, workersText } from '../team.mjs';
 
 const loaded = loadSim(fileURLToPath(new URL('../examples/agent-team/agent-team.sim.js', import.meta.url)));
+const eq = (a, b) => assert.deepEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)));
 const FIRST = 'One worker for each exhibit';
 const ANSWER = 'The answer goes to the worker that asked';
 const brief = (id, more = '') => `You are worker-${id}. Your one job is exhibit ${id}. Call take_exhibit with exhibit_id "${id}".${more}`;
@@ -140,6 +142,35 @@ test('a worker that is never started, or stops before its scripted calls, is a d
   });
   assert.equal(early.result, 'diverged');
   assert.match(early.report.firstDivergence.expected, /^worker-EX-2 calls finish_step/);
+});
+
+test('a refusal a worker gets past costs nothing', () => {
+  const r = run('A new session carries on', ({ lead, worker }) => {
+    lead.turn(); lead.call('list_exhibits');
+    for (const [id, ex] of [['a', 'EX-1'], ['b', 'EX-2']]) {
+      const named = { worker: `worker-${ex}-b` };
+      lead.start(`You are worker-${ex}-b. Your one job is exhibit ${ex}. The worker before you is gone: pass replace: true.`, id);
+      assert.match(worker(id, ex).take(named).text, /held by/);
+      assert.equal(worker(id, ex).take({ ...named, replace: true }).isError, undefined);
+    }
+  });
+  assert.equal(r.result, 'on script');
+});
+
+test('what a worker missed is a place of its own, before what the lead missed later', () => {
+  const r = run(ANSWER, ({ lead, worker }) => {
+    create(lead);
+    lead.start(brief('EX-1'), 'a'); lead.start(brief('EX-2'), 'b');
+    toQuestion(worker('a', 'EX-1')); toQuestion(worker('b', 'EX-2'));
+    lead.turn();
+    lead.call('answer_question', { exhibit_id: 'EX-1', answer: 'the Attic' });
+  });
+  assert.deepEqual(r.places.map((p) => p.cause), ['worker', 'missed']);
+  assert.match(whyText({ flow: r.flow, report: r.report, result: r.result }), /you left the script here. Expected: Sends worker-EX-1 a message/);
+});
+
+test('the simulated tools take what the real server takes', () => {
+  eq(loaded.S.apiSpec(loaded.def).tools.map((t) => [t.name, t.inputSchema]), TOOLS.map((t) => [t.name, t.inputSchema]));
 });
 
 test('an agent started in the shell is named, since nothing can follow it', () => {
