@@ -352,12 +352,12 @@
       const rows = w.rows.map((r, k) => {
         const kind = r.kind === 'not reached' ? (shown.live ? 'pending' : 'never') : kindOf(r);
         const x = r.agent || r.script;
-        if (r.what !== 'call') return said(`k-${kind}`, `${KIND[kind].split(' ')[0]} ${{ start: 'started', message: 'message', report: 'reported' }[r.what]}`, `worker ${i} ${k}`, x.text || '(nothing said)');
+        if (r.what !== 'call') return said(`k-${kind}`, `${KIND[kind].split(' ')[0]} ${(kind === 'never' ? { start: 'never started', message: 'never told', report: 'no report' } : { start: 'started', message: 'told', report: 'reported' })[r.what]}`, `worker ${i} ${k}`, x.text || '(nothing said)');
         const notes = [r.kind === 'failed' && 'refused', r.argsDiffer && `other ${r.argsDiffer.join(', ')}`].filter(Boolean).join(', ');
         return line(`k-${kind}`, KIND[kind], callOf(x, { chip: KIND[kind], note: notes, extra: !r.script, marked: r.argsDiffer,
           script: r.agent && r.script && (r.kind !== 'made' || r.argsDiffer) ? { use: replay.useText(steps.prefix + r.script.tool, r.script.args), result: r.script.result } : undefined }));
       }).join('');
-      return `<section class="team"><div class="row line msg"><div class="kind">Worker</div><div class="cell"><div class="screen">${esc(w.name)}${w.extra ? ': not in the script' : w.agent ? '' : shown.live ? ': not started yet' : ': never started'}</div></div></div>${rows}</section>`;
+      return `<section class="team"><div class="row line msg"><div class="kind">Worker</div><div class="cell"><div class="who">${esc(w.name)}${w.extra ? ': not in the script' : w.agent ? '' : shown.live ? ': not started yet' : ': never started'}</div></div></div>${rows}</section>`;
     }).join('');
     return shell || each ? `${shell ? `<section>${shell}</section>` : ''}${each}` : '';
   }

@@ -1736,3 +1736,53 @@ test('a team shows each worker beside the lead, and marks its calls as outside t
     rmSync(page, { force: true });
   }
 });
+
+test('the Test tab lists every worker of a run with its own steps, and names one that never started', { skip, timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-workers-'));
+  const simPath = join(dir, 'agent-team.sim.js');
+  cpSync(join(ROOT, 'examples/agent-team/agent-team.sim.js'), simPath);
+  const event = (hook_event_name, more) => ['event', { hook_event_name, ...more }];
+  const take = { exhibit_id: 'EX-1', worker: 'worker-EX-1-b', replace: true };
+  const plan = { 'I closed the last session. Carry on with my exhibits.': [
+    ['list_exhibits', {}],
+    event('PreToolUse', { tool_name: 'Agent', tool_input: { prompt: 'You are worker-EX-1-b, on EX-1. The worker before you is gone: pass replace: true.' } }),
+    event('SubagentStart', { agent_id: 'a1' }),
+    event('PreToolUse', { agent_id: 'a1', tool_use_id: 'T1', tool_name: 'mcp__exhibits__take_exhibit' }),
+    ['take_exhibit', take, 'T1'],
+    event('SubagentStop', { agent_id: 'a1', last_assistant_message: 'EX-1 has <b>work</b> to do.' }),
+  ] };
+  writeFileSync(join(dir, 'agent-team.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default { agent: standIn(${JSON.stringify(plan)}, { hooks: true }) };\n`);
+  mkdirSync(join(dir, 'fake/vms'), { recursive: true });
+  const env = { REHEARSAL_SMOLVM: join(ROOT, 'tests/helpers/fake-smolvm.mjs'), FAKE_SMOLVM_DIR: join(dir, 'fake'), REHEARSAL_CACHE: join(dir, 'cache') };
+  Object.assign(process.env, env);
+  const srv = await startServer({ simPath, port: 0 });
+  const { send, evaluate, errors, close } = await openChrome();
+  const row = "[...document.querySelectorAll('#testRows tr.test')].find((r) => r.textContent.includes('A new session carries on'))";
+  try {
+    await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
+    await send('Page.navigate', { url: `${srv.url}/#test` });
+    await waitFor(() => evaluate(`!!(${row})?.querySelector('.run1[data-run-test]')`), 'the table');
+    await evaluate(`${row}.querySelector('.run1').click()`);
+    await waitFor(() => evaluate(`/1 of 2 workers started/.test((${row}).textContent)`), 'the workers on the board', 30000);
+    assert.match(await evaluate(`${row}.textContent`), /diverged.*a worker did not do its part/);
+    await evaluate(`${row}.querySelector('.name').click()`);
+    await waitFor(() => evaluate("document.querySelectorAll('#testLedger .team').length === 2"), 'a section for each worker');
+    const [one, two] = await evaluate("[...document.querySelectorAll('#testLedger .team')].map((s) => s.textContent)");
+    assert.match(one, /worker-EX-1-b.*✓ started.*✓ on script.*take_exhibit.*\+ reported.*EX-1 has <b>work<\/b> to do/s);
+    assert.match(two, /worker-EX-2-b: never started.*✕ never started.*✕ never called.*take_exhibit/s);
+    assert.match(await evaluate("document.querySelector('#testLedger .place').textContent"), /Starts worker-EX-2-b.*Never started it/s);
+    await evaluate("document.querySelector('#testLedger .team [data-see]').click()");
+    assert.match(await evaluate("document.querySelector('#resultViewer').textContent"), /You are worker-EX-1-b/);
+    if (process.env.SHOT) {
+      await evaluate("document.querySelector('#resultViewer').close(); document.querySelector('#testLedger .team').scrollIntoView()");
+      writeFileSync(join(process.env.SHOT, 'workers.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
+    await srv.stopTests();
+    await srv.close();
+    for (const k of Object.keys(env)) delete process.env[k];
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

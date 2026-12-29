@@ -158,6 +158,24 @@ prints the trajectory when a run ends. A run that skipped calls in five places a
 
 `=` made, `!` refused, `.` never made, `+` extra, `v` each place it left the script.
 
+### Agent teams in a test
+
+When the script has workers (`startWorker` and the steps after it), the run follows the subagents the agent really starts.
+Hooks of Claude Code tell who made each call, so a worker's calls are never counted as extra calls of the agent.
+
+- A subagent is matched to a scripted worker by the words of its prompt that tell the scripted prompts apart, so give each
+  worker a name or an id in its prompt. One that fits nobody is listed as a worker the script does not have.
+- Each worker is compared on its own. The order between workers is free, and so is how far one runs on after its last
+  scripted step.
+- The run diverges when a scripted worker is never started, never gets its message, or never makes a scripted call that
+  changes something (or is refused and does not get past it). A lookup or a report it leaves out is listed only.
+- The result has a line for every step of every worker, in the text and on the Test tab.
+- An agent started in the shell (`claude -p`, `codex exec`) cannot be followed. The result names the command.
+- Skills with `delivery: 'plugin'` are given to the agent as a plugin, so the test tries the skill as well.
+
+Each user message is one `claude -p`, which ends only when every worker has stopped. So a message never comes in while workers
+run, and a scene with `loseWorker` cannot be run: it counts as not ready. Other agents than Claude Code are not followed.
+
 ### Fixtures
 
 A scene may count on things around the agent: a results file, a repository it can commit to. Say what it needs, in plain
@@ -218,7 +236,8 @@ export default {
     credentials: () => [{ name: 'key', env: 'MY_API_KEY', host: 'api.example.com' }],
     version: ['my-agent', '--version'],
     // settings is a Claude Code settings file with the script's hooks, for an agent that can run them
-    command: ({ prompt, model, turn, mcpConfig, settings }) => ['my-agent', '--mcp', mcpConfig, '--model', model, prompt],
+    // plugin is the folder of a Claude Code plugin with the sim's own skills, or null
+    command: ({ prompt, model, turn, mcpConfig, settings, plugin }) => ['my-agent', '--mcp', mcpConfig, '--model', model, prompt],
     read: (stdout) => ({ reply: stdout }),
   },
 };
@@ -259,7 +278,7 @@ click it to go to the step. There, say what needs fixing: the script, the tool d
 `rehearsal findings x.sim.js` lists them, and `--id ID --verdict script|design|fixtures|none --note TEXT` or `--clear` does
 the same from the command line. They are kept in `x.findings.json` beside the sim.
 
-`prompts` lists under `unplayed` the steps a tools-only server cannot stand in for, such as skills and elicitation.
+`prompts` lists under `unplayed` the steps a tools-only server cannot stand in for, such as skills, workers and elicitation.
 The agent has no files unless you give it some: a scene that has it read a repository needs one in its working directory.
 
 ## A sim file
@@ -623,7 +642,8 @@ loseWorker('worker-1'),                                     // it dies; the lead
 - What a harness does not document is a caveat on the step: for `gemini-cli` and `copilot`, whether a report wakes an idle
   lead and a second message to a worker; for `copilot`, the names of the calls.
 
-`rehearsal test` does not play worker steps: a run lists them as not played.
+`rehearsal test` runs a team for real with Claude Code: the agent starts its own subagents, their calls reach the simulated
+tools as theirs, and each is held to its worker's steps. See [Agent teams in a test](#agent-teams-in-a-test).
 
 A server, a skill and what was observed with real agents are in [examples/agent-team](../examples/agent-team/README.md).
 

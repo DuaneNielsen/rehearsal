@@ -44,6 +44,10 @@ Real agents on Linux, 2026-12-29, with this server and this skill. "Yes" means i
 
 - **Claude Code**: three headless runs, one of them with the server alone and no skill; it still started one worker for
   each exhibit.
+- **Claude Code in `rehearsal test`**, 26 runs with claude-sonnet-5: every lead started its workers with `Agent`, none through the
+  shell. With an earlier wording of the skill ("send that worker") the lead messaged the worker that had asked in 1 of 4 runs;
+  in the others it started a new one or did nothing. Since the skill names `SendMessage` it did so in 8 of 8, and the last 9
+  runs, three of each scene, were all on script. `rehearsal test agent-team.sim.js --all` repeats them.
 - **Antigravity**: one headless run, then a second session that finished the rest. A message sent while the lead was busy waited for the end of its turn, so adding a
   topic beside running workers was not seen.
 - **Codex**: one interactive run on a local open model, because the account was at its usage limit. How an OpenAI model behaves
