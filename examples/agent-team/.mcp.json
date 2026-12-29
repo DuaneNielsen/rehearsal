@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "exhibits": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/server.mjs",
+        "--state",
+        "exhibits.jsonl"
+      ]
+    }
+  }
+}
