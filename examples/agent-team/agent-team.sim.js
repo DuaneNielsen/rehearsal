@@ -2,7 +2,7 @@
 // An agent team: the user asks one agent for several unrelated things; it leads, and starts one worker for each, in a
 // context of its own. The server (server.mjs) holds the state, so a worker can be lost and another carries on.
 // The tools below answer as server.mjs does, and the skill is skills/lead/SKILL.md word for word; a test compares them.
-const { start, user, say, stop, call, loadSkill, startWorker, workerCall, workerReport, messageWorker, loseWorker, expect } = AgentSim.steps;
+const { start, user, say, stop, call, loadSkill, startWorker, workerCall, workerReport, messageWorker, loseWorker, backgroundWatch, push, expect } = AgentSim.steps;
 const scene = AgentSim.scene;
 
 const STEPS = [
@@ -37,6 +37,12 @@ const at = (s, id) => s.exhibits.find((x) => x.id === id);
 // Every call a worker made was about the one exhibit it was started for.
 const own = (id) => (s) => s.log.filter((l) => l.worker.startsWith(`worker-${id}`)).every((l) => l.id === id);
 
+// In an app that does not wake the lead when a worker reports (Codex), a stop hook sees to it that a waiter does. README.md
+// has the real one: ../wake/check-waiter.mjs with server.mjs --under-way.
+const WAIT = 'node wait.mjs --source exhibits.jsonl.events';
+const NUDGE = `No waiter is running, so nothing will wake you when an event arrives. Start ${WAIT} in the background, then end your turn.`;
+const underWay = (s) => s.exhibits.some((x) => (stepOf(x) || {}).turn === 'worker');
+
 // What the tools take, as server.mjs says it.
 const str = (description) => ({ type: 'string', description });
 const ID = str('The exhibit, such as EX-1.');
@@ -47,6 +53,8 @@ AgentSim.define({
   name: 'Agent team',
   server: 'exhibits',
   harness: 'claude-code',
+  // Gemini CLI: without these two a background command that ends does not wake the agent.
+  harnessOptions: { optIns: ['tools.shell.backgroundCompletionBehavior=inject', 'experimental.modelSteering'] },
 
   intent: {
     summary: 'The user asks one agent for several unrelated things. It leads: one worker for each, each in a context of its own, while the lead stays free to talk.',
@@ -70,10 +78,12 @@ AgentSim.define({
     OWNER: 'The room is the owner\'s to choose: a worker stops there, and the answer reaches the exhibit through the lead.',
     RESUME: 'What a worker handed in is on the server, so a new worker carries on where the last one stopped.',
     STATUS: 'The lead can say how every exhibit stands without having seen any of the work.',
+    AWAKE: 'While a worker is under way the lead cannot end its turn without a waiter, and the waiter hears each question and each finished exhibit.',
   },
 
   worlds: {
     'No exhibits yet': () => ({ exhibits: [], log: [] }),
+    'Nothing wakes the lead by itself': () => ({ exhibits: [], log: [], guard: true }),
     'Two exhibits left half done': () => ({
       exhibits: [
         { id: 'EX-1', title: 'Tide clocks', done: { theme: 'Clocks that follow the sea instead of the sun.' }, worker: 'worker-EX-1' },
@@ -106,7 +116,9 @@ subagents.
    > yourself, do not work on another exhibit, and do not start workers of your own.
 
 3. Tell the person which exhibits are under way, in a line each. Do not wait for the workers if your app tells you when
-   one finishes; carry on with the person.
+   one finishes; carry on with the person. Codex does not: there a hook starts a waiter when your turn ends,
+   and it sends you a message when a worker has a question or is done. Read the lines it names and act on them, or end your
+   turn without a word if the person knows already. If the hook asks you to start the waiter, do it exactly as it says.
 
 ## While they work
 - **Another exhibit:** a new worker, by the same steps. Never give a worker a second exhibit.
@@ -116,7 +128,8 @@ subagents.
   as it comes, also while another exhibit still waits for one. Never answer for the person.
 - **Messaging a worker** reaches the subagent that exists, by the id you got when you started it, and it knows what it did
   before: \`SendMessage\` in Claude Code (look the tool up if you do not see it), \`send_message\` in Antigravity,
-  \`send_input\` in Codex. Do not start a new worker for this, even when the first one has stopped.
+  \`followup_task\` in Codex (\`send_input\` if you have that instead; Codex's own \`send_message\` does not restart a worker
+  that has stopped). Do not start a new worker for this, even when the first one has stopped.
 - **How is it going:** call \`list_exhibits\` and say what it shows.
 
 ## When a worker is gone
@@ -193,6 +206,14 @@ says so, not when the worker does. Tell them as each one finishes.`,
         return { ...row(x), next: `Tell its worker to carry on${x.worker ? ` (${x.worker})` : ''}, or start a new one.` };
       },
     },
+  },
+
+  events: {
+    'exhibit.news': { implements: ['AWAKE'], doc: 'A worker stopped with a question for the owner, or finished its exhibit.', format: (e) => `${e.id} "${e.title}" ${e.question ? `has a question for the owner: ${e.question}` : 'is finished.'}` },
+  },
+
+  hooks: {
+    Stop: { implements: ['AWAKE'], run: (s, ctx) => (s.guard && underWay(s) && !ctx.waiting() ? { block: NUDGE } : null) },
   },
 
   invariants: [
@@ -279,6 +300,28 @@ says so, not when the worker does. Tell them as each one finishes.`,
           stop(),
         ], [], { kind: 'negative' }),
       ]),
+    ],
+    'Nothing wakes the lead by itself': [
+      scene('The lead cannot leave without a waiter', [
+        start('s3', { agent: 'lead' }),
+        user('Plan an exhibit on tide clocks. Get it going and do not sit and wait for it.'),
+        loadSkill('lead'),
+        call('create_exhibit', { title: 'Tide clocks' }),
+        startWorker('worker-EX-1', brief('EX-1')),
+        say('EX-1, tide clocks, is under way.'),
+        stop(),
+        expect('AWAKE', 'The turn cannot end: a worker is under way and no waiter runs', (_s, _l, _t, hook) => hook.raw === NUDGE),
+        backgroundWatch('exhibit.news', { command: WAIT }),
+        stop(),
+        take('EX-1'),
+        hand('EX-1', 'Clocks that follow the sea instead of the sun.'),
+        hand('EX-1', 'a brass tide clock, a tide table, a harbour bell'),
+        push('exhibit.news', { id: 'EX-1', title: 'Tide clocks', question: STEPS[2].question }),
+        expect('AWAKE', 'The question wakes the lead', (_s, _l, _t, _h, p) => p.wakes),
+        say('A question about EX-1, tide clocks: which room should it be in, the Great Hall or the Attic?'),
+        stop(),
+        expect('AWAKE', 'Now only the owner is waited for, so the turn may end', (s) => !underWay(s)),
+      ], [], { needs: { 'stop-hook': 'wait.mjs and check-waiter.mjs from ../wake, as a Stop hook' } }),
     ],
     'Two exhibits left half done': [
       scene('A new session carries on', [

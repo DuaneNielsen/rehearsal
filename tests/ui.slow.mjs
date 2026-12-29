@@ -1722,7 +1722,7 @@ test('a team shows each worker beside the lead, and marks its calls as outside t
   const page = join(ROOT, 'out/agent-team.html');
   const { send, evaluate, errors, close } = await openChrome();
   try {
-    for (const [harness, call] of [['claude-code', /SendMessage/], ['codex', /send_input/], ['antigravity', /send_message/]]) {
+    for (const [harness, call] of [['claude-code', /SendMessage/], ['codex', /followup_task/], ['antigravity', /send_message/]]) {
       await send('Page.navigate', { url: `${pathToFileURL(page).href}?harness=${harness}` });
       await waitFor(() => evaluate("document.querySelectorAll('#tree .node').length > 0"), 'scenario tree');
       await evaluate("(() => { const n = [...document.querySelectorAll('#tree .node:not(.goto-stub)')].find((x) => x.textContent.includes('The answer goes to the worker that asked')); n.click(); })()");

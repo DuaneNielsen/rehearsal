@@ -161,7 +161,7 @@
     // The message arrives as the user's, so it never carries the event text: the agent reads the event from a file.
     codex: {
       tool: 'exec_command', relay: true,
-      args: (command) => ({ cmd: `./codex-relay.sh '${command.replace(/'/g, "'\\''")}'`, sandbox_permissions: 'require_escalated' }),
+      args: (command) => ({ cmd: `./codex-relay.sh ${command}`, sandbox_permissions: 'require_escalated' }),
       done: () => 'A watched event arrived. Read the newest lines in .wake/default.events.',
     },
   };
@@ -180,12 +180,12 @@
       start: (w) => ({ tool: 'invoke_subagent', args: { type_name: 'worker', role: w.name, initial_prompt: w.prompt } }),
       message: (w, text) => ({ tool: 'send_message', args: { Recipient: w.id, Message: text } }),
     },
-    // The names are those of Codex CLI 0.180.0 (multi_agent_v1); later versions may use others.
+    // The names are those Codex CLI 0.180.0 gives an OpenAI model; it gave a local open model send_input for followup_task.
     codex: {
       source: 'https://developers.openai.com/codex/subagents', wakes: false,
-      start: (w) => ({ tool: 'spawn_agent', args: { message: w.prompt } }),
-      message: (w, text) => ({ tool: 'send_input', args: { target: w.id, message: text } }),
-      unknown: { report: 'A report did not wake an idle lead when this was tried (Codex CLI 0.180.0 on a local open model); Codex documents only that the main thread collects the results. The lead sees it at the next message from the user.' },
+      start: (w) => ({ tool: 'spawn_agent', args: { task_name: w.name.toLowerCase().replace(/[^a-z0-9]+/g, '_'), fork_turns: 'none', message: w.prompt } }),
+      message: (w, text) => ({ tool: 'followup_task', args: { target: w.id, message: text } }),
+      unknown: { report: 'A report did not wake an idle lead when this was tried (Codex CLI 0.180.0, on gpt-6-luna and on a local open model). The lead sees it at its next turn; examples/agent-team/README.md shows the waiter and stop hook that start one.' },
     },
     'gemini-cli': {
       source: 'https://geminicli.com/docs/core/subagents/', wakes: null, message: null,

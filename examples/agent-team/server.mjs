@@ -2,6 +2,10 @@
 // A small MCP server to run an agent team against: a museum plans exhibits, and each exhibit is one worker's topic.
 //
 //   node server.mjs --state exhibits.jsonl        (stdio)
+//   node server.mjs --state exhibits.jsonl --under-way     is a worker expected to be at work? exit 0 yes, 1 no
+//
+// Beside the state it keeps exhibits.jsonl.events, one line for each thing the lead has to hear: a question for the
+// owner, or a finished exhibit. A lead that nothing else wakes waits on that file; --under-way says when it has to.
 //
 // What makes the pattern work is here, not in the agents:
 //   - the state is on the server, so a worker can be lost and another carry on from the same id;
@@ -29,6 +33,7 @@ export function replay(lines) {
     if (e.type === 'created') exhibits.set(e.id, { id: e.id, title: e.title, done: {}, worker: null, seen: 0 });
     const x = exhibits.get(e.id);
     if (!x) continue;
+    x.last = Date.parse(e.at);
     if (e.worker) { x.worker = e.worker; x.seen = Date.parse(e.at); }
     if (e.type === 'finished') x.done[e.step] = e.result;
   }
@@ -49,6 +54,10 @@ export function createExhibits(path, { now = () => Date.now(), heldMs = HELD_MS 
     if (!s) return { ...row(x), next: 'Nothing: the exhibit is finished. Report that and stop.' };
     if (s.turn === 'owner') return { ...row(x), next: 'The owner has to answer the question. Report it, word for word, and stop.' };
     return { ...row(x), so_far: x.done, step: s.key, task: s.task, next: 'Do the task, then call finish_step.' };
+  };
+  const tell = (x) => {
+    const s = stepOf(x);
+    if (!s || s.turn === 'owner') appendFileSync(`${path}.events`, `${x.id} "${x.title}" ${s ? `has a question for the owner: ${s.question}` : 'is finished.'}\n`);
   };
   const refuse = (text) => { throw Object.assign(new Error(text), { refused: true }); };
   const find = (all, id) => all.get(id) || refuse(`There is no exhibit "${id}". list_exhibits shows them all.`);
@@ -76,6 +85,7 @@ export function createExhibits(path, { now = () => Date.now(), heldMs = HELD_MS 
       if (!s) refuse(`${x.id} is finished already.`);
       if (s.turn === 'owner') refuse(`This step is the owner's: ${s.question} Report the question and stop.`);
       add({ type: 'finished', id: x.id, step: s.key, result, worker });
+      tell(replay(read()).get(x.id));
       return taskOf(replay(read()).get(x.id));
     },
     answer_question: ({ exhibit_id, answer }) => {
@@ -99,7 +109,9 @@ export function createExhibits(path, { now = () => Date.now(), heldMs = HELD_MS 
     }
     try { return fn(); } finally { rmdirSync(lock); }
   };
-  return (name, args) => locked(() => tools[name](args || {}));
+  // There is work, and something happened to it lately. A worker that was only just started has not called yet.
+  const underWay = () => [...replay(read()).values()].some((x) => (stepOf(x) || {}).turn === 'worker' && now() - x.last < heldMs);
+  return Object.assign((name, args) => locked(() => tools[name](args || {})), { underWay });
 }
 
 const str = (description) => ({ type: 'string', description });
@@ -136,6 +148,7 @@ export function answer(call, msg) {
 if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   const at = process.argv.indexOf('--state');
   const call = createExhibits(at > 0 ? process.argv[at + 1] : 'exhibits.jsonl');
+  if (process.argv.includes('--under-way')) process.exit(call.underWay() ? 0 : 1);
   createInterface({ input: process.stdin }).on('line', (line) => {
     if (!line.trim()) return;
     let out;

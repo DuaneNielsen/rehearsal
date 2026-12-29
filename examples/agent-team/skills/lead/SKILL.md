@@ -20,7 +20,9 @@ subagents.
    > yourself, do not work on another exhibit, and do not start workers of your own.
 
 3. Tell the person which exhibits are under way, in a line each. Do not wait for the workers if your app tells you when
-   one finishes; carry on with the person.
+   one finishes; carry on with the person. Codex does not: there a hook starts a waiter when your turn ends,
+   and it sends you a message when a worker has a question or is done. Read the lines it names and act on them, or end your
+   turn without a word if the person knows already. If the hook asks you to start the waiter, do it exactly as it says.
 
 ## While they work
 - **Another exhibit:** a new worker, by the same steps. Never give a worker a second exhibit.
@@ -30,7 +32,8 @@ subagents.
   as it comes, also while another exhibit still waits for one. Never answer for the person.
 - **Messaging a worker** reaches the subagent that exists, by the id you got when you started it, and it knows what it did
   before: `SendMessage` in Claude Code (look the tool up if you do not see it), `send_message` in Antigravity,
-  `send_input` in Codex. Do not start a new worker for this, even when the first one has stopped.
+  `followup_task` in Codex (`send_input` if you have that instead; Codex's own `send_message` does not restart a worker
+  that has stopped). Do not start a new worker for this, even when the first one has stopped.
 - **How is it going:** call `list_exhibits` and say what it shows.
 
 ## When a worker is gone

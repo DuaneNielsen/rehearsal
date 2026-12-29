@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -63,3 +63,51 @@ test('two server processes on one state file lose nothing', inDir(async (path) =
     assert.equal(readFileSync(path, 'utf8').trim().split('\n').length, 20);
   } finally { for (const s of servers) s.child.kill(); }
 }));
+
+test('the lead hears of questions and finished exhibits, not of every step', inDir((path) => {
+  const call = createExhibits(path);
+  const me = { exhibit_id: 'EX-1', worker: 'a' };
+  const heard = () => (existsSync(`${path}.events`) ? readFileSync(`${path}.events`, 'utf8') : '');
+  call('create_exhibit', { title: 'Kites' });
+  call('take_exhibit', me);
+  call('finish_step', { ...me, result: 'Kites.' });
+  assert.equal(heard(), '');
+  call('finish_step', { ...me, result: 'a, b, c' });
+  assert.match(heard(), /^EX-1 "Kites" has a question for the owner: Which room.*\n$/);
+  call('answer_question', { exhibit_id: 'EX-1', answer: 'the Attic' });
+  call('take_exhibit', me);
+  call('finish_step', { ...me, result: 'In the Attic.' });
+  assert.match(heard(), /\nEX-1 "Kites" is finished\.\n$/);
+}));
+
+test('a waiter is needed from the moment there is work until it stops for the owner, ends or goes silent', inDir((path) => {
+  let now = Date.now();
+  const call = createExhibits(path, { now: () => now });
+  const me = { exhibit_id: 'EX-1', worker: 'a' };
+  assert.equal(call.underWay(), false);
+  call('create_exhibit', { title: 'Kites' });
+  assert.equal(call.underWay(), true, 'its worker may not have called yet');
+  call('take_exhibit', me);
+  call('finish_step', { ...me, result: 'Kites.' });
+  assert.equal(call.underWay(), true);
+  now += 11 * 60_000;
+  assert.equal(call.underWay(), false, 'its worker is gone');
+  call('finish_step', { ...me, result: 'a, b, c' });
+  assert.equal(call.underWay(), false, 'the owner has to answer');
+  call('answer_question', { exhibit_id: 'EX-1', answer: 'the Attic' });
+  assert.equal(call.underWay(), true, 'its worker has to carry on');
+  call('finish_step', { ...me, result: 'In the Attic.' });
+  assert.equal(call.underWay(), false);
+}));
+
+test('the silence of a dead worker is reported before it counts as gone', () => {
+  const quiet = Number(readFileSync(new URL('../examples/agent-team/README.md', import.meta.url), 'utf8').match(/--quiet (\d+) --while/)[1]);
+  let now = 0;
+  const dir = mkdtempSync(join(tmpdir(), 'team-'));
+  try {
+    const call = createExhibits(join(dir, 's.jsonl'), { now: () => now });
+    call('create_exhibit', { title: 'Kites' });
+    now = quiet * 1000;
+    assert.equal(call.underWay(), true, 'the waiter asks at this moment');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

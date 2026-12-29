@@ -638,7 +638,8 @@ loseWorker('worker-1'),                                     // it dies; the lead
   session that started them, so what must last belongs on the server.
 - A step that could not happen (a call by a lost worker, a second start under one name) changes nothing and has an `error`.
 - An `expect` reads the latest worker step as `all.worker` (7th argument): `what`, `worker`, `result`, `error`, `parts`.
-- Under `codex` a report does not wake an idle lead: it sees the report at the next message from the user.
+- Under `codex` a report does not wake an idle lead: it sees the report at its next turn. A stop hook that asks for a waiter
+  starts one: the scene "The lead cannot leave without a waiter" in `examples/agent-team`.
 - What a harness does not document is a caveat on the step: for `gemini-cli` and `copilot`, whether a report wakes an idle
   lead and a second message to a worker; for `copilot`, the names of the calls.
 
