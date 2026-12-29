@@ -106,8 +106,9 @@ subagents.
    > yourself, do not work on another exhibit, and do not start workers of your own.
 
 3. Tell the person which exhibits are under way, in a line each. Do not wait for the workers if your app tells you when
-   one finishes; carry on with the person. Codex does not tell you once your turn has ended: there, call \`wait_agent\`
-   while any worker is running, and again if it ends with no news. A message from the person ends the wait early.
+   one finishes; carry on with the person. Codex does not: there a hook asks you for a waiter before your
+   turn can end. Start it exactly as the hook says. It sends you a message when a worker has a question or is done: read
+   the lines it names and act on them, or end your turn without a word if the person knows already.
 
 ## While they work
 - **Another exhibit:** a new worker, by the same steps. Never give a worker a second exhibit.

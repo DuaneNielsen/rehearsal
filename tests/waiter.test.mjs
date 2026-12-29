@@ -154,16 +154,16 @@ test('wait.mjs: a server that is down is reported once, not on every try', async
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 
-test('check-waiter.mjs: tells a session to start a waiter only when none runs, and blocks Stop once', async () => {
+test('check-waiter.mjs: tells a session to start a waiter only when none runs, and blocks Stop until one does', async () => {
   const cwd = dir();
-  const env = { ...process.env, CLAUDE_PROJECT_DIR: cwd };
+  const env = { ...process.env, CLAUDE_PROJECT_DIR: cwd, WAKE_GRACE_TRIES: '0' };
   const check = (input, extra = [], from = cwd) => spawnSync(process.execPath, [example('check-waiter.mjs'), '--source', 'events.log', ...extra], { cwd: from, env, input: JSON.stringify(input), encoding: 'utf8' }).stdout;
   try {
     const start = JSON.parse(check({ hook_event_name: 'SessionStart' }));
     assert.match(start.hookSpecificOutput.additionalContext, /wait\.mjs --source \S+events\.log --as default --dir \S+\.wake/);
     assert.match(JSON.parse(check({}, ['--relay'])).hookSpecificOutput.additionalContext, /codex-relay\.sh/);
     assert.equal(JSON.parse(check({ hook_event_name: 'Stop' })).decision, 'block');
-    assert.equal(check({ hook_event_name: 'Stop', stop_hook_active: true }), '');
+    assert.equal(JSON.parse(check({ hook_event_name: 'Stop', stop_hook_active: true })).decision, 'block', 'a second try is no way out');
     const w = waiter(cwd, ['--source', 'events.log']);
     await armed(cwd);
     assert.equal(check({ hook_event_name: 'SessionStart' }), '');
@@ -223,15 +223,17 @@ test('patterns.tests.mjs sets up every scene, and points the agent at the real h
 
 test('check-waiter.mjs answers in each harness\'s shape, and .wake/stop switches it off', () => {
   const cwd = dir();
-  const check = (input, extra = [], env = {}) => spawnSync(process.execPath, [example('check-waiter.mjs'), '--source', 'events.log', ...extra], { cwd, env: { ...process.env, ...env }, input: JSON.stringify(input), encoding: 'utf8' }).stdout;
+  const check = (input, extra = [], env = {}) => spawnSync(process.execPath, [example('check-waiter.mjs'), '--source', 'events.log', ...extra], { cwd, env: { ...process.env, WAKE_GRACE_TRIES: '0', ...env }, input: JSON.stringify(input), encoding: 'utf8' }).stdout;
   try {
     assert.equal(JSON.parse(check({ hook_event_name: 'AfterAgent' })).decision, 'block');
     assert.equal(JSON.parse(check({ hook_event_name: 'SessionStart' })).additionalContext, undefined);
     assert.match(JSON.parse(check({ hook_event_name: 'SessionStart' }, ['--copilot'])).additionalContext, /wait\.mjs/);
     assert.match(JSON.parse(check({ hookEventName: 'SessionStart', cwd })).injectSteps[0].systemMessage.systemMessage, /wait\.mjs/);
     assert.equal(JSON.parse(check({ hookEventName: 'Stop', cwd })).decision, 'continue');
-    assert.equal(check({ hookEventName: 'Stop', continuationActive: true, cwd }), '{}\n');
-    mkdirSync(join(cwd, '.wake'));
+    assert.equal(JSON.parse(check({ hookEventName: 'Stop', continuationActive: true, cwd })).decision, 'continue');
+    assert.equal(check({ hookEventName: 'Stop', terminationReason: 'USER_CANCELED', cwd }), '{}\n', 'the user stopped it');
+    assert.equal(check({ hook_event_name: 'Stop', agent_id: 'a1' }), '', 'a subagent needs no waiter');
+    mkdirSync(join(cwd, '.wake'), { recursive: true });
     writeFileSync(join(cwd, '.wake/stop'), '');
     assert.equal(check({ hook_event_name: 'Stop' }), '');
   } finally { rmSync(cwd, { recursive: true, force: true }); }
@@ -260,5 +262,50 @@ test('codex-relay.sh: queues a fixed message for the thread each time the waiter
     assert.equal(calls.length, 2);
     assert.match(calls[0], /^queue --remote unix:\/\/ --thread thread-1 --message A watched event arrived\./);
     assert.doesNotMatch(calls.join(' '), /secret-event/);
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+});
+
+test('check-waiter.mjs: after five tries the turn may end, the user is told, and a new turn starts counting again', () => {
+  const cwd = dir();
+  const stop = (again) => JSON.parse(spawnSync(process.execPath, [example('check-waiter.mjs'), '--source', 'events.log'], { cwd, env: { ...process.env, WAKE_GRACE_TRIES: '0' }, input: JSON.stringify({ hook_event_name: 'Stop', stop_hook_active: again }), encoding: 'utf8' }).stdout);
+  try {
+    for (let i = 0; i < 5; i += 1) assert.equal(stop(i > 0).decision, 'block', `try ${i + 1}`);
+    const last = stop(true);
+    assert.equal(last.decision, undefined);
+    assert.match(last.systemMessage, /5 times without starting its waiter/);
+    assert.equal(stop(false).decision, 'block');
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+});
+
+test('check-waiter.mjs --while: asks only while a waiter is needed, and a check that breaks counts as needed', () => {
+  const cwd = dir();
+  const stop = (command) => spawnSync(process.execPath, [example('check-waiter.mjs'), '--source', 'events.log', '--while', command, '--quiet', '600', '--batch'], { cwd, env: { ...process.env, WAKE_GRACE_TRIES: '0' }, input: JSON.stringify({ hook_event_name: 'Stop' }), encoding: 'utf8' }).stdout;
+  try {
+    assert.equal(stop('exit 1'), '');
+    assert.match(JSON.parse(stop('exit 0')).reason, /wait\.mjs .* --batch --quiet 600/);
+    assert.equal(JSON.parse(stop('no-such-command-here')).decision, 'block');
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+});
+
+test('wait.mjs --all --batch: the first wait reports what is there already, in one go', async () => {
+  const cwd = dir();
+  try {
+    writeFileSync(join(cwd, 'events.log'), 'one\ntwo\nhalf');
+    assert.deepEqual(await waiter(cwd, ['--source', 'events.log', '--all', '--batch']).done, { code: 0, out: 'one\ntwo\n' });
+    appendFileSync(join(cwd, 'events.log'), ' a line\n');
+    assert.deepEqual(await waiter(cwd, ['--source', 'events.log', '--all', '--batch']).done, { code: 0, out: 'half a line\n' });
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+});
+
+test('wait.mjs --quiet: a long silence is an event too, and loses nothing', async () => {
+  const cwd = dir();
+  try {
+    writeFileSync(join(cwd, 'events.log'), 'old\n');
+    const silent = await waiter(cwd, ['--source', 'events.log', '--quiet', '0.2']).done;
+    assert.equal(silent.code, 0);
+    assert.match(silent.out, /Nothing has happened/);
+    assert.match(readFileSync(join(cwd, '.wake/default.events'), 'utf8'), /Nothing has happened/);
+    appendFileSync(join(cwd, 'events.log'), 'new\n');
+    assert.deepEqual(await waiter(cwd, ['--source', 'events.log', '--quiet', '30']).done, { code: 0, out: 'new\n' });
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });

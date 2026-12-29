@@ -3,12 +3,19 @@
 // A hook cannot start the waiter for the agent: a process the agent did not start wakes nothing.
 //
 //   node check-waiter.mjs --source events.log [--as <name>] [--relay] [--copilot]
+//   --while '<command>'   ask for a waiter only while this command says one is needed: exit 1 means it is not, and
+//                         anything else, a crash too, means it is
+//   --tries <n>           how often in a row a Stop hook sends the agent back (default 5). Then the turn may end, and the
+//                         user is told that nothing will wake the agent
+//   --all --batch --quiet <seconds>   passed on to wait.mjs
+//
+// On Stop this is what makes the loop certain: the turn does not end until a waiter runs, whatever the agent thinks.
 //
 // It reads the hook's JSON on stdin and answers in the harness's own shape: Claude Code's by default (Codex accepts
 // it too), Gemini CLI's AfterAgent, Antigravity's (recognised by its input), and Copilot's with --copilot.
 // To switch it off, create .wake/stop. README.md has each harness's hook file and what was tried.
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -31,15 +38,43 @@ const quote = (s) => (/^[\w./:-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'
 const agy = typeof input.hookEventName === 'string';
 const event = input.hook_event_name || input.hookEventName || 'SessionStart';
 const stop = event === 'Stop' || event === 'AfterAgent';
-const again = input.stop_hook_active || input.continuationActive || ['USER_CANCELED', 'ERROR'].includes(input.terminationReason);
+const again = !!(input.stop_hook_active || input.continuationActive);
+const cancelled = ['USER_CANCELED', 'ERROR'].includes(input.terminationReason);
+// A subagent's own turn: it is the lead that has to be woken.
+if (input.agent_id) { if (agy) console.log('{}'); process.exit(0); }
 // The agent may work in a subdirectory, so everything it is given is absolute, from the project's root.
 const root = process.env.CLAUDE_PROJECT_DIR || process.env.GEMINI_PROJECT_DIR ||
   (agy ? input.cwd || (input.workspacePaths || [])[0] || resolve('..') : process.cwd());
 const dir = resolve(root, process.env.WAKE_DIR || '.wake');
 const from = /^https?:/.test(source) ? source : resolve(root, source);
-const status = spawnSync(process.execPath, [here('./wait.mjs'), '--status', '--as', name, '--dir', dir], { stdio: 'ignore' });
-if (status.status !== 0 && !(stop && again) && !existsSync(resolve(dir, 'stop'))) {
-  const wait = `node ${quote(here('./wait.mjs'))} --source ${quote(from)} --as ${quote(name)} --dir ${quote(dir)}`;
+const running = () => spawnSync(process.execPath, [here('./wait.mjs'), '--status', '--as', name, '--dir', dir], { stdio: 'ignore' }).status === 0;
+// One that was just started, or a relay between two waits, needs a moment.
+const waits = () => {
+  for (let i = 0; ; i += 1) {
+    if (running()) return true;
+    if (i >= (stop ? Number(process.env.WAKE_GRACE_TRIES || 6) : 0)) return false;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+  }
+};
+const needed = () => {
+  if (cancelled || existsSync(resolve(dir, 'stop'))) return false;
+  const only = opt('--while');
+  return !only || spawnSync(only, { shell: true, cwd: root, stdio: 'ignore', timeout: 10000 }).status !== 1;
+};
+// How often this turn has been sent back already. Only a run of stops counts, so a new turn starts at none.
+const askedFile = resolve(dir, `${name}.asked`);
+const asked = () => { try { return again ? Number(readFileSync(askedFile, 'utf8')) || 0 : 0; } catch { return 0; } };
+const tries = Number(opt('--tries', 5));
+const ask = needed() && !waits();
+if (!ask) try { unlinkSync(askedFile); } catch { /* nobody was asked */ }
+if (ask && stop && asked() >= tries) {
+  const text = `The agent ended its turn ${tries} times without starting its waiter, so nothing will wake it. Ask it to start one.`;
+  console.log(JSON.stringify(agy ? {} : { systemMessage: text }));
+  console.error(text);
+} else if (ask) {
+  if (stop) { mkdirSync(dir, { recursive: true }); writeFileSync(askedFile, String(asked() + 1)); }
+  const more = [...['--all', '--batch'].filter((flag) => args.includes(flag)), ...(opt('--quiet') ? ['--quiet', quote(opt('--quiet'))] : [])].map((x) => ` ${x}`).join('');
+  const wait = `node ${quote(here('./wait.mjs'))} --source ${quote(from)} --as ${quote(name)} --dir ${quote(dir)}${more}`;
   const how = args.includes('--relay')
     ? `Start this as a background terminal (not detached: no nohup, no setsid), outside the sandbox, then end your turn without polling it: WAKE_DIR=${quote(dir)} ${quote(here('./codex-relay.sh'))} ${quote(wait)}`
     : `Start this in the background, by itself (no loop, not detached), then end your turn: ${wait}\nWhen it exits, handle the event it printed, then start it again the same way, every time, without asking.`;
