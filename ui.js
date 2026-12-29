@@ -249,7 +249,7 @@
     // Runs from before findings said what the step is: a missed call is named in what the script expected.
     const named = !f.at && f.type === 'tool' && /^Calls ([^(]+\(.*\))( here)?$/.exec(f.expected || '');
     const what = f.at ? f.at.what : named ? named[1] : null;
-    const same = what === null ? [] : all.filter((e) => (f.type === 'tool' ? call(e) : e.text) === what);
+    const same = what === null ? [] : all.filter((e) => (f.type === 'tool' ? call(e) : f.type === 'worker' ? `${e.worker} ${e.what}${e.what === 'call' ? ` ${call(e)}` : ''}` : e.text) === what);
     const there = all.find((e) => e.step === f.step);
     const unchanged = range && f.traceHash === A.hashes[range.n.id];
     const hit = (unchanged || what === null) && there ? there : same[f.at ? Math.min(f.at.nth, same.length - 1) : 0];

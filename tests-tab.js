@@ -37,7 +37,7 @@
     if (!d) return '';
     const tool = (/^Calls ([^(]+)\(/.exec(d.expected) || [])[1];
     const name = tool ? `<code>${esc(tool)}</code> ` : 'a call ';
-    const what = { missed: `${name}never called`, extra: 'too many extra calls', moved: `${name}called in another place`, failed: `${name}refused`, check: d.checks > 1 ? `${d.checks} checks failed` : 'a check failed' }[d.cause];
+    const what = { missed: `${name}never called`, extra: 'too many extra calls', moved: `${name}called in another place`, failed: `${name}refused`, check: d.checks > 1 ? `${d.checks} checks failed` : 'a check failed', worker: 'a worker did not do its part' }[d.cause];
     const then = [...new Set(more.map((p) => p.turn).filter((t) => t !== d.turn))].map((t) => t + 1);
     return `${d.kind === 'wandered' ? 'Wandered' : 'Left the script'} in message ${d.turn + 1}: ${what}${then.length ? `, and again in message ${then.join(', ')}` : ''}`;
   }
@@ -128,6 +128,7 @@
       path = `<div class="${t.stale ? 'old' : ''}">${pathHTML(w, { width: 560, label: counts.map((x) => x[1]).join(', ') })}</div>`;
       parts.push(...counts.map(([kind, text]) => `<span class="k ${kind}">${text}</span>`));
     }
+    if (w.workers) parts.push(`<span class="k">${esc(w.workers)}</span>`);
     if (w.failedChecks && w.failedChecks.length) parts.push(`<button type="button" class="k failed" data-checks="${t.key}/${w.id}" title="${esc(w.failedChecks.join('; '))}">${w.failedChecks.length} check${w.failedChecks.length === 1 ? '' : 's'} failed</button>`);
     if (t.runs.length > 1) parts.push(`<span class="k">${t.runs.map((r) => `<i class="${CLASS[r.result]}" title="${esc(about(r))}"></i>`).join('')}${t.runs.filter((r) => r.result === 'on script').length} of ${t.runs.length} runs on script</span>`);
     return `${path}<div class="sums">${parts.join('')}</div>`;
@@ -340,12 +341,35 @@
       const reply = (shown.messages[i] || {}).reply;
       return `${reply && !here.length ? out + line('k-reply', replay.kind('say'), replyHTML(reply, i)) : out}</section>`;
     }).join('');
-    if (html !== ledger) $('testLedger').innerHTML = html;
-    ledger = html;
+    const all = html + workersHTML(line, said);
+    if (all !== ledger) $('testLedger').innerHTML = all;
+    ledger = all;
+  }
+  // Each worker of the run with its own steps, beside the script's. The order between workers is free, so each stands alone.
+  function workersHTML(line, said) {
+    const shell = (shown.shell || []).map((c) => line('k-never', '✕ in the shell', `<span>Started another agent as a program of its own, which cannot be followed: <code>${esc(c)}</code></span>`)).join('');
+    const each = (shown.workers || []).map((w, i) => {
+      const rows = w.rows.map((r, k) => {
+        const kind = r.kind === 'not reached' ? (shown.live ? 'pending' : 'never') : kindOf(r);
+        const x = r.agent || r.script;
+        if (r.what !== 'call') return said(`k-${kind}`, `${KIND[kind].split(' ')[0]} ${(kind === 'never' ? { start: 'never started', message: 'never told', report: 'no report' } : { start: 'started', message: 'told', report: 'reported' })[r.what]}`, `worker ${i} ${k}`, x.text || '(nothing said)');
+        const notes = [r.kind === 'failed' && 'refused', r.argsDiffer && `other ${r.argsDiffer.join(', ')}`].filter(Boolean).join(', ');
+        return line(`k-${kind}`, KIND[kind], callOf(x, { chip: KIND[kind], note: notes, extra: !r.script, marked: r.argsDiffer,
+          script: r.agent && r.script && (r.kind !== 'made' || r.argsDiffer) ? { use: replay.useText(steps.prefix + r.script.tool, r.script.args), result: r.script.result } : undefined }));
+      }).join('');
+      return `<section class="team"><div class="row line msg"><div class="kind">Worker</div><div class="cell"><div class="who">${esc(w.name)}${w.extra ? ': not in the script' : w.agent ? '' : shown.live ? ': not started yet' : ': never started'}</div></div></div>${rows}</section>`;
+    }).join('');
+    return shell || each ? `${shell ? `<section>${shell}</section>` : ''}${each}` : '';
   }
   // The whole of a prompt, a reply or what a hook said, in the dialog calls open in.
   function inspect(see) {
-    const [t, k] = see.split(' ');
+    const [t, k, step] = see.split(' ');
+    if (t === 'worker') {
+      const w = shown.workers[k];
+      const r = w.rows[step];
+      replay.look(w.name, `<div class="screen">${replay.said((r.agent || r.script).text || '')}</div>`);
+      return;
+    }
     if (k === undefined) { replay.look(replay.kind('say'), `<div class="screen">${replay.said(shown.messages[t].reply)}</div>`); return; }
     if (k === 'prompt') { replay.look(replay.kind('user'), esc(shown.flow[t].prompt)); return; }
     const r = shown.flow[t].rows[k];

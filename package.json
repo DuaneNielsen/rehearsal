@@ -19,6 +19,7 @@
     "vm.mjs",
     "tests-api.mjs",
     "tests-tab.js",
+    "team.mjs",
     "api-spec.mjs",
     "spec.mjs",
     "build.mjs",

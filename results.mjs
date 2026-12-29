@@ -1,5 +1,6 @@
 // How the runs of a test went, for the page's drawing and as text for an agent or a terminal.
 import { findScene, leftAt, namedCalls, placesOf, promptCases } from './agent.mjs';
+import { workersDetail } from './team.mjs';
 import { readFindings } from './findings.mjs';
 import { currentRuns, loadSettings, readiness, readRuns, runText, worst } from './runner.mjs';
 
@@ -75,6 +76,8 @@ function runDetail(run, title, findings) {
   if (run.flow) out.push('', drawn(run), '');
   for (const p of placesOf(run)) out.push(`  Message ${p.turn + 1}: ${p.why}`, `    Expected: ${p.expected}`, `    What happened: ${p.actual}`);
   if (run.flow) out.push(...detours(run.flow).map((x) => `  - ${x}`));
+  if (run.report && run.report.workers) out.push('  Workers (✓ as scripted, + extra, - scripted and not done, ✗ refused):', ...workersDetail(run.report.workers).map((l) => `    ${l}`));
+  if (run.report && run.report.shell) out.push(`  Agents it started in the shell, which nothing here can follow: ${run.report.shell.join('; ')}`);
   const asked = run.debrief || {};
   const answers = [asked.then && asked.then.reply, asked.reply].filter(Boolean); // the one given with the script in front of it first
   if (answers.length) out.push('  Asked afterwards, the agent said:', indent(answers[0].trim(), '    '));

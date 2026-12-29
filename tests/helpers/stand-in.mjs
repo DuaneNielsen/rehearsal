@@ -3,10 +3,10 @@
 const SOURCE = `
 const [config, planText, prompt, settings] = process.argv.slice(1);
 const plan = JSON.parse(planText);
-const hook = (event) => {
+const hook = (event, input) => {
   if (!settings) return null;
   const [{ hooks: [{ command }] }] = JSON.parse(require('node:fs').readFileSync(settings, 'utf8')).hooks[event];
-  const out = require('node:child_process').execSync(command, { encoding: 'utf8' });
+  const out = require('node:child_process').execSync(command, { encoding: 'utf8', ...(input ? { input: JSON.stringify(input) } : {}) });
   return out ? JSON.parse(out) : null;
 };
 const [server] = Object.values(JSON.parse(require('node:fs').readFileSync(config, 'utf8')).mcpServers);
@@ -26,12 +26,13 @@ const ask = async (method, params) => {
   const start = hook('SessionStart');
   if (start) said.push('told: ' + start.hookSpecificOutput.additionalContext);
   for (let message = prompt; message;) {
-    for (const [name, args] of plan[message] || []) {
+    for (const [name, args, id] of plan[message] || []) {
+      if (name === 'event') { hook(args.hook_event_name, args); continue; } // not a call: the harness's hook with this input
       if (name === 'hold') { // not a call: waits until the test lets it go on
         while (!require('node:fs').existsSync(args.until)) await new Promise((r) => setTimeout(r, 30));
         continue;
       }
-      const r = await ask('tools/call', { name, arguments: args });
+      const r = await ask('tools/call', { name, arguments: args, ...(id ? { _meta: { 'claudecode/toolUseId': id } } : {}) });
       said.push(r.error ? r.error.message : r.result.content.map((c) => c.text).join(''));
     }
     const stop = hook('Stop');

@@ -24,9 +24,13 @@ subagents.
 
 ## While they work
 - **Another exhibit:** a new worker, by the same steps. Never give a worker a second exhibit.
-- **Something about an exhibit that is under way:** send it to that exhibit's worker, not a new one.
+- **Something about an exhibit that is under way:** message the worker that has it.
 - **A worker reports a question:** ask the person, naming the exhibit. When they answer, call `answer_question`, then
-  send that worker: "The owner has answered. Call take_exhibit again and carry on." Never answer for the person.
+  message the worker that asked: "The owner has answered. Call take_exhibit again and carry on." Do both for each answer
+  as it comes, also while another exhibit still waits for one. Never answer for the person.
+- **Messaging a worker** reaches the subagent that exists, by the id you got when you started it, and it knows what it did
+  before: `SendMessage` in Claude Code (look the tool up if you do not see it), `send_message` in Antigravity,
+  `send_input` in Codex. Do not start a new worker for this, even when the first one has stopped.
 - **How is it going:** call `list_exhibits` and say what it shows.
 
 ## When a worker is gone
@@ -35,4 +39,5 @@ worker with the same brief, named worker-EX-1-b, and add: "The worker before you
 goes for exhibits left unfinished by an earlier session.
 
 ## Finishing
-An exhibit is finished when `list_exhibits` says so, not when a worker says so. Tell the person as each one finishes.
+When a worker reports that its exhibit is finished, call `list_exhibits` before you tell the person: it is finished when that
+says so, not when the worker does. Tell them as each one finishes.

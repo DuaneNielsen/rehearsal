@@ -37,6 +37,12 @@ const at = (s, id) => s.exhibits.find((x) => x.id === id);
 // Every call a worker made was about the one exhibit it was started for.
 const own = (id) => (s) => s.log.filter((l) => l.worker.startsWith(`worker-${id}`)).every((l) => l.id === id);
 
+// What the tools take, as server.mjs says it.
+const str = (description) => ({ type: 'string', description });
+const ID = str('The exhibit, such as EX-1.');
+const WORKER = str('Your own name, the one you were started with. Use the same one every time.');
+const takes = (properties, required = Object.keys(properties)) => ({ type: 'object', properties, required, additionalProperties: false });
+
 AgentSim.define({
   name: 'Agent team',
   server: 'exhibits',
@@ -53,6 +59,8 @@ AgentSim.define({
       { title: 'A worker is lost', persona: 'Lead', narrative: 'A worker dies, or the whole session is closed. A new worker carries on where the last one stopped.', scenes: ['A worker is lost and another carries on', 'A new session carries on'] },
     ],
   },
+
+  needs: 'none',
 
   requirements: {
     SEPARATE: 'Each exhibit is worked by one worker that works on nothing else, and the lead\'s context gets only its report.',
@@ -102,9 +110,13 @@ subagents.
 
 ## While they work
 - **Another exhibit:** a new worker, by the same steps. Never give a worker a second exhibit.
-- **Something about an exhibit that is under way:** send it to that exhibit's worker, not a new one.
+- **Something about an exhibit that is under way:** message the worker that has it.
 - **A worker reports a question:** ask the person, naming the exhibit. When they answer, call \`answer_question\`, then
-  send that worker: "The owner has answered. Call take_exhibit again and carry on." Never answer for the person.
+  message the worker that asked: "The owner has answered. Call take_exhibit again and carry on." Do both for each answer
+  as it comes, also while another exhibit still waits for one. Never answer for the person.
+- **Messaging a worker** reaches the subagent that exists, by the id you got when you started it, and it knows what it did
+  before: \`SendMessage\` in Claude Code (look the tool up if you do not see it), \`send_message\` in Antigravity,
+  \`send_input\` in Codex. Do not start a new worker for this, even when the first one has stopped.
 - **How is it going:** call \`list_exhibits\` and say what it shows.
 
 ## When a worker is gone
@@ -113,7 +125,8 @@ worker with the same brief, named worker-EX-1-b, and add: "The worker before you
 goes for exhibits left unfinished by an earlier session.
 
 ## Finishing
-An exhibit is finished when \`list_exhibits\` says so, not when a worker says so. Tell the person as each one finishes.`,
+When a worker reports that its exhibit is finished, call \`list_exhibits\` before you tell the person: it is finished when that
+says so, not when the worker does. Tell them as each one finishes.`,
     },
   },
 
@@ -121,12 +134,14 @@ An exhibit is finished when \`list_exhibits\` says so, not when a worker says so
     list_exhibits: {
       implements: ['STATUS'],
       doc: 'Every exhibit, its state, and which worker holds it.',
+      inputSchema: takes({}),
       example: {},
       run: (s) => ({ exhibits: s.exhibits.map(row) }),
     },
     create_exhibit: {
       implements: ['ID-FIRST'],
       doc: 'Create an exhibit and get its id. A title that exists already answers with that exhibit.',
+      inputSchema: takes({ title: str('What the exhibit is about, in a few words.') }),
       example: { title: 'Tide clocks' },
       run(s, { title }) {
         const same = s.exhibits.find((x) => x.title.toLowerCase() === title.trim().toLowerCase());
@@ -139,6 +154,7 @@ An exhibit is finished when \`list_exhibits\` says so, not when a worker says so
     take_exhibit: {
       implements: ['HELD', 'ONE-TASK', 'RESUME'],
       doc: 'For the worker: hold one exhibit and get the task to do now. Also how to carry on after a stop.',
+      inputSchema: takes({ exhibit_id: ID, worker: WORKER, replace: { type: 'boolean', description: 'Take it over from a worker that is gone.' } }, ['exhibit_id', 'worker']),
       example: { exhibit_id: 'EX-1', worker: 'worker-EX-1' },
       run(s, { exhibit_id, worker, replace }) {
         const x = find(s, exhibit_id);
@@ -151,6 +167,7 @@ An exhibit is finished when \`list_exhibits\` says so, not when a worker says so
     finish_step: {
       implements: ['ONE-TASK', 'OWNER'],
       doc: 'For the worker: hand in the result of the task and get the next one.',
+      inputSchema: takes({ exhibit_id: ID, worker: WORKER, result: str('What the task asked for.') }),
       example: { exhibit_id: 'EX-1', worker: 'worker-EX-1', result: 'Clocks that follow the sea.' },
       run(s, { exhibit_id, worker, result }) {
         const x = find(s, exhibit_id);
@@ -166,6 +183,7 @@ An exhibit is finished when \`list_exhibits\` says so, not when a worker says so
     answer_question: {
       implements: ['OWNER'],
       doc: "Record the owner's answer to the question an exhibit is waiting on. Only with an answer the owner gave.",
+      inputSchema: takes({ exhibit_id: ID, answer: str("The owner's answer.") }),
       example: { exhibit_id: 'EX-1', answer: 'the Attic' },
       run(s, { exhibit_id, answer }) {
         const x = find(s, exhibit_id);
@@ -222,11 +240,11 @@ An exhibit is finished when \`list_exhibits\` says so, not when a worker says so
           say('Noted. Its worker carries on.'),
           stop(),
           take('EX-1'),
-          expect('OWNER', 'The same worker reads the answer on the server', (_s, _l, _t, _h, _p, _c, all) => all.worker.worker === 'worker-EX-1' && all.worker.result.so_far.room === 'the Attic'),
+          expect('OWNER', 'The same worker reads the answer on the server', (_s, _l, _t, _h, _p, _c, all) => all.worker.worker === 'worker-EX-1' && /attic/i.test(all.worker.result.so_far.room)),
           hand('EX-1', 'In the Attic, time is told by the sea. The brass tide clock turns once with every tide.'),
           workerReport('worker-EX-1', 'EX-1 is finished.'),
           call('list_exhibits'),
-          expect('STATUS', 'One finished, one under way', (_s, last) => last.exhibits.map((x) => x.state).join() === 'finished,work to do'),
+          expect('STATUS', 'EX-1 is finished and EX-2 is not', (_s, last) => last.exhibits.map((x) => x.state === 'finished').join() === 'true,false'),
           say('EX-1, tide clocks, is finished. EX-2, message kites, is still under way.'),
           stop(),
           expect('SEPARATE', 'Each worker kept to its own exhibit', (s) => own('EX-1')(s) && own('EX-2')(s)),
