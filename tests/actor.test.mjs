@@ -63,3 +63,28 @@ test('without an actor nothing changes: the call is the agent\'s and its parts r
   assert.equal(rests[0].parts.length, 2);
   assert.equal(rests[0].result.by, 'ana');
 });
+
+// The agent has stopped; what an actor does next is not the agent's turn, so a watched event still wakes it.
+function wakesAfter(step) {
+  const p = join(dir, `s${seq++}.sim.js`);
+  writeFileSync(p, `const { start, rest, stop, push, authorize, backgroundWatch } = AgentSim.steps;
+AgentSim.define({ name: 'x', server: 'x', requirements: { A: 'a' },
+  mcp: { implements: ['A'], versions: ['2026-07-28'], auth: { issuer: '${ISS}' } },
+  worlds: { W: () => ({}) },
+  events: { done: { implements: ['A'], doc: 'd', format: () => 'done' } },
+  rest: { 'POST /click': { implements: ['A'], doc: 'd', run: () => ({ ok: true }) } },
+  tools: {},
+  scenes: { W: [AgentSim.scene('leaf', [start('s'), backgroundWatch('done', { command: 'w' }), stop(), ${step}, push('done', {})])] } });`, 'utf8');
+  const { S, def } = loadSim(p);
+  return S.run(def, S.nodes(def)[0].id, undefined, undefined, { harness: 'claude-code' }).events.find((e) => e.type === 'push').wakes;
+}
+
+test('a rest call by an actor leaves an idle agent idle, so the next event wakes it', () => {
+  assert.equal(wakesAfter("rest('POST /click', {}, { actor: 'owner' })"), true);
+  assert.equal(wakesAfter("rest('POST /click')"), false, 'the agent\'s own call is a turn');
+});
+
+test('a sign-in by an actor leaves an idle agent idle', () => {
+  const o = JSON.stringify({ ...oauth, actor: 'runner', principal: { subject: 'svc-runner' } });
+  assert.equal(wakesAfter(`authorize(${o})`), true);
+});

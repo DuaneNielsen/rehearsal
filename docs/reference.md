@@ -705,6 +705,7 @@ mark a non-agent caller, such as a service using client credentials. The actor's
 own name (not the agent session's), its REST calls run as that principal, and the replay draws them in a separate
 band ("Not the agent") instead of the user's terminal or the agent's context; the events carry `actor` and no agent
 `parts`. An actor that has not signed in is challenged 401 like any tokenless caller.
+An actor's step is not the agent's turn: an idle agent stays idle, and the next watched event wakes it.
 
 ## Claude Code: channels are stdio-only; HTTP servers use a watcher
 

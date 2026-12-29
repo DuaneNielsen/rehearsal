@@ -4586,7 +4586,7 @@
         fireHook(R, 'UserPromptSubmit');
         break;
       case 'rest': {
-        R.idle = false;
+        if (!st.actor) R.idle = false; // an actor's call is not the agent's turn
         let req = st.req;
         let r;
         try {
@@ -5128,7 +5128,7 @@
         execRemoved(R, st);
         break;
       case 'authorize':
-        R.idle = false;
+        if (!(st.opts && st.opts.actor)) R.idle = false;
         execAuthorize(R, st.opts);
         // A service's sign-in is its own (opts.actor), not the agent session's.
         if (st.opts && st.opts.actor && R.lastAuth) R.lastAuth.actor = st.opts.actor;
