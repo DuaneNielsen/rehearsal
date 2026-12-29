@@ -99,3 +99,15 @@ test('a waiter is needed from the moment there is work until it stops for the ow
   call('finish_step', { ...me, result: 'In the Attic.' });
   assert.equal(call.underWay(), false);
 }));
+
+test('the silence of a dead worker is reported before it counts as gone', () => {
+  const quiet = Number(readFileSync(new URL('../examples/agent-team/README.md', import.meta.url), 'utf8').match(/--quiet (\d+) --while/)[1]);
+  let now = 0;
+  const dir = mkdtempSync(join(tmpdir(), 'team-'));
+  try {
+    const call = createExhibits(join(dir, 's.jsonl'), { now: () => now });
+    call('create_exhibit', { title: 'Kites' });
+    now = quiet * 1000;
+    assert.equal(call.underWay(), true, 'the waiter asks at this moment');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

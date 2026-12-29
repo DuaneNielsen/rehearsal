@@ -64,13 +64,15 @@ hook, a lead that ends its turn while workers run gets a waiter on that file, st
 the waiter wakes it:
 
 ```json
-{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "timeout": 30, "command": "node /path/to/wake/check-waiter.mjs --relay --source exhibits.jsonl.events --all --batch --quiet 600 --while 'node /path/to/agent-team/server.mjs --state exhibits.jsonl --under-way'" } ] } ] } }
+{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "timeout": 30, "command": "node /path/to/wake/check-waiter.mjs --relay --source exhibits.jsonl.events --all --batch --quiet 300 --while 'node /path/to/agent-team/server.mjs --state exhibits.jsonl --under-way'" } ] } ] } }
 ```
 
 That is `.codex/hooks.json`; Codex asks you to trust it once. In three runs on gpt-6-luna, with workers slowed down to take
 minutes and the user saying "end your turn right away", every idle lead was woken for the questions and again for the
 finished exhibits, and nothing was left running after Codex was closed. When only the owner's answer is missing, or all is
-finished, no waiter is asked for. A worker silent for ten minutes counts as gone, and the waiter reports the silence first.
+finished, no waiter is asked for. With `--quiet 300` the waiter
+also speaks up after five minutes without news while a worker should be at work, so one that died is noticed; keep it below
+the ten minutes after which the server counts a silent worker as gone. That part is covered by tests, not by a real run.
 The scene "The lead cannot leave without a waiter" plays the version for apps where the agent has to start it.
 
 ## Installing it elsewhere

@@ -53,6 +53,8 @@ AgentSim.define({
   name: 'Agent team',
   server: 'exhibits',
   harness: 'claude-code',
+  // Gemini CLI: without these two a background command that ends does not wake the agent.
+  harnessOptions: { optIns: ['tools.shell.backgroundCompletionBehavior=inject', 'experimental.modelSteering'] },
 
   intent: {
     summary: 'The user asks one agent for several unrelated things. It leads: one worker for each, each in a context of its own, while the lead stays free to talk.',
