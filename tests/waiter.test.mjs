@@ -61,6 +61,15 @@ test('an event between two waiters is reported by the next one, once, and the fi
   assert.equal(watches[1].parts.length, 2);
 });
 
+for (const harness of Object.keys(TOOL)) {
+  test(`${harness}: a waiter that dies is noticed by the server, and the user's pasted line brings it back`, () => {
+    const { r, watches } = run('The waiter dies and the user says so', harness);
+    assert.equal(r.checks.filter((c) => !c.pass).map((c) => c.label).join(', '), '');
+    assert.equal(r.events.filter((e) => e.type === 'watch-drop')[0].ids.length, 1);
+    assert.equal(watches.at(-1).caught.text, 'build 44 failed');
+  });
+}
+
 // The scripts, run for real.
 const dir = () => mkdtempSync(join(tmpdir(), 'rehearsal-waiter-'));
 const children = new Set();
@@ -112,8 +121,11 @@ test('wait.mjs: a second waiter is refused, --status says so, and a killed one l
 
 test('wait.mjs: an events URL is polled with its cursor', async () => {
   const events = [{ id: 1 }];
+  const heard = [];
   const server = createServer((req, res) => {
-    const after = Number(new URL(req.url, 'http://x').searchParams.get('after') || 0);
+    const query = new URL(req.url, 'http://x').searchParams;
+    heard.push(query.get('waiter'));
+    const after = Number(query.get('after') || 0);
     res.end(JSON.stringify({ events: events.slice(after), nextCursor: String(events.length) }));
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -123,6 +135,7 @@ test('wait.mjs: an events URL is polled with its cursor', async () => {
     await armed(cwd);
     events.push({ id: 2 });
     assert.deepEqual(await w.done, { code: 0, out: '{"id":2}\n' });
+    assert.ok(heard.length >= 2 && heard.every((n) => n === 'default'), `every poll is a heartbeat: ${heard}`);
   } finally { server.close(); rmSync(cwd, { recursive: true, force: true }); }
 });
 

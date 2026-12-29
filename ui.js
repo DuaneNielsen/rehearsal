@@ -728,6 +728,8 @@
         return `<div class="t-dim">${ev.error ? esc(ev.error) : `${esc(def.server)} ${ev.removed ? 'removed' : 'changed'} ${esc(ev.skill)}/${esc(ev.path)}`}</div>`;
       case 'event-sub':
         return ev.error ? `<div class="t-err">⎿ ${esc(ev.error)}</div>` : `<div class="t-dim">Subscribed to ${esc(def.server)}:${esc(ev.event)}</div>`;
+      case 'watch-drop':
+        return `<div class="t-watch-fired">✖ ${ev.ids.length ? `Waiter ${esc(ev.ids.join(', '))} stopped without an event` : 'No waiter was running'}</div>`;
       case 'watch': {
         if (ev.problems && ev.problems.length) return `<div class="t-err">⎿ ${esc(ev.warn)}</div>`;
         const tail = `<span class="t-dim">[background task ${esc(ev.id)}]</span>`;
@@ -1515,6 +1517,7 @@
         const label = ev.via === 'monitor' ? `Monitor ${ev.id}` : ev.via === 'command' ? `Waiter ${ev.id}` : `asyncRewake hook ${ev.id}`;
         ws.set(ev.id, { id: ev.id, via: ev.via, label, what: ev.via === 'monitor' ? (a.description || ev.event) : ev.via === 'command' ? ev.event : `${Object.keys(hk)[0] || 'SessionStart'}: ${ev.event}`, firedAt: null });
       }
+      if (ev.type === 'watch-drop') for (const id of ev.ids) ws.delete(id);
       if (ev.type === 'push' && ev.watcher && ws.has(ev.watcher.id)) ws.get(ev.watcher.id).firedAt = i;
     });
     const last = events.length - 1;

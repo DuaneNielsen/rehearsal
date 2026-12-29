@@ -591,6 +591,9 @@ push('mail.arrived', { urgent: true }),   // the waiter exits; the idle session 
   receives the event. `gemini-cli`: only with the opt-ins `tools.shell.backgroundCompletionBehavior=inject` and
   `experimental.modelSteering`. `codex`: it does not wake when a command ends, so the replay shows a relay that
   queues a fixed message as the user with `codex queue`; the event text is not in it.
+- `dropWaiter(event)` ends the watcher without an event, as a killed waiter does; the agent is not told. Server code
+  (tools, `rest`, hooks) sees it through `ctx.waiting(event)`, which stands for the waiter's heartbeat: a real server
+  records when it last heard from the waiter and, when that is too long ago, asks the user to tell the agent.
 - An `expect` reads the step as `all.watch` (7th argument); `all.watch.caught` is set when an event was already waiting.
 
 The real scripts, and what was observed on which version, are in [examples/wake](../examples/wake/README.md).

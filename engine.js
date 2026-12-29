@@ -2598,6 +2598,9 @@
     // (antigravity). opts: { via?, command, filter?: (payload) => boolean, tool?, args?, endpoint?, name?, waitMs? }.
     // A later push() of the same event completes the watcher (one-shot; start another to keep watching).
     backgroundWatch: (event, opts = {}) => ({ kind: 'background-watch', event, opts }),
+    // The watcher for an event dies without hearing anything (killed, its session closed, a harness limit). Nobody
+    // tells the agent; the server can tell by the missing heartbeat (ctx.waiting(event) turns false).
+    dropWaiter: (event) => ({ kind: 'drop-watcher', event }),
     // Skills over MCP (io.modelcontextprotocol/skills)
     loadSkill: (skill, opts = {}) => ({ kind: 'load-skill', skill, ...opts }),
     skillsList: () => ({ kind: 'skills-list' }),
@@ -2761,7 +2764,9 @@
   }
 
   function ctxOf(R, session, agent) {
-    return { session, agent, principal: principalOf(R, session), env: (session === R.session && R.env) || {}, now: new Date(R.clock).toISOString(), inputRequired, log: () => false };
+    return { session, agent, principal: principalOf(R, session), env: (session === R.session && R.env) || {}, now: new Date(R.clock).toISOString(), inputRequired, log: () => false,
+      // What a server learns from a waiter's heartbeat: is anything waiting for this event (or for any)?
+      waiting: (event) => R.watchers.some((w) => w.open && (!event || w.event === event)) };
   }
 
   // ---- caller principal (#11269) --------------------------------------------------------------
@@ -4384,7 +4389,7 @@
 
   function exec(R, st) {
     R.clock += 60000;
-    if (!R.session && ['user', 'call', 'say', 'stop', 'subscribe', 'push', 'background-watch', 'events-list', 'events-poll', 'events-stream', 'load-skill', 'skills-list', 'skills-get', 'skill-file', 'skill-dir', 'skill-approve', 'skill-edit', 'task-complete', 'elicit', 'connect', 'list-tools', 'list-prompts', 'list-resources', 'read-resource', 'watch-resources', 'resource-notify', 'prompt', 'complete', 'listen', 'list-changed', 'resource-updated', 'end-listen', 'transport', 'mrtr', 'task-progress', 'task-input', 'task-failed', 'task-cancel', 'authorize', 'progress-call', 'log-call', 'removed', 'app'].includes(st.kind)) {
+    if (!R.session && ['user', 'call', 'say', 'stop', 'subscribe', 'push', 'background-watch', 'drop-watcher', 'events-list', 'events-poll', 'events-stream', 'load-skill', 'skills-list', 'skills-get', 'skill-file', 'skill-dir', 'skill-approve', 'skill-edit', 'task-complete', 'elicit', 'connect', 'list-tools', 'list-prompts', 'list-resources', 'read-resource', 'watch-resources', 'resource-notify', 'prompt', 'complete', 'listen', 'list-changed', 'resource-updated', 'end-listen', 'transport', 'mrtr', 'task-progress', 'task-input', 'task-failed', 'task-cancel', 'authorize', 'progress-call', 'log-call', 'removed', 'app'].includes(st.kind)) {
       R.session = 'live';
       R.agent = 'live';
     }
@@ -5411,6 +5416,15 @@
         else if (how === 'drop') warn = 'The transport closed with no response: an unexpected disconnect. On stdio the client MUST re-send subscriptions/listen after reconnecting; the server keeps no subscription state.';
         else warn = `unknown way to end a subscription: ${how}`;
         R.lastSub = emit(R, { type: 'listen-end', id: l.id, name: l.name, how, user: null, wire: wire.length ? wire : undefined, reqs: (R.def.mcp && R.def.mcp.implements) || [], parts: [], ...(warn ? { warn } : {}) });
+        break;
+      }
+      case 'drop-watcher': {
+        const gone = R.watchers.filter((w) => w.open && w.event === st.event);
+        for (const w of gone) w.open = false;
+        emit(R, { type: 'watch-drop', event: st.event, ids: gone.map((w) => w.id), user: null, parts: [],
+          warn: gone.length
+            ? `Watcher ${gone.map((w) => w.id).join(', ')} stopped without an event. The agent is not told; a server sees only that the heartbeat stopped.`
+            : `No watcher for ${st.event} was running.` });
         break;
       }
       case 'background-watch': {

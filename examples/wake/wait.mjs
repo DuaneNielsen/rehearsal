@@ -4,7 +4,10 @@
 //
 //   node wait.mjs --source events.log                        one event per line, appended by anything
 //   node wait.mjs --source http://localhost:8080/api/v1/events
-//                                                             GET ?after=<cursor> answers { events: [], nextCursor }
+//                                                             GET ?after=<cursor>&waiter=<name> answers
+//                                                             { events: [], nextCursor }. Each poll is also the
+//                                                             heartbeat: a server that stops hearing from a waiter
+//                                                             knows nothing will wake that agent, and can tell the user
 //   node wait.mjs --status                                    is a waiter running? exit 0 yes, 1 no
 //   --as <name>   who is waiting (default "default"): one waiter and one cursor per name
 //   --dir <path>  where they are kept (default $WAKE_DIR, else .wake under the current directory)
@@ -21,7 +24,7 @@ const opt = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? 
 const name = opt('--as', 'default');
 const dir = opt('--dir', process.env.WAKE_DIR || '.wake');
 const source = opt('--source');
-const every = Number(process.env.WAKE_POLL_MS || 500);
+const every = Number(process.env.WAKE_POLL_MS || (/^https?:/.test(source || '') ? 2000 : 500));
 const pidFile = join(dir, `${name}.pid`);
 const cursorFile = join(dir, `${name}.cursor`);
 
@@ -77,6 +80,7 @@ function fromFile(path) {
 function fromUrl(url) {
   return async (cursor) => {
     const u = new URL(url);
+    u.searchParams.set('waiter', name);
     if (cursor !== null) u.searchParams.set('after', cursor);
     const res = await fetch(u, { signal: AbortSignal.timeout(30000) });
     if (!res.ok) throw new Error(`${res.status} from ${u}`);

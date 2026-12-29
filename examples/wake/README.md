@@ -73,6 +73,15 @@ Codex's hooks were not run.
 A prompt alone is the weakest of the three: in one trial each, Claude Code, Antigravity and Copilot woke once and did
 not start the waiter again until asked. Saying "every time" fixed it on Claude Code.
 
+## When the waiter is gone
+
+Nothing tells the agent that its waiter died. A server can notice. The waiter polls an events URL with
+`?waiter=<name>`, so each poll is a heartbeat. When none has arrived for longer than the agent needs to start the next
+one (a few minutes, since it handles the event first), show the user a line to paste to their agent: "Your waiter
+stopped. Start it again." Nothing is lost meanwhile: the new waiter reads from the cursor.
+
+In a simulation, `dropWaiter(event)` kills it, server code asks `ctx.waiting(event)`, and `user(...)` is the pasted line.
+
 ## Telling the agent
 
 Say all of it. Given only "watch this file", some agents wrapped the waiter in a loop (it then never exits, so it never
