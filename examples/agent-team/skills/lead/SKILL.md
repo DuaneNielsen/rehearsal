@@ -39,4 +39,5 @@ worker with the same brief, named worker-EX-1-b, and add: "The worker before you
 goes for exhibits left unfinished by an earlier session.
 
 ## Finishing
-An exhibit is finished when `list_exhibits` says so, not when a worker says so. Tell the person as each one finishes.
+When a worker reports that its exhibit is finished, call `list_exhibits` before you tell the person: it is finished when that
+says so, not when the worker does. Tell them as each one finishes.
