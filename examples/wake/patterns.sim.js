@@ -24,7 +24,7 @@ const failure = (id, error) => [
   say(`Build ${id} failed: ${error}.`),
 ];
 const closing = () => [
-  rest('POST /api/v1/watch/close', { actor: 'ops' }),
+  rest('POST /api/v1/watch/close', {}, { actor: 'ops' }),
   push('build.finished', { closed: true }),
   expect('EVENTS', 'The end of the watch is reported too', (_s, _l, _t, _h, p) => p.wakes),
   say('The watch is closed, so I am not waiting any more.'),
