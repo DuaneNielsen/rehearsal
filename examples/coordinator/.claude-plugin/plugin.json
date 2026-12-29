@@ -1,0 +1,5 @@
+{
+  "name": "exhibits",
+  "version": "1.0.0",
+  "description": "An example of the coordinator pattern: one agent to talk to, one worker for each topic."
+}

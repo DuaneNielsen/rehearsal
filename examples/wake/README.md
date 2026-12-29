@@ -38,7 +38,7 @@ Gemini CLI, in `.gemini/settings.json`; both are off by default and the second i
 { "tools": { "shell": { "backgroundCompletionBehavior": "inject" } }, "experimental": { "modelSteering": true } }
 ```
 
-These Codex runs used a local open model; [agent-team](../agent-team/README.md) has runs on gpt-6-luna. Idle waits of about 10 to 15 minutes were tried, not longer.
+These Codex runs used a local open model; [coordinator](../coordinator/README.md) has runs on gpt-6-luna. Idle waits of about 10 to 15 minutes were tried, not longer.
 
 ## Three patterns
 

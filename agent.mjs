@@ -41,7 +41,7 @@ export function scriptOf(loaded, node) {
   const events = S.run(def, node.id).events;
   const turns = [];
   const unplayed = [];
-  const team = []; // what the workers do, and how the lead reaches them: beside its own calls, in no fixed order to them
+  const team = []; // what the workers do, and how the coordinator reaches them: beside its own calls, in no fixed order to them
   const skills = []; // the plugin skills it loads
   let before = [];
   let turn = null;

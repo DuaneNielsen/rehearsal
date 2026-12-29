@@ -158,7 +158,7 @@ prints the trajectory when a run ends. A run that skipped calls in five places a
 
 `=` made, `!` refused, `.` never made, `+` extra, `v` each place it left the script.
 
-### Agent teams in a test
+### A coordinator and its workers in a test
 
 When the script has workers (`startWorker` and the steps after it), the run follows the subagents the agent really starts.
 Hooks of Claude Code tell who made each call, so a worker's calls are never counted as extra calls of the agent.
@@ -617,36 +617,36 @@ push('mail.arrived', { urgent: true }),   // the waiter exits; the idle session 
 
 The real scripts, and what was observed on which version, are in [examples/wake](../examples/wake/README.md).
 
-## An agent team: one lead, one worker for each topic
+## Coordinator: one agent to talk to, one worker for each topic
 
-The user talks to one agent, the lead. It starts a worker for each topic; a worker has a context of its own and reports
+The user talks to one agent, the coordinator. It starts a worker for each topic; a worker has a context of its own and reports
 when it stops. The same steps play under all five harnesses, each with its own calls:
 
 ```js
 startWorker('worker-1', 'You are worker-1. Your one job is topic 1. ...'),
 stop(),
 workerCall('worker-1', 'take_topic', { id: '1' }),          // a real call to the modelled server, as the worker
-workerReport('worker-1', 'Topic 1 needs an answer: ...'),   // ends its turn; wakes an idle lead where that is known
+workerReport('worker-1', 'Topic 1 needs an answer: ...'),   // ends its turn; wakes an idle coordinator where that is known
 messageWorker('worker-1', 'The answer is recorded. Carry on.'),
-loseWorker('worker-1'),                                     // it dies; the lead is not told
+loseWorker('worker-1'),                                     // it dies; the coordinator is not told
 ```
 
-- A worker's calls cost the lead no context: the page draws them on a band and says who sees them. Tools read the worker's
+- A worker's calls cost the coordinator no context: the page draws them on a band and says who sees them. Tools read the worker's
   name as `ctx.agent`. The arguments can be a function of the worker's last result and the state.
-- Workers run beside the lead, so `workerCall` is allowed while the lead is idle and does not wake it.
+- Workers run beside the coordinator, so `workerCall` is allowed while the coordinator is idle and does not wake it.
 - After a report the worker is idle until `messageWorker`. A new `start()` loses every worker: they belong to the
   session that started them, so what must last belongs on the server.
 - A step that could not happen (a call by a lost worker, a second start under one name) changes nothing and has an `error`.
 - An `expect` reads the latest worker step as `all.worker` (7th argument): `what`, `worker`, `result`, `error`, `parts`.
-- Under `codex` a report does not wake an idle lead: it sees the report at its next turn. A stop hook that asks for a waiter
-  starts one: the scene "The lead cannot leave without a waiter" in `examples/agent-team`.
+- Under `codex` a report does not wake an idle coordinator: it sees the report at its next turn. A stop hook that asks for a waiter
+  starts one: the scene "The coordinator cannot leave without a waiter" in `examples/coordinator`.
 - What a harness does not document is a caveat on the step: for `gemini-cli` and `copilot`, whether a report wakes an idle
-  lead and a second message to a worker; for `copilot`, the names of the calls.
+  coordinator and a second message to a worker; for `copilot`, the names of the calls.
 
 `rehearsal test` runs a team for real with Claude Code: the agent starts its own subagents, their calls reach the simulated
-tools as theirs, and each is held to its worker's steps. See [Agent teams in a test](#agent-teams-in-a-test).
+tools as theirs, and each is held to its worker's steps. See [A coordinator and its workers in a test](#a-coordinator-and-its-workers-in-a-test).
 
-A server, a skill and what was observed with real agents are in [examples/agent-team](../examples/agent-team/README.md).
+A server, a skill and what was observed with real agents are in [examples/coordinator](../examples/coordinator/README.md).
 
 ## Antigravity: background watcher wake-up
 

@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
-import { createExhibits } from '../examples/agent-team/server.mjs';
+import { createExhibits } from '../examples/coordinator/server.mjs';
 
-const SERVER = new URL('../examples/agent-team/server.mjs', import.meta.url).pathname;
+const SERVER = new URL('../examples/coordinator/server.mjs', import.meta.url).pathname;
 const inDir = (fn) => async () => {
   const dir = mkdtempSync(join(tmpdir(), 'team-'));
   try { await fn(join(dir, 'state.jsonl')); } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -53,7 +53,7 @@ test('two server processes on one state file lose nothing', inDir(async (path) =
   };
   const servers = [start(), start()];
   try {
-    assert.match((await servers[0].ask('initialize', {})).result.instructions, /lead skill/);
+    assert.match((await servers[0].ask('initialize', {})).result.instructions, /coordinator skill/);
     assert.equal((await servers[0].ask('tools/list')).result.tools.length, 5);
     assert.equal((await servers[0].ask('server/discover')).error.code, -32601);
     await Promise.all(servers.flatMap((s, i) => Array.from({ length: 10 }, (_, k) => s.ask('tools/call', { name: 'create_exhibit', arguments: { title: `topic ${i}-${k}` } }))));
@@ -64,7 +64,7 @@ test('two server processes on one state file lose nothing', inDir(async (path) =
   } finally { for (const s of servers) s.child.kill(); }
 }));
 
-test('the lead hears of questions and finished exhibits, not of every step', inDir((path) => {
+test('the coordinator hears of questions and finished exhibits, not of every step', inDir((path) => {
   const call = createExhibits(path);
   const me = { exhibit_id: 'EX-1', worker: 'a' };
   const heard = () => (existsSync(`${path}.events`) ? readFileSync(`${path}.events`, 'utf8') : '');
@@ -101,7 +101,7 @@ test('a waiter is needed from the moment there is work until it stops for the ow
 }));
 
 test('the silence of a dead worker is reported before it counts as gone', () => {
-  const quiet = Number(readFileSync(new URL('../examples/agent-team/README.md', import.meta.url), 'utf8').match(/--quiet (\d+) --while/)[1]);
+  const quiet = Number(readFileSync(new URL('../examples/coordinator/README.md', import.meta.url), 'utf8').match(/--quiet (\d+) --while/)[1]);
   let now = 0;
   const dir = mkdtempSync(join(tmpdir(), 'team-'));
   try {

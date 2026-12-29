@@ -165,10 +165,10 @@
       done: () => 'A watched event arrived. Read the newest lines in .wake/default.events.',
     },
   };
-  // An agent team (startWorker and the steps after it): the lead starts workers, each in a context of its own. start and
-  // message are the lead's calls in the harness's own words, or null where no name is documented; wakes: true when a
-  // worker's report starts the idle lead's next turn, null when nobody has seen or documented it. unknown lists what is
-  // not known, and the replay shows it beside the step it is about. examples/agent-team/README.md has the real runs.
+  // A coordinator and its workers (startWorker and the steps after it): the coordinator starts workers, each in a context of its own. start and
+  // message are the coordinator's calls in the harness's own words, or null where no name is documented; wakes: true when a
+  // worker's report starts the idle coordinator's next turn, null when nobody has seen or documented it. unknown lists what is
+  // not known, and the replay shows it beside the step it is about. examples/coordinator/README.md has the real runs.
   const WORKERS = {
     'claude-code': {
       source: 'https://code.claude.com/docs/en/sub-agents', wakes: true, unknown: {},
@@ -185,7 +185,7 @@
       source: 'https://developers.openai.com/codex/subagents', wakes: false,
       start: (w) => ({ tool: 'spawn_agent', args: { task_name: w.name.toLowerCase().replace(/[^a-z0-9]+/g, '_'), fork_turns: 'none', message: w.prompt } }),
       message: (w, text) => ({ tool: 'followup_task', args: { target: w.id, message: text } }),
-      unknown: { report: 'A report did not wake an idle lead when this was tried (Codex CLI 0.180.0, on gpt-6-luna and on a local open model). The lead sees it at its next turn; examples/agent-team/README.md shows the waiter and stop hook that start one.' },
+      unknown: { report: 'A report did not wake an idle coordinator when this was tried (Codex CLI 0.180.0, on gpt-6-luna and on a local open model). The coordinator sees it at its next turn; examples/coordinator/README.md shows the waiter and stop hook that start one.' },
     },
     'gemini-cli': {
       source: 'https://geminicli.com/docs/core/subagents/', wakes: null, message: null,
@@ -2614,8 +2614,8 @@
     stop: () => ({ kind: 'stop' }),
     // meanwhile(label, (w) => ...): the outside world acts; w.call(tool, args, agent, { session? }) calls a tool as that agent, session defaulting to the agent
     meanwhile: (label, fn) => ({ kind: 'meanwhile', label, fn }),
-    // An agent team: the lead (this session's agent) starts workers, each with a context of its own. A worker's calls
-    // go to the same server and stay out of the lead's context; only its report enters it. workerCall's args may be a
+    // A coordinator and its workers: the coordinator (this session's agent) starts workers, each with a context of its own. A worker's calls
+    // go to the same server and stay out of the coordinator's context; only its report enters it. workerCall's args may be a
     // function (the worker's last result, state) => args. A worker that has reported is idle until messageWorker.
     startWorker: (worker, prompt) => ({ kind: 'worker', what: 'start', worker, text: prompt }),
     workerCall: (worker, tool, args = {}) => ({ kind: 'worker', what: 'call', worker, tool, args }),
@@ -2630,7 +2630,7 @@
     // each of those MCP step families (null until one runs); last.auth is the latest authorize step's auth
     // event, last.task the latest task step's event (taskProgress/taskInput/taskComplete/taskFail/taskCancel),
     // last.skill the latest skills event (loadSkill, skillsList, skillsGet, skillFile, skillDir, skillApprove, skillEdit),
-    // last.worker the latest agent team step (startWorker, workerCall, workerReport, messageWorker, loseWorker),
+    // last.worker the latest worker step (startWorker, workerCall, workerReport, messageWorker, loseWorker),
     // last.listPrompts the latest prompts/list, last.completion the latest complete step, last.removed the latest removed step.
     expect: (req, label, fn) => ({ kind: 'expect', req, label, fn }),
     // MCP Events / Channels (SEP-3415)
@@ -4442,7 +4442,7 @@
     };
   }
 
-  // One step of an agent team. A step the harness could not do (a second message to a lost worker, say) changes nothing
+  // One step of a coordinator and its workers. A step the harness could not do (a second message to a lost worker, say) changes nothing
   // and carries the reason as its error.
   function execWorker(R, st) {
     const team = R.h.workers;
@@ -4452,7 +4452,7 @@
     const refuse = (why) => emit(R, { ...base, error: why, warn: why });
     const unknown = team.unknown[st.what];
     const said = (extra) => emit(R, { ...base, ...extra, ...(unknown ? { caveats: [unknown] } : {}) });
-    // What the lead did to reach a worker, as it stands in the lead's own context.
+    // What the coordinator did to reach a worker, as it stands in the coordinator's own context.
     const lead = (call) => ({ ...(call ? { call } : {}), parts: [{ role: call ? 'assistant · tool_use' : 'assistant · to a worker', text: call ? pretty({ name: call.tool, input: call.args }) : st.text }] });
     if (st.what === 'start') {
       if (w && w.status !== 'lost') return refuse(`${name} was started already; send it a message instead.`);
@@ -5983,7 +5983,7 @@
       (byState[key] = byState[key] || []).push(n);
       if (n.leaf && !validGotoLeaf) {
         if (!n.own.some((s) => s.kind === 'expect')) problems.add(`leaf "${n.title}" checks no requirement`);
-        // A worker's own calls go on beside an idle lead.
+        // A worker's own calls go on beside an idle coordinator.
         const acts = n.own.filter((s) => !['expect', 'note'].includes(s.kind) && !(s.kind === 'worker' && ['call', 'lost'].includes(s.what)));
         if (!acts.length || acts[acts.length - 1].kind !== 'stop') problems.add(`leaf "${n.title}" does not end with the agent idle`);
       }

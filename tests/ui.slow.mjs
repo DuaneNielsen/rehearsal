@@ -1716,10 +1716,10 @@ test('a card counts the checks that failed where the run left the script (#84)',
   }
 });
 
-test('a team shows each worker beside the lead, and marks its calls as outside the context of the lead', { skip, timeout: 60000 }, async () => {
-  const built = spawnSync(process.execPath, ['bin/rehearsal.mjs', 'build', 'examples/agent-team/agent-team.sim.js'], { cwd: ROOT, encoding: 'utf8' });
+test('a team shows each worker beside the coordinator, and marks its calls as outside the context of the coordinator', { skip, timeout: 60000 }, async () => {
+  const built = spawnSync(process.execPath, ['bin/rehearsal.mjs', 'build', 'examples/coordinator/coordinator.sim.js'], { cwd: ROOT, encoding: 'utf8' });
   assert.equal(built.status, 0, built.stderr);
-  const page = join(ROOT, 'out/agent-team.html');
+  const page = join(ROOT, 'out/coordinator.html');
   const { send, evaluate, errors, close } = await openChrome();
   try {
     for (const [harness, call] of [['claude-code', /SendMessage/], ['codex', /followup_task/], ['antigravity', /send_message/]]) {
@@ -1739,8 +1739,8 @@ test('a team shows each worker beside the lead, and marks its calls as outside t
 
 test('the Test tab lists every worker of a run with its own steps, and names one that never started', { skip, timeout: 60000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-workers-'));
-  const simPath = join(dir, 'agent-team.sim.js');
-  cpSync(join(ROOT, 'examples/agent-team/agent-team.sim.js'), simPath);
+  const simPath = join(dir, 'coordinator.sim.js');
+  cpSync(join(ROOT, 'examples/coordinator/coordinator.sim.js'), simPath);
   const event = (hook_event_name, more) => ['event', { hook_event_name, ...more }];
   const take = { exhibit_id: 'EX-1', worker: 'worker-EX-1-b', replace: true };
   const plan = { 'I closed the last session. Carry on with my exhibits.': [
@@ -1751,7 +1751,7 @@ test('the Test tab lists every worker of a run with its own steps, and names one
     ['take_exhibit', take, 'T1'],
     event('SubagentStop', { agent_id: 'a1', last_assistant_message: 'EX-1 has <b>work</b> to do.' }),
   ] };
-  writeFileSync(join(dir, 'agent-team.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default { agent: standIn(${JSON.stringify(plan)}, { hooks: true }) };\n`);
+  writeFileSync(join(dir, 'coordinator.tests.mjs'), `import { standIn } from ${JSON.stringify(join(ROOT, 'tests/helpers/stand-in.mjs'))};\nexport default { agent: standIn(${JSON.stringify(plan)}, { hooks: true }) };\n`);
   mkdirSync(join(dir, 'fake/vms'), { recursive: true });
   const env = { REHEARSAL_SMOLVM: join(ROOT, 'tests/helpers/fake-smolvm.mjs'), FAKE_SMOLVM_DIR: join(dir, 'fake'), REHEARSAL_CACHE: join(dir, 'cache') };
   Object.assign(process.env, env);

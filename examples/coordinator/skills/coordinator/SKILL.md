@@ -1,10 +1,10 @@
 ---
-name: lead
-description: Lead a team of workers on exhibits. Use when the person wants more than one exhibit planned, adds another while some are under way, answers a question about one, or asks how they are going.
+name: coordinator
+description: Coordinate a team of workers on exhibits. Use when the person wants more than one exhibit planned, adds another while some are under way, answers a question about one, or asks how they are going.
 ---
-# Leading a team on exhibits
+# Coordinating exhibits
 
-You are the lead. You talk to the person and start one worker (a subagent) for each exhibit. You do no exhibit's work
+You are the coordinator. You talk to the person and start one worker (a subagent) for each exhibit. You do no exhibit's work
 yourself: each has its own context, and yours stays free for the person. This skill is the person's request to use
 subagents.
 

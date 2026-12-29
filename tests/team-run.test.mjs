@@ -1,4 +1,4 @@
-// The workers of an agent team in a run with a real agent: told apart, played in the sim and held to the script.
+// The workers of a coordinator and its workers in a run with a real agent: told apart, played in the sim and held to the script.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -8,10 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { loadSim } from '../build.mjs';
 import { createPlayer, findScene, findingOf, flowOf, pathReport, placesOf, promptCases, readJournal, record, reportText, scriptOf, startTurn, whyText } from '../agent.mjs';
 import { changesOf, readiness, resultOf } from '../runner.mjs';
-import { TOOLS } from '../examples/agent-team/server.mjs';
+import { TOOLS } from '../examples/coordinator/server.mjs';
 import { createTeam, nameWorkers, workersText } from '../team.mjs';
 
-const loaded = loadSim(fileURLToPath(new URL('../examples/agent-team/agent-team.sim.js', import.meta.url)));
+const loaded = loadSim(fileURLToPath(new URL('../examples/coordinator/coordinator.sim.js', import.meta.url)));
 const eq = (a, b) => assert.deepEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)));
 const FIRST = 'One worker for each exhibit';
 const ANSWER = 'The answer goes to the worker that asked';
@@ -46,7 +46,7 @@ function run(scene, fn) {
       hand: (result) => call(id, 'finish_step', { exhibit_id: ex, worker: `worker-${ex}`, result }),
       report: (text = 'done') => team.hook({ event: 'SubagentStop', agent: id, text }),
     });
-    record(loaded, node, journal, { type: 'skills', given: ['lead'] });
+    record(loaded, node, journal, { type: 'skills', given: ['coordinator'] });
     fn({ lead, worker, team });
     const entries = readJournal(journal);
     const report = pathReport(loaded, node, scriptOf(loaded, node), entries);
@@ -157,7 +157,7 @@ test('a refusal a worker gets past costs nothing', () => {
   assert.equal(r.result, 'on script');
 });
 
-test('what a worker missed is a place of its own, before what the lead missed later', () => {
+test('what a worker missed is a place of its own, before what the coordinator missed later', () => {
   const r = run(ANSWER, ({ lead, worker }) => {
     create(lead);
     lead.start(brief('EX-1'), 'a'); lead.start(brief('EX-2'), 'b');

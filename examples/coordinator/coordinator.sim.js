@@ -1,7 +1,7 @@
 // A Rehearsal simulation. Read it with "npx github:DuaneNielsen/rehearsal show <this file>"; every command: "... help".
-// An agent team: the user asks one agent for several unrelated things; it leads, and starts one worker for each, in a
+// A coordinator and its workers: the user asks one agent for several unrelated things; it coordinates, and starts one worker for each, in a
 // context of its own. The server (server.mjs) holds the state, so a worker can be lost and another carries on.
-// The tools below answer as server.mjs does, and the skill is skills/lead/SKILL.md word for word; a test compares them.
+// The tools below answer as server.mjs does, and the skill is skills/coordinator/SKILL.md word for word; a test compares them.
 const { start, user, say, stop, call, loadSkill, startWorker, workerCall, workerReport, messageWorker, loseWorker, backgroundWatch, push, expect } = AgentSim.steps;
 const scene = AgentSim.scene;
 
@@ -37,7 +37,7 @@ const at = (s, id) => s.exhibits.find((x) => x.id === id);
 // Every call a worker made was about the one exhibit it was started for.
 const own = (id) => (s) => s.log.filter((l) => l.worker.startsWith(`worker-${id}`)).every((l) => l.id === id);
 
-// In an app that does not wake the lead when a worker reports (Codex), a stop hook sees to it that a waiter does. README.md
+// In an app that does not wake the coordinator when a worker reports (Codex), a stop hook sees to it that a waiter does. README.md
 // has the real one: ../wake/check-waiter.mjs with server.mjs --under-way.
 const WAIT = 'node wait.mjs --source exhibits.jsonl.events';
 const NUDGE = `No waiter is running, so nothing will wake you when an event arrives. Start ${WAIT} in the background, then end your turn.`;
@@ -50,40 +50,40 @@ const WORKER = str('Your own name, the one you were started with. Use the same o
 const takes = (properties, required = Object.keys(properties)) => ({ type: 'object', properties, required, additionalProperties: false });
 
 AgentSim.define({
-  name: 'Agent team',
+  name: 'Coordinator',
   server: 'exhibits',
   harness: 'claude-code',
   // Gemini CLI: without these two a background command that ends does not wake the agent.
   harnessOptions: { optIns: ['tools.shell.backgroundCompletionBehavior=inject', 'experimental.modelSteering'] },
 
   intent: {
-    summary: 'The user asks one agent for several unrelated things. It leads: one worker for each, each in a context of its own, while the lead stays free to talk.',
+    summary: 'The user asks one agent for several unrelated things. It coordinates: one worker for each, each in a context of its own, while the coordinator stays free to talk.',
     personas: [
       { name: 'Curator', role: 'Owner of the exhibits', description: 'Plans several exhibits at once and answers what only a person can decide.', goals: ['Ask for things as they come to mind', 'Answer each question once'], pains: ['One long conversation where the topics run into each other'] },
-      { name: 'Lead', role: 'The agent the curator talks to', description: 'Starts one worker for each exhibit and passes questions and answers on.', goals: ['Stay free for the curator'], pains: ['A context full of everybody\'s work'] },
+      { name: 'Coordinator', role: 'The agent the curator talks to', description: 'Starts one worker for each exhibit and passes questions and answers on.', goals: ['Stay free for the curator'], pains: ['A context full of everybody\'s work'] },
     ],
     stories: [
       { title: 'Several things at once', persona: 'Curator', narrative: 'The curator asks for two exhibits, thinks of a third while they are under way, and answers a question about one.', scenes: ['One worker for each exhibit', 'A third exhibit while two are under way', 'The answer goes to the worker that asked'] },
-      { title: 'A worker is lost', persona: 'Lead', narrative: 'A worker dies, or the whole session is closed. A new worker carries on where the last one stopped.', scenes: ['A worker is lost and another carries on', 'A new session carries on'] },
+      { title: 'A worker is lost', persona: 'Coordinator', narrative: 'A worker dies, or the whole session is closed. A new worker carries on where the last one stopped.', scenes: ['A worker is lost and another carries on', 'A new session carries on'] },
     ],
   },
 
   needs: 'none',
 
   requirements: {
-    SEPARATE: 'Each exhibit is worked by one worker that works on nothing else, and the lead\'s context gets only its report.',
+    SEPARATE: 'Each exhibit is worked by one worker that works on nothing else, and the coordinator\'s context gets only its report.',
     'ID-FIRST': 'An exhibit exists on the server before its worker starts, and asking for the same one twice makes one.',
     HELD: 'One worker holds an exhibit; another is refused unless it says that it replaces a lost one.',
     'ONE-TASK': 'The server answers a worker with the one thing to do next, so an id is all a worker needs to start.',
-    OWNER: 'The room is the owner\'s to choose: a worker stops there, and the answer reaches the exhibit through the lead.',
+    OWNER: 'The room is the owner\'s to choose: a worker stops there, and the answer reaches the exhibit through the coordinator.',
     RESUME: 'What a worker handed in is on the server, so a new worker carries on where the last one stopped.',
-    STATUS: 'The lead can say how every exhibit stands without having seen any of the work.',
-    AWAKE: 'While a worker is under way the lead cannot end its turn without a waiter, and the waiter hears each question and each finished exhibit.',
+    STATUS: 'The coordinator can say how every exhibit stands without having seen any of the work.',
+    AWAKE: 'While a worker is under way the coordinator cannot end its turn without a waiter, and the waiter hears each question and each finished exhibit.',
   },
 
   worlds: {
     'No exhibits yet': () => ({ exhibits: [], log: [] }),
-    'Nothing wakes the lead by itself': () => ({ exhibits: [], log: [], guard: true }),
+    'Nothing wakes the coordinator by itself': () => ({ exhibits: [], log: [], guard: true }),
     'Two exhibits left half done': () => ({
       exhibits: [
         { id: 'EX-1', title: 'Tide clocks', done: { theme: 'Clocks that follow the sea instead of the sun.' }, worker: 'worker-EX-1' },
@@ -94,13 +94,13 @@ AgentSim.define({
   },
 
   skills: {
-    lead: {
+    coordinator: {
       implements: ['SEPARATE'],
       delivery: 'plugin',
-      summary: "Lead a team of workers on exhibits. Use when the person wants more than one exhibit planned, adds another while some are under way, answers a question about one, or asks how they are going.",
-      body: `# Leading a team on exhibits
+      summary: "Coordinate a team of workers on exhibits. Use when the person wants more than one exhibit planned, adds another while some are under way, answers a question about one, or asks how they are going.",
+      body: `# Coordinating exhibits
 
-You are the lead. You talk to the person and start one worker (a subagent) for each exhibit. You do no exhibit's work
+You are the coordinator. You talk to the person and start one worker (a subagent) for each exhibit. You do no exhibit's work
 yourself: each has its own context, and yours stays free for the person. This skill is the person's request to use
 subagents.
 
@@ -223,9 +223,9 @@ says so, not when the worker does. Tell them as each one finishes.`,
   scenes: {
     'No exhibits yet': [
       scene('One worker for each exhibit', [
-        start('s1', { agent: 'lead' }),
+        start('s1', { agent: 'coordinator' }),
         user('I want two exhibits planned: one on tide clocks and one on message kites.'),
-        loadSkill('lead'),
+        loadSkill('coordinator'),
         call('create_exhibit', { title: 'Tide clocks' }),
         call('create_exhibit', { title: 'Message kites' }),
         expect('ID-FIRST', 'Both exhibits have an id and no worker yet', (s) => s.exhibits.length === 2 && s.exhibits.every((x) => x.worker === null)),
@@ -238,7 +238,7 @@ says so, not when the worker does. Tell them as each one finishes.`,
         take('EX-2'),
         hand('EX-1', 'Clocks that follow the sea instead of the sun.'),
         hand('EX-2', 'Kites that carried news where no road went.'),
-        expect('SEPARATE', 'None of it is in the lead\'s context', (_s, _l, _t, _h, _p, _c, all) => all.worker.parts.length === 0),
+        expect('SEPARATE', 'None of it is in the coordinator\'s context', (_s, _l, _t, _h, _p, _c, all) => all.worker.parts.length === 0),
       ], [
         scene('A third exhibit while two are under way', [
           user('Oh, and one more: an exhibit on lighthouse lenses.'),
@@ -301,11 +301,11 @@ says so, not when the worker does. Tell them as each one finishes.`,
         ], [], { kind: 'negative' }),
       ]),
     ],
-    'Nothing wakes the lead by itself': [
-      scene('The lead cannot leave without a waiter', [
-        start('s3', { agent: 'lead' }),
+    'Nothing wakes the coordinator by itself': [
+      scene('The coordinator cannot leave without a waiter', [
+        start('s3', { agent: 'coordinator' }),
         user('Plan an exhibit on tide clocks. Get it going and do not sit and wait for it.'),
-        loadSkill('lead'),
+        loadSkill('coordinator'),
         call('create_exhibit', { title: 'Tide clocks' }),
         startWorker('worker-EX-1', brief('EX-1')),
         say('EX-1, tide clocks, is under way.'),
@@ -317,7 +317,7 @@ says so, not when the worker does. Tell them as each one finishes.`,
         hand('EX-1', 'Clocks that follow the sea instead of the sun.'),
         hand('EX-1', 'a brass tide clock, a tide table, a harbour bell'),
         push('exhibit.news', { id: 'EX-1', title: 'Tide clocks', question: STEPS[2].question }),
-        expect('AWAKE', 'The question wakes the lead', (_s, _l, _t, _h, p) => p.wakes),
+        expect('AWAKE', 'The question wakes the coordinator', (_s, _l, _t, _h, p) => p.wakes),
         say('A question about EX-1, tide clocks: which room should it be in, the Great Hall or the Attic?'),
         stop(),
         expect('AWAKE', 'Now only the owner is waited for, so the turn may end', (s) => !underWay(s)),
@@ -325,11 +325,11 @@ says so, not when the worker does. Tell them as each one finishes.`,
     ],
     'Two exhibits left half done': [
       scene('A new session carries on', [
-        start('s2', { agent: 'lead' }),
+        start('s2', { agent: 'coordinator' }),
         user('I closed the last session. Carry on with my exhibits.'),
-        loadSkill('lead'),
+        loadSkill('coordinator'),
         call('list_exhibits'),
-        expect('STATUS', 'A lead that saw nothing can say how they stand', (_s, last) => last.exhibits.length === 2 && last.exhibits.every((x) => x.state === 'work to do')),
+        expect('STATUS', 'A coordinator that saw nothing can say how they stand', (_s, last) => last.exhibits.length === 2 && last.exhibits.every((x) => x.state === 'work to do')),
         startWorker('worker-EX-1-b', brief('EX-1', 'worker-EX-1-b', GONE)),
         startWorker('worker-EX-2-b', brief('EX-2', 'worker-EX-2-b', GONE)),
         say('Both carry on where they stopped.'),

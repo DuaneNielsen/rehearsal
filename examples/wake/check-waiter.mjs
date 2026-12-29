@@ -42,7 +42,7 @@ const event = input.hook_event_name || input.hookEventName || 'SessionStart';
 const stop = event === 'Stop' || event === 'AfterAgent';
 const again = !!(input.stop_hook_active || input.continuationActive);
 const cancelled = ['USER_CANCELED', 'ERROR'].includes(input.terminationReason);
-// A subagent's own turn: it is the lead that has to be woken.
+// A subagent's own turn: it is the coordinator that has to be woken.
 if (input.agent_id) { if (agy) console.log('{}'); process.exit(0); }
 // The agent may work in a subdirectory, so everything it is given is absolute, from the project's root.
 const root = process.env.CLAUDE_PROJECT_DIR || process.env.GEMINI_PROJECT_DIR ||
