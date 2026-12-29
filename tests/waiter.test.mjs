@@ -9,6 +9,8 @@ import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSim } from '../build.mjs';
 
+import { feeder } from '../examples/wake/patterns.tests.mjs';
+import { loadSettings, readiness } from '../runner.mjs';
 const example = (file) => fileURLToPath(new URL(`../examples/wake/${file}`, import.meta.url));
 const { S, def } = loadSim(example('wake.sim.js'));
 const nodes = S.nodes(def);
@@ -185,6 +187,38 @@ test('codex-relay.sh: a named waiter is named in the message, and a stop file is
     assert.equal(stopped.status, 1);
     assert.match(stopped.stderr, /stop exists/);
   } finally { rmSync(cwd, { recursive: true, force: true }); }
+});
+
+for (const harness of Object.keys(TOOL)) {
+  test(`${harness}: all three wake patterns replay with every check passing`, async () => {
+    const loaded = loadSim(example('patterns.sim.js'));
+    const scenes = loaded.S.nodes(loaded.def).filter((n) => n.leaf);
+    assert.equal(scenes.length, 3);
+    for (const node of scenes) {
+      const r = loaded.S.run(loaded.def, node.id, { harness });
+      assert.equal(r.checks.filter((c) => !c.pass).map((c) => c.label).join(', '), '', node.title);
+    }
+  });
+}
+
+test('the patterns\' feeder writes the next failure only once a new waiter has started', async () => {
+  const cwd = dir();
+  const feed = spawn('sh', ['-c', feeder(cwd, 1)], { stdio: 'ignore' });
+  children.add(feed);
+  try {
+    writeFileSync(join(cwd, 'events.log'), '');
+    const heard = [];
+    for (let i = 0; i < 3; i += 1) heard.push((await waiter(cwd, ['--source', 'events.log']).done).out.trim());
+    assert.equal(heard.join(' | '), 'build 43 failed | build 44 failed | watch closed: do not start the waiter again');
+  } finally { feed.kill('SIGKILL'); rmSync(cwd, { recursive: true, force: true }); }
+});
+
+test('patterns.tests.mjs sets up every scene, and points the agent at the real hook', async () => {
+  const loaded = loadSim(example('patterns.sim.js'));
+  const settings = await loadSettings(example('patterns.sim.js'));
+  for (const node of loaded.S.nodes(loaded.def).filter((n) => n.leaf)) assert.equal(readiness(loaded, node, settings).state, 'ready', node.title);
+  const argv = settings.agent.command({ prompt: 'p', model: 'm', turn: 1, mcpConfig: 'c', settings: 's' });
+  assert.equal(argv[argv.indexOf('--settings') + 1], '/home/agent/hooks.json');
 });
 
 test('check-waiter.mjs answers in each harness\'s shape, and .wake/stop switches it off', () => {
