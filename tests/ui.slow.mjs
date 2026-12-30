@@ -1737,6 +1737,58 @@ test('a team shows each worker beside the coordinator, and marks its calls as ou
   }
 });
 
+test('the line beside the steps of a scene is unbroken, also where a cell has a background of its own', { skip, timeout: 60000 }, async () => {
+  const built = spawnSync(process.execPath, ['bin/rehearsal.mjs', 'build', 'examples/coordinator/coordinator.sim.js'], { cwd: ROOT, encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr);
+  const page = join(ROOT, 'out/coordinator.html');
+  const { send, evaluate, close } = await openChrome();
+  try {
+    await send('Page.navigate', { url: pathToFileURL(page).href });
+    await waitFor(() => evaluate("document.querySelectorAll('#tree .node').length > 0"), 'scenario tree');
+    await evaluate("[...document.querySelectorAll('#tree .node:not(.goto-stub)')].find((x) => x.textContent.includes('The coordinator cannot leave without a waiter')).click()");
+    await waitFor(() => evaluate("!!document.querySelector('.row.own.is-skill') && !!document.querySelector('.row.own.is-hook')"), 'a skill row and a hook row');
+    // Leaves room for rounding in the screenshot; a covered line is off by a hundred or more.
+    const near = (a, b) => a.split(',').every((v, i) => Math.abs(v - b.split(',')[i]) <= 10);
+    const look = async (kind) => {
+      // The lowest point of the row that is in view, once the scroll has been drawn: the pinned prompt lies over the
+      // top of the rows and throws a shadow below itself.
+      const at = await evaluate(`(async () => {
+        const el = document.querySelector('.row.own.${kind}');
+        el.scrollIntoView({ block: 'center' });
+        for (let i = 0; i < 3; i += 1) await new Promise(requestAnimationFrame);
+        const r = el.getBoundingClientRect();
+        for (let y = Math.floor(r.bottom) - 4; y > r.top + 4; y -= 4) if (el.contains(document.elementFromPoint(r.left + 1, y)) && el.contains(document.elementFromPoint(r.right - 2, y))) return [r.left, r.right, y, innerWidth];
+        return null;
+      })()`);
+      if (!at) return { left: 'no free point', right: 'no free point', accent: '' };
+      const { data } = await send('Page.captureScreenshot', { format: 'png' });
+      return evaluate(`(async () => {
+        const img = new Image(); img.src = 'data:image/png;base64,${data}'; await img.decode();
+        const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+        const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+        const k = img.width / ${at[3]};
+        const px = (x) => [...g.getImageData(Math.floor(x * k), Math.floor(${at[2]} * k), 1, 1).data].slice(0, 3).join();
+        const p = document.createElement('i'); p.style.color = 'var(--accent)'; document.body.append(p);
+        const accent = getComputedStyle(p).color.match(/\\d+/g).slice(0, 3).join(); p.remove();
+        return { left: px(${at[0]} + 1), right: px(${at[1]} - 2), accent };
+      })()`);
+    };
+    for (const kind of ['is-skill', 'is-hook']) {
+      let seen;
+      for (let i = 0; i < 10; i += 1) {
+        seen = await look(kind);
+        if (near(seen.left, seen.accent) && near(seen.right, seen.accent)) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      assert.ok(near(seen.left, seen.accent), `${kind}: left ${seen.left}, not ${seen.accent}`);
+      assert.ok(near(seen.right, seen.accent), `${kind}: right ${seen.right}, not ${seen.accent}`);
+    }
+  } finally {
+    await close();
+    rmSync(page, { force: true });
+  }
+});
+
 test('the Test tab lists every worker of a run with its own steps, and names one that never started', { skip, timeout: 60000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rehearsal-ui-workers-'));
   const simPath = join(dir, 'coordinator.sim.js');
