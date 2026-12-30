@@ -139,13 +139,13 @@ export function record(loaded, node, file, entry) {
 }
 const startedTurns = (entries) => entries.filter((e) => e.type === 'turn').length;
 
-// The turns that ran, each with the calls the agent made, and those among what its workers did (did). A call before any turn was started opens the first.
+// The turns that ran, each with the calls the agent made, and those among what its workers did and the script's Stops it was told of (did). A call before any turn was started opens the first.
 function turnsRun(script, entries) {
   const ran = [];
   for (const e of entries) {
     if (e.type === 'turn' || (e.type === 'call' && !ran.length)) ran.push({ turn: script.turns[ran.length], calls: [], did: [] });
     if (e.type === 'call') ran[ran.length - 1].calls.push(e);
-    if (ran.length && (e.type === 'call' || (e.type === 'worker' && e.what !== 'prompt'))) ran[ran.length - 1].did.push(e);
+    if (ran.length && (e.type === 'call' || (e.type === 'worker' && e.what !== 'prompt') || (e.type === 'hook' && e.event === 'Stop' && e.text))) ran[ran.length - 1].did.push(e);
   }
   return ran;
 }
@@ -206,8 +206,9 @@ function replaySteps(loaded, node, script, entries, { checks = false, alike } = 
   const marks = []; // what each step is: { call }, { check } or { team }, a step of a worker
   const ran = turnsRun(script, entries);
   const team = crewOf(script.team, entries, pair);
+  const early = new Set(); // put when the agent was told of a Stop, ahead of the message they stand before
   const put = (item) => {
-    if (item.kind === 'call') return;
+    if (item.kind === 'call' || early.has(item)) return;
     steps.push(item.step);
     marks.push(item.kind === 'check' ? { check: item } : { retry: item.kind === 'retry' });
   };
@@ -238,6 +239,15 @@ function replaySteps(loaded, node, script, entries, { checks = false, alike } = 
     after(turn, null).forEach(put);
     let j = -1;
     did.forEach((c) => {
+      // A Stop that sent the agent back comes before what it did next, also where the script goes on with the next message.
+      if (c.type === 'hook') {
+        const next = script.turns[t + 1] ? script.turns[t + 1].before : turn.after;
+        const stop = next.findIndex((x) => x.at === c.step);
+        if (stop < 0) return;
+        const end = next.findIndex((x, k) => k > stop && x.kind !== 'check');
+        for (const item of next.slice(0, end < 0 ? undefined : end)) { put(item); early.add(item); }
+        return;
+      }
       if (c.type === 'worker') { for (const [step, mark] of team.play(loaded.S, c, checks)) { steps.push(step); marks.push(mark); } return; }
       j += 1;
       steps.push(loaded.S.steps.call(c.tool, c.args));

@@ -269,6 +269,14 @@ test('the agent hears what the script\'s hooks say, and Stop sends it back to wo
   assert.equal(journal.split('\n').filter((l) => l.includes('"event":"Stop"')).length, 2, 'the second Stop ran too, and said nothing');
 }));
 
+test('what the agent does after Stop sent it back is played after that Stop, so its check holds', () => bench(agent({ 'VIEWER: 1 new, 0 unread, 1 total': scripted, [SECOND]: [['export_notes', {}]] }, '{ hooks: true }'), async ({ run }) => {
+  const [r] = JSON.parse((await run(['--scene', EXPORT, '--runs', '1', '--format', 'json'])).out);
+  assert.equal(r.result, 'on script');
+  assert.match(r.messages[0].reply, /sent back: VIEWER: 1 new/);
+  assert.equal(r.report.distance.extra, 2, 'the note is read and answered in a scene that does not script it');
+  assert.deepEqual(r.report.checks.filter((c) => c.status !== 'pass'), []);
+}));
+
 test('mini-mail: Stop tells an agent that answered from the startup count about the newer note, and leaves one that looked alone', async () => {
   const scene = 'No notes yet::A build server leaves a note over HTTP';
   const read = [['read_notes', { unread_only: true }]];
