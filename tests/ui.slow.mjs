@@ -1747,10 +1747,22 @@ test('the line beside the steps of a scene is unbroken, also where a cell has a 
     await waitFor(() => evaluate("document.querySelectorAll('#tree .node').length > 0"), 'scenario tree');
     await evaluate("[...document.querySelectorAll('#tree .node:not(.goto-stub)')].find((x) => x.textContent.includes('The coordinator cannot leave without a waiter')).click()");
     await waitFor(() => evaluate("!!document.querySelector('.row.own.is-skill') && !!document.querySelector('.row.own.is-hook')"), 'a skill row and a hook row');
-    for (const kind of ['is-skill', 'is-hook']) {
-      const at = await evaluate(`(() => { const el = document.querySelector('.row.own.${kind}'); el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return [r.left, r.right, (Math.max(r.top, 0) + Math.min(r.bottom, innerHeight)) / 2, innerWidth]; })()`);
+    // Leaves room for rounding in the screenshot; a covered line is off by a hundred or more.
+    const near = (a, b) => a.split(',').every((v, i) => Math.abs(v - b.split(',')[i]) <= 10);
+    const look = async (kind) => {
+      // The lowest point of the row that is in view, once the scroll has been drawn: the pinned prompt lies over the
+      // top of the rows and throws a shadow below itself.
+      const at = await evaluate(`(async () => {
+        const el = document.querySelector('.row.own.${kind}');
+        el.scrollIntoView({ block: 'center' });
+        for (let i = 0; i < 3; i += 1) await new Promise(requestAnimationFrame);
+        const r = el.getBoundingClientRect();
+        for (let y = Math.floor(r.bottom) - 4; y > r.top + 4; y -= 4) if (el.contains(document.elementFromPoint(r.left + 1, y)) && el.contains(document.elementFromPoint(r.right - 2, y))) return [r.left, r.right, y, innerWidth];
+        return null;
+      })()`);
+      if (!at) return { left: 'no free point', right: 'no free point', accent: '' };
       const { data } = await send('Page.captureScreenshot', { format: 'png' });
-      const seen = await evaluate(`(async () => {
+      return evaluate(`(async () => {
         const img = new Image(); img.src = 'data:image/png;base64,${data}'; await img.decode();
         const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
         const g = c.getContext('2d'); g.drawImage(img, 0, 0);
@@ -1760,8 +1772,14 @@ test('the line beside the steps of a scene is unbroken, also where a cell has a 
         const accent = getComputedStyle(p).color.match(/\\d+/g).slice(0, 3).join(); p.remove();
         return { left: px(${at[0]} + 1), right: px(${at[1]} - 2), accent };
       })()`);
-      // A screenshot's colours can be a few steps off the declared ones; a covered line is off by a hundred or more.
-      const near = (a, b) => a.split(',').every((v, i) => Math.abs(v - b.split(',')[i]) <= 10);
+    };
+    for (const kind of ['is-skill', 'is-hook']) {
+      let seen;
+      for (let i = 0; i < 10; i += 1) {
+        seen = await look(kind);
+        if (near(seen.left, seen.accent) && near(seen.right, seen.accent)) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
       assert.ok(near(seen.left, seen.accent), `${kind}: left ${seen.left}, not ${seen.accent}`);
       assert.ok(near(seen.right, seen.accent), `${kind}: right ${seen.right}, not ${seen.accent}`);
     }
